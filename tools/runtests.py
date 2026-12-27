@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as d:
             cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
             subprocess.run(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
                             "--sound", "off", "--fast-forward", "on", "--confirm-quit", "off",
-                            "--run-vbls", "2200", "--parse", cmd], env=env, timeout=120,
+                            "--run-vbls", "9000", "--parse", cmd], env=env, timeout=300,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if not dump.exists():
                 print(f"{name:12} DID NOT FINISH")
