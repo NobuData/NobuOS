@@ -18,8 +18,11 @@ typedef unsigned long u32;
 #endif
 
 /* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[2560]; };
+struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[4096]; };
 struct log test_log;
+
+/* Medium resolution gets the same tests, marked in the log. */
+static const char *where;
 
 static void put(const char *s)
 {
@@ -37,8 +40,9 @@ static long draw_result(void)
     u16 n = test_log.passed + test_log.failed;
     u16 x = n % 2 * 20 + 1, y = 21 + n / 2 * 8;
 
-    if (y > 181)
-        return 0;               /* logged, but there is no room to show it */
+    /* logged, but there is no room, or the boot font cannot draw here */
+    if (y > 181 || REG8(0x44C) == 1)
+        return 0;
 
     text(COL(x), y, draw_ok ? C_PASS : C_FAIL, draw_ok ? "ok" : "NO");
     text(COL(x + 3), y, C_TEXT, draw_name);
@@ -55,6 +59,8 @@ void check(const char *name, int ok)
     Supexec(draw_result);
 #endif
     put(ok ? "ok   " : "FAIL ");
+    if (where)
+        put(where);
     put(name);
     put("\r\n");
     if (ok)
@@ -156,6 +162,7 @@ static void test_bios(void)
 
     check("Setexc ask", old == sysvar(0x10));
     check("Setexc set", (u32)Setexc(4, on_illegal) == old && (u32)Setexc(4, -1) == (u32)on_illegal);
+    illegal_count = 0;
     __asm__ volatile("illegal");
     check("exceptions", illegal_count == 1);
     Setexc(4, old);
@@ -317,8 +324,7 @@ static void test_cookies(void)
     check("cookie jar", found);
 }
 
-/* Run everything.  Called in user mode. */
-void test_main(void)
+static void test_all(void)
 {
     test_gemdos();
     test_bios();
@@ -329,6 +335,35 @@ void test_main(void)
     test_mfp();
     test_sound_chip();
     test_cookies();
+}
+
+static volatile u8 shifter;
+static long read_shifter(void) { return shifter = *(volatile u8 *)0xFFFF8260 & 3; }
+
+/* Change resolution and make sure both the system and the Shifter did. */
+static int switch_to(short rez)
+{
+    Setscreen(-1L, -1L, rez);
+    Supexec(read_shifter);
+    return Getrez() == rez && shifter == rez && sysvar(0x44C) >> 24 == (u32)rez;
+}
+
+/*
+ * Run everything in every resolution the monitor can show: low and medium on
+ * a color monitor, high on a mono one.  Called in user mode.
+ */
+void test_main(void)
+{
+    test_all();
+    if (Getrez() == 0) {
+        int ok = switch_to(1);
+
+        where = "medium: ";
+        test_all();
+        where = 0;
+        check("to medium", ok);
+        check("back to low", switch_to(0));
+    }
     test_log.magic = 0x54455354;            /* "TEST": the log is complete */
 }
 
