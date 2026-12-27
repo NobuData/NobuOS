@@ -11,8 +11,8 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 4.** The ROM boots, tests RAM, starts its clocks, answers its
-first 22 system calls, and fills and copies rectangles with the Blitter. It cannot run programs
+**Status: milestone 5.** The ROM boots, tests RAM, starts its clocks, answers its
+first 22 system calls, and uses the Blitter for rectangles, copies and text. It cannot run programs
 yet: there is no file system, console or AES, and the VDI has no calls yet. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
@@ -57,7 +57,7 @@ screen turns a solid colour:
 | `src/except.s` | exception vectors, crash record |
 | `src/irq.s` | 200 Hz clock, vertical blank and its queue |
 | `src/traps.s` | trap entry and the system calls |
-| `src/blit.s` | Blitter rectangle fill and block copy |
+| `src/blit.s` | Blitter rectangle fill, block copy and text |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, colour and mono |
@@ -97,6 +97,20 @@ Copies, against `test/cpucopy.s`:
 | 160x100 window, 3 pixels right and 1 down | 228,024 | 40,788 | 5.6x |
 | 160x100 window, same bit position | 79,576 | 40,788 | 2.0x |
 | 320x192 scroll by 8 lines | 226,504 | 126,376 | 1.8x |
+
+Text in the 8x8 font, against `test/cputext.s`. The CPU version handles only its
+best case, letters on a byte edge; the Blitter takes the same time at any position:
+
+| Letters | CPU | Blitter | |
+|---|---|---|---|
+| 1 | 1,432 | 2,124 | 0.7x |
+| 2 | 2,216 | 2,372 | 0.9x |
+| 5 | 4,576 | 2,964 | 1.5x |
+| 10 | 8,504 | 4,084 | 2.1x |
+| 40 | 32,084 | 10,112 | 3.2x |
+
+The CPU sets a whole string side by side in memory and the Blitter draws it in one
+go. For one or two letters on a byte edge the CPU alone would be faster.
 
 On the large copies the Blitter spends 94 to 97% of the time moving data. Small
 shapes are where setup still costs more than drawing.

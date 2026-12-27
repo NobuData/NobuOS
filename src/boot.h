@@ -46,6 +46,15 @@ struct copy {
 };
 extern void blit_copy(const struct copy *c);
 
+/* A string in the system font at any pixel position; see blit.s. */
+struct text {
+    short x, y, colour, mode;
+    const char *string;
+    short length;
+};
+extern void blit_text(const struct text *t);
+extern const u8 font8x8[], font8x16[];  /* characters 32 to 127 */
+
 /* C */
 extern void clear_line(u16 y);
 extern void system_init(void);

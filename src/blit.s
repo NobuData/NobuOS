@@ -9,7 +9,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  blit_fill,blit_copy
+        .globl  blit_fill,blit_copy,blit_text
 
         .equ    BLT,        0xFFFF8A00      | 16 halftone words
         .equ    B_SXINC,    0x20
@@ -446,3 +446,164 @@ blit_copy:
 
         | At worst 12 cycles a word: read source, read and write destination
         .equ    COPY_SLICE,530
+
+| void blit_text(const struct text *t)
+| struct text { short x, y, colour, mode; const char *string; short length; }
+|
+| Draw 1 to 80 characters of the system font, 8x8 in colour and 8x16 in mono,
+| at any pixel position.  Modes as for blit_fill.  The text must already be
+| clipped to the screen.  Characters outside 32-127 show as spaces.
+|
+| Setting up the Blitter costs more than drawing a letter, so the CPU first
+| puts the whole string together and the Blitter draws it in one go.  The
+| string is built in columns of two characters rather than in lines: movep
+| then drops four rows of a letter with one instruction, and the Blitter does
+| not mind in which order it has to step through memory.
+blit_text:
+        move.l  4(sp),a0
+        movem.l d2-d7/a2-a6,-(sp)
+        lea     text_columns,a3
+        move.l  8(a0),a2            | string
+        move.w  12(a0),d7           | length
+        addq.w  #1,d7
+        lsr.w   #1,d7
+        subq.w  #1,d7               | pairs - 1
+        moveq   #32,d5
+        moveq   #96,d6
+        cmpi.b  #2,sshiftmd.w
+        beq.s   4f
+
+        .macro  GLYPH shift
+        moveq   #0,d0
+        move.b  (a2)+,d0
+        sub.w   d5,d0
+        cmp.w   d6,d0
+        blo.s   .Lin\@
+        moveq   #0,d0
+.Lin\@: lsl.w   #\shift,d0
+        .endm
+
+        lea     font8x8,a4
+1:      GLYPH   3
+        movem.l (a4,d0.w),d0-d1
+        movep.l d0,0(a3)
+        movep.l d1,8(a3)
+        GLYPH   3
+        movem.l (a4,d0.w),d0-d1
+        movep.l d0,1(a3)
+        movep.l d1,9(a3)
+        lea     16(a3),a3
+        dbra    d7,1b
+        moveq   #8,d3               | height
+        moveq   #16,d2              | bytes from one column to the next
+        bra.s   5f
+
+4:      lea     font8x16,a4
+2:      GLYPH   4
+        movem.l (a4,d0.w),d0-d3
+        movep.l d0,0(a3)
+        movep.l d1,8(a3)
+        movep.l d2,16(a3)
+        movep.l d3,24(a3)
+        GLYPH   4
+        movem.l (a4,d0.w),d0-d3
+        movep.l d0,1(a3)
+        movep.l d1,9(a3)
+        movep.l d2,17(a3)
+        movep.l d3,25(a3)
+        lea     32(a3),a3
+        dbra    d7,2b
+        moveq   #16,d3
+        moveq   #32,d2
+
+5:      lea     BLT.w,a1
+        lea     tables(pc),a6
+        moveq   #0,d7
+        move.b  sshiftmd.w,d7
+        lsl.w   #3,d7
+        lea     modes-tables(a6,d7.w),a5
+        movem.w (a0),d4-d7          | x y colour mode
+        move.w  12(a0),d1           | length
+
+        | Destination
+        move.w  (a5)+,d0            | bytes per line
+        move.w  d0,a4
+        mulu    d0,d5
+        move.l  _v_bas_ad.w,a3
+        adda.l  d5,a3
+        move.w  (a5)+,a0            | planes
+        move.w  (a5),a5             | columns to bytes, as a shift
+        move.w  d1,d5
+        lsl.w   #3,d5
+        add.w   d4,d5
+        subq.w  #1,d5               | last pixel
+        moveq   #15,d0
+        and.w   d4,d0               | shift; the source starts at bit 0
+        move.w  d0,-(sp)
+        add.w   d0,d0
+        move.w  left-tables(a6,d0.w),B_MASK1(a1)
+        moveq   #15,d0
+        and.w   d5,d0
+        add.w   d0,d0
+        move.w  right-tables(a6,d0.w),d0
+        move.w  d0,B_MASK3(a1)
+        move.w  #-1,B_MASK2(a1)
+        lsr.w   #4,d4
+        lsr.w   #4,d5
+        sub.w   d4,d5               | destination words - 1
+        bne.s   6f
+        and.w   d0,B_MASK1(a1)
+6:      exg     d4,a4
+        move.w  a4,d0
+        move.w  d4,a4               | a4 = bytes per line again
+        move.w  a5,d4
+        lsl.w   d4,d0
+        adda.w  d0,a3
+
+        | Source: columns
+        subq.w  #1,d1
+        lsr.w   #1,d1               | source words - 1
+        move.w  (sp)+,d0
+        cmp.w   d1,d5
+        ble.s   7f
+        ori.w   #0x40,d0            | fewer than destination words: no last read
+7:      move.b  d0,B_SKEW(a1)
+        move.w  d2,B_SXINC(a1)
+        mulu    d2,d1
+        moveq   #2,d0
+        sub.w   d1,d0
+        move.w  d0,B_SYINC(a1)
+
+        move.w  a0,d2
+        add.w   d2,d2
+        move.w  d2,B_DXINC(a1)
+        move.w  d5,d0
+        mulu    d2,d0
+        move.w  a4,d1
+        sub.w   d0,d1
+        move.w  d1,B_DYINC(a1)
+        addq.w  #1,d5
+        move.w  d5,B_XCNT(a1)
+        move.b  #2,B_HOP(a1)
+
+        add.w   d7,d7
+        lea     ops-tables-2(a6,d7.w),a2
+        move.w  a0,d1
+        subq.w  #1,d1
+        move.w  #0xC0,d7
+        move.l  #text_columns,d2
+8:      moveq   #1,d0
+        lsr.w   #1,d6
+        bcs.s   9f
+        moveq   #0,d0
+9:      move.b  (a2,d0.w),B_OP(a1)
+        move.l  d2,B_SRC(a1)
+        move.l  a3,B_DST(a1)
+        move.w  d3,B_YCNT(a1)
+        move.b  d7,B_CTL(a1)
+        addq.l  #2,a3
+        dbra    d1,8b
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+        .lcomm  text_columns,80*16

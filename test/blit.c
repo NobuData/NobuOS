@@ -15,7 +15,11 @@
 
 extern void cpu_fill(const struct fill *f);
 extern void cpu_copy(const struct copy *c);
+extern void cpu_text(const struct text *t);
 extern void check(const char *name, int ok);
+
+static const u16 screen_w[] = { 320, 640, 640 }, screen_h[] = { 200, 200, 400 };
+static const u16 screen_line[] = { 160, 160, 80 };
 
 static u32 noise;
 
@@ -126,6 +130,70 @@ static int fill_cases(u8 rez, u16 mode, void (*draw)(const struct fill *), u16 c
     return ok;
 }
 
+/* One pixel of one letter at a time, straight from the font. */
+static void slow_text(const struct text *t, u16 rez)
+{
+    u16 planes = 4 >> rez, high = rez == 2 ? 16 : 8;
+
+    for (u16 i = 0; i < t->length; i++) {
+        u8 c = t->string[i];
+        const u8 *glyph = (rez == 2 ? font8x16 : font8x8) +
+                          (c >= 32 && c < 128 ? (c - 32) * high : 0);
+
+        for (u16 row = 0; row < high; row++)
+            for (u16 col = 0; col < 8; col++) {
+                u16 x = t->x + 8 * i + col, bit = 0x8000 >> (x & 15);
+                int on = glyph[row] >> (7 - col) & 1;
+                u16 *w = (u16 *)(EXPECTED + (u32)(u16)(t->y + row) * screen_line[rez])
+                         + (x >> 4) * planes;
+
+                for (u16 p = 0; p < planes; p++) {
+                    int colour = t->colour >> p & 1, old = (w[p] & bit) != 0, new = old;
+
+                    switch (t->mode) {
+                    case 1: new = on & colour; break;
+                    case 2: new = on ? colour : old; break;
+                    case 3: new = old ^ on; break;
+                    case 4: new = on ? old : colour; break;
+                    }
+                    w[p] = new ? w[p] | bit : w[p] & ~bit;
+                }
+            }
+    }
+}
+
+static int text_cases(u8 rez, void (*draw)(const struct text *), int any_place, u16 cases)
+{
+    static char string[82];
+    u32 screen = REG32(0x44E);
+    u8 shift = REG8(0x44C);
+    int ok = 1;
+
+    for (u16 n = 0; n < cases && ok; n++) {
+        struct text t;
+
+        t.length = 1 + (n < 20 ? n : below(screen_w[rez] / 8));
+        for (u16 i = 0; i < sizeof string; i++)
+            string[i] = n % 5 ? 32 + below(96) : rnd();
+        t.string = string;
+        t.x = below(screen_w[rez] - 8 * t.length + 1);
+        if (!any_place)
+            t.x &= ~7;
+        t.y = below(screen_h[rez] - 15);
+        t.colour = rnd() & 15;
+        t.mode = any_place ? 1 + (n & 3) : 1;
+        start_from_noise();
+        slow_text(&t, rez);
+        REG32(0x44E) = DRAWN;
+        REG8(0x44C) = rez;
+        draw(&t);
+        REG32(0x44E) = screen;
+        REG8(0x44C) = shift;
+        ok = same();
+    }
+    return ok;
+}
+
 /*
  * Fill without pause and make sure the 200 Hz clock loses nothing.  A mono
  * screen is the hard case: one plane, so one 16 ms pass if it were not cut.
@@ -158,9 +226,6 @@ static int clock_survives(void)
     REG8(0x44C) = shift;
     return busy + 1 >= idle && busy <= idle + 5;    /* the last fill overruns */
 }
-
-static const u16 screen_w[] = { 320, 640, 640 }, screen_h[] = { 200, 200, 400 };
-static const u16 screen_line[] = { 160, 160, 80 };
 
 /*
  * What a copy means, a pixel at a time, always read from the untouched noise,
@@ -254,10 +319,13 @@ void test_blitter(void)
     check("copy same lines", copy_all(SAME_LINES));
     check("copy overlap", copy_all(SAME_RASTER));
     check("copy 1 plane", copy_all(SPREAD));
+    check("text", text_cases(0, blit_text, 1, 60) && text_cases(1, blit_text, 1, 60) &&
+                  text_cases(2, blit_text, 1, 60));
     check("clock with fill", clock_survives());
 #ifdef BENCH
     check("CPU baseline", fill_cases(0, 1, cpu_fill, 24) && fill_cases(0, 2, cpu_fill, 24) &&
                           fill_cases(0, 3, cpu_fill, 24) && fill_cases(0, 4, cpu_fill, 24));
+    check("CPU text base", text_cases(0, cpu_text, 0, 40));
     check("CPU copy base", copy_cases(0, APART, cpu_copy, 1, 64) &&
                            copy_cases(0, SAME_RASTER, cpu_copy, 1, 64));
 #endif
