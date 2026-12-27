@@ -358,6 +358,7 @@ restart:
 con_stat:
         lea     key_io,a0
         bra     1f
+| long midi_stat(void)                      -1 if a byte waits
 midi_stat:
         lea     midi_io,a0
 1:      moveq   #-1,d0
@@ -374,6 +375,7 @@ con_in: lea     key_io,a0
         move.l  (a1,d1.w),d0
         move.w  d1,IO_HEAD(a0)
         rts
+| long midi_in(void)                        wait for a byte
 midi_in:
         lea     midi_io,a0
         moveq   #1,d2
@@ -393,6 +395,7 @@ next:   move.w  IO_HEAD(a0),d1
 2:      move.l  (a0),a1
         rts
 
+| void ikbd_out(int device, int byte)       to the keyboard controller; waits its turn
 ikbd_out:
         move.w  6(sp),d0
 send_ikbd:
@@ -400,6 +403,7 @@ send_ikbd:
         beq     send_ikbd
         move.b  d0,KBD_DATA.w
         rts
+| void midi_out(int device, int byte)       to the MIDI port; waits its turn
 midi_out:
         move.w  6(sp),d0
 send_midi:
@@ -488,6 +492,6 @@ kbdvbase:
         .lcomm  repeat_left,2
         .lcomm  repeat_key,2
         .lcomm  repeat_rate,2       | delay, rate
-        .lcomm  shifts,2
+        .comm   shifts,2
         .lcomm  key_buffer,256
         .lcomm  midi_buffer,128

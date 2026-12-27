@@ -4,7 +4,8 @@
 """Link objects into a TOS program:  mkprg.py CROSS OUT.PRG OBJECTS...
 
 A TOS program carries a list of the longwords to relocate.  Linking twice, at
-two addresses, shows where they are: every longword that differs.
+two addresses, shows where they are: every longword that differs.  The program
+flags ask for a fast load: only the bss needs clearing.
 """
 import pathlib, subprocess, sys, tempfile
 cross, out, *objs = sys.argv[1:]
@@ -17,7 +18,9 @@ def link(base, d):
     subprocess.run([cross + "objcopy", "-O", "binary", "-R", ".bss", "-R", ".comment",
                     "-R", ".note*", "-R", ".eh_frame", elf, elf + ".bin"], check=True)
     nm = subprocess.run([cross + "nm", elf], check=True, capture_output=True, text=True).stdout
-    end = next(int(l.split()[0], 16) for l in nm.splitlines() if l.endswith(" _end"))
+    symbols = {l.split()[-1]: int(l.split()[0], 16) for l in nm.splitlines() if len(l.split()) == 3}
+    end = symbols["_end"]
+    assert symbols["_start"] == base, "_start must come first: programs are entered there"
     return pathlib.Path(elf + ".bin").read_bytes(), end - base
 
 with tempfile.TemporaryDirectory() as d:
@@ -55,6 +58,6 @@ if fixups:
     rel.append(0)
 else:
     rel += bytes(4)
-head = b"\x60\x1a" + b"".join(n.to_bytes(4, "big") for n in (len(image), 0, max(0, total - len(image)), 0, 0, 0)) + b"\0\0"
+head = b"\x60\x1a" + b"".join(n.to_bytes(4, "big") for n in (len(image), 0, max(0, total - len(image)), 0, 0, 1)) + b"\0\0"
 pathlib.Path(out).write_bytes(head + image + rel)
 print(f"{out}: {len(image)} bytes, {len(fixups)} relocations")

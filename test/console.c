@@ -19,9 +19,7 @@
 #define Kbdvbase()     T_w(14, 34)
 #define Iorec(d)       T_ww(14, 14, d)
 #define Cconin()       T_w(1, 1)
-#define Cconout(c)     T_ww(1, 2, c)
 #define Crawio(c)      T_ww(1, 6, c)
-#define Cnecin()       T_w(1, 8)
 #define Cconrs(b)      T_wl(1, 10, b)
 #define Cconis()       T_w(1, 11)
 
@@ -360,7 +358,6 @@ static int full_buffer(void)
 #define Bioskeys()     T_w(14, 24)
 #define Cursconf(f, r) ((short)T_www(14, 21, f, r))
 #define Ikbdws(n, p)   T_wwl(14, 25, n, p)
-#define Crawcin()      T_w(1, 7)
 #define Cconos()       T_w(1, 16)
 #define Midiws(n, p)   T_wwl(14, 12, n, p)
 

@@ -1,20 +1,25 @@
 # System calls
 
-Every call listed here is covered by `test/calls.c` or `test/console.c`. A call that is not listed is
+Every call listed here is covered by `test/calls.c`, `test/console.c` or
+`test/programs.c`. A call that is not listed is
 counted in `unimplemented` with its trap and function number. BIOS and XBIOS then
 return the function number, GEMDOS returns -32 (EINVFN), and AES and VDI calls
 return with nothing done.
 
 | Trap | Number | Call | Notes |
 |---|---|---|---|
-| GEMDOS (1) | 0x01, 0x02 | Cconin, Cconout | |
+| GEMDOS (1) | 0x00, 0x4C | Pterm0, Pterm | everything the program allocated is freed |
+| | 0x01, 0x02 | Cconin, Cconout | |
 | | 0x06 | Crawio | |
-| | 0x07, 0x08 | Crawcin, Cnecin | Control-C does not end a program yet |
+| | 0x07, 0x08 | Crawcin, Cnecin | Control-C ends the program in Cnecin, as in Cconin and Cconrs |
 | | 0x09 | Cconws | runs of text go through the Blitter |
 | | 0x0A | Cconrs | Backspace, Delete, Control-X, Return, Control-J |
 | | 0x0B, 0x10 | Cconis, Cconos | |
 | | 0x20 | Super | 0 enters, 1 asks, an old stack goes back |
 | | 0x30 | Sversion | reports 0.32, the TOS 2.06 level |
+| | 0x31 | Ptermres | |
+| | 0x48, 0x49, 0x4A | Malloc, Mfree, Mshrink | up to 256 blocks |
+| | 0x4B | Pexec | modes 4 to 7; 0 and 3 return -33 (EFILNF) until there are files |
 | BIOS (13) | 1, 2, 3, 8 | Bconstat, Bconin, Bconout, Bcostat | console, MIDI, keyboard controller, raw console; no printer or serial port yet |
 | | 5 | Setexc | includes the etv_ vectors at 0x100 |
 | | 6 | Tickcal | 20 ms |
@@ -50,6 +55,27 @@ round trip, including the caller's own push and clean-up, is 220 cycles in Hatar
 
 The entry code comes in two versions, for the 6-byte exception frame of the 68000
 and the 8-byte frame of later CPUs. The right one is installed at boot.
+
+## Memory and programs
+
+The records of the memory blocks are kept in the system's own memory, as in TOS, so
+a program that writes past its memory cannot damage them. Each block has an owner.
+When a program ends, in any way, what it owns is freed.
+
+Blocks form a list in address order, so a freed block joins its free neighbors at
+once. Malloc looks only at free blocks, and Mfree finds a block through a hash table.
+The time does not depend on the number of blocks in use (cycles in Hatari, including
+the trap, with one free block):
+
+| Blocks in use | Malloc | Mfree | Malloc, one plain list | Mfree, one plain list |
+|---|---|---|---|---|
+| 2 | 786 | 864 | 790 | 912 |
+| 10 | 786 | 864 | 1,238 | 2,064 |
+| 50 | 786 | 864 | 3,478 | 7,824 |
+| 200 | 786 | 864 | 11,878 | 29,424 |
+
+A program starts in user mode with its base page at 4(sp), all of its registers
+clear, and the largest free block. If its main routine just returns, it ends with 0.
 
 ## Console
 

@@ -47,6 +47,8 @@
         .equ    proc_usp,   0x3C8
         .equ    proc_stk,   0x3CC           | 16 words from the supervisor stack
         .equ    etv_timer,  0x400
+        .equ    etv_critic, 0x404
+        .equ    etv_term,   0x408
         .equ    memvalid,   0x420
         .equ    memctrl,    0x424
         .equ    phystop,    0x42E

@@ -9,7 +9,7 @@
         .include "src/hw.inc"
         .text
         .globl  bcon_init,bconstat,bconin,bconout,bcostat
-        .globl  cconin,cconout,crawio,crawcin,cconws,cconrs,cconis,cconos
+        .globl  cconin,cconout,crawio,crawcin,cnecin,cconws,cconrs,cconis,cconos
 
         .equ    CON,2
 
@@ -97,7 +97,7 @@ getchar:
         rts
 
 | long Cconin(void)                         with echo
-cconin: bsr     getchar
+cconin: bsr     cnecin
         move.l  d0,-(sp)
         bsr     putchar
         move.l  (sp)+,d0
@@ -117,7 +117,16 @@ crawio: move.w  (a0),d0
         bne     getchar
         rts
 
-| long Crawcin(void), long Cnecin(void)     without echo
+| long Cnecin(void)                         without echo
+cnecin: bsr     getchar
+        cmpi.b  #3,d0
+        bne     1f
+        move.l  d0,-(sp)
+        bsr     control_c                   | comes back only to the ROM itself
+        move.l  (sp)+,d0
+1:      rts
+
+| long Crawcin(void)                        Control-C is a key like any other
 crawcin:
         bra     getchar
 
@@ -160,7 +169,7 @@ cconrs: movem.l d3-d4/a3-a4,-(sp)
         move.l  a3,a4               | where the length goes
         addq.l  #1,a3
         moveq   #0,d3               | length
-1:      bsr     getchar
+1:      bsr     cnecin
         andi.w  #0xFF,d0
         cmpi.w  #13,d0
         beq     8f

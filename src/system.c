@@ -4,6 +4,7 @@
  * NobuOS - bring up the parts programs rely on, once RAM is known good.
  */
 #include "boot.h"
+#include "../test/trap.h"
 
 static u32 cookies[16];             /* name, value pairs; a zero name ends it */
 extern u16 blit_state;              /* traps.s */
@@ -68,6 +69,8 @@ void system_init(void)
     interrupts_init();
     bcon_init();
     keyboard_init();
+    mem_init();
+    process_init();
 
     n = cookie(n, 0x5F435055, cpu);                             /* _CPU */
     n = cookie(n, 0x5F56444F, ste ? 0x10000 : 0);               /* _VDO */
@@ -77,31 +80,49 @@ void system_init(void)
     REG32(0x5A0) = (u32)cookies;    /* _p_cookies */
 }
 
-static long gemdos_l(u16 call, const char *text)
+static void kilobytes(u16 n)
 {
-    register long d0 __asm__("d0");
-    __asm__ volatile("move.l %1,-(sp)\n\tmove.w %2,-(sp)\n\ttrap #1\n\taddq.l #6,sp"
-                     : "=d"(d0) : "g"(text), "dg"(call) : "d1", "d2", "a0", "a1", "a2", "cc", "memory");
-    return d0;
+    char s[8], *p = s + 7;
+
+    *p = 0;
+    do
+        *--p = '0' + n % 10;
+    while (n /= 10);
+    Cconws(p);
+    Cconws(" KB");
 }
 
 /*
- * Stands in for a desktop until programs can be loaded: shows what is typed.
- * Goes through the same system calls a program would use.
+ * Stands in for a desktop until there are disks: runs the one program that is
+ * built into the ROM, over and over.
  */
-void typewriter(void)
+void shell(void)
 {
+    extern const u16 welcome[];
     u32 start = REG32(0x4BA);
-    char s[4] = { 0 };                      /* even size: see the Makefile */
 
     while (REG32(0x4BA) < start + 300)      /* leave the RAM result up a moment */
         ;
     set_palette();
     console_init();
-    gemdos_l(9, "\033pNobuOS\033q  Nothing to boot yet.\r\n\nType to try the keyboard.\r\n\n\033e");
     for (;;) {
-        s[0] = gemdos_l(8, 0);              /* Cnecin */
-        s[1] = s[0] == '\r' ? '\n' : 0;
-        gemdos_l(9, s);
+        long page = load_image(welcome, 0, 0);
+
+        if (page < 0) {
+            Cconws("\033ENot enough memory to start a program.");
+            for (;;)
+                ;
+        }
+        /* The program's memory is not free now; Malloc(-1) tells afterwards. */
+        long result = Pexec(6, 0L, page, 0L);
+
+        /* It may have left the console in any state. */
+        Cconws("\033q\033v\r\n\nThe program ended");
+        if (result)
+            Cconws((short)result == -32 ? " with Control-C" : " with an error");
+        Cconws(".\r\nFree memory: ");
+        kilobytes(Malloc(-1L) >> 10);
+        Cconws(".\r\nPress a key to run it again.");
+        Cnecin();
     }
 }

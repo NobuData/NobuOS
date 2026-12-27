@@ -67,6 +67,6 @@ crashed:
         move.l  #0x12345678,proc_lives.w
         lea     STACKTOP,sp         | the old stack may be what broke
         move.l  d0,-(sp)
-        bsr     crash_screen
+        jsr     crash_screen
 2:      stop    #0x2700
         bra.s   2b

@@ -11,9 +11,11 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 6.** The ROM boots, tests RAM, starts its clocks, answers its
-first 44 system calls, and has a VT52 console, a keyboard and Blitter drawing. It
-cannot run programs yet: there is no program loader, file system, VDI or AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 7.** The ROM boots, tests RAM, starts its clocks, answers its
+first 51 system calls, and has a VT52 console, a keyboard and Blitter drawing. It loads
+and runs a small TOS program that is built into the ROM. There are no files yet, so it
+cannot load programs from a disk, and no VDI or AES. See [docs/CALLS.md](docs/CALLS.md)
+for what works.
 
 ## Build and run
 
@@ -61,6 +63,9 @@ screen turns a solid color:
 | `src/keyboard.s` | keyboard, mouse packets, MIDI input, key repeat |
 | `src/console.s` | VT52 console |
 | `src/bconio.s` | BIOS and GEMDOS character calls |
+| `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
+| `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
+| `programs/` | the program built into the ROM |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
