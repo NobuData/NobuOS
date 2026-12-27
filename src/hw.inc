@@ -22,15 +22,50 @@
         .equ    KBD_CTL,    0xFFFFFC00
         .equ    KBD_DATA,   0xFFFFFC02
         .equ    MIDI_CTL,   0xFFFFFC04
+        .equ    MFP_AER,    0xFFFFFA03
+        .equ    MFP_DDR,    0xFFFFFA05
+        .equ    MFP_IERA,   0xFFFFFA07      | IERB, IPRx, ISRx, IMRx follow at +2 each
+        .equ    MFP_IERB,   0xFFFFFA09
+        .equ    MFP_IPRA,   0xFFFFFA0B
+        .equ    MFP_ISRA,   0xFFFFFA0F
+        .equ    MFP_ISRB,   0xFFFFFA11
+        .equ    MFP_IMRA,   0xFFFFFA13
+        .equ    MFP_IMRB,   0xFFFFFA15
+        .equ    MFP_VR,     0xFFFFFA17
+        .equ    MFP_TACR,   0xFFFFFA19
+        .equ    MFP_TBCR,   0xFFFFFA1B
+        .equ    MFP_TCDCR,  0xFFFFFA1D
+        .equ    MFP_TADR,   0xFFFFFA1F
+        .equ    MFP_TBDR,   0xFFFFFA21
+        .equ    MFP_TCDR,   0xFFFFFA23
+        .equ    MFP_TDDR,   0xFFFFFA25
 | --- documented system variables ------------------------------------------
+        .equ    proc_lives, 0x380           | 0x12345678 = the crash record is valid
+        .equ    proc_dregs, 0x384           | d0-d7, a0-a6, ssp
+        .equ    proc_enum,  0x3C4           | exception number, in the first byte
+        .equ    proc_usp,   0x3C8
+        .equ    proc_stk,   0x3CC           | 16 words from the supervisor stack
+        .equ    etv_timer,  0x400
         .equ    memvalid,   0x420
         .equ    memctrl,    0x424
         .equ    phystop,    0x42E
         .equ    _membot,    0x432
         .equ    _memtop,    0x436
         .equ    memval2,    0x43A
+        .equ    _timer_ms,  0x442
+        .equ    sshiftmd,   0x44C
         .equ    _v_bas_ad,  0x44E
+        .equ    vblsem,     0x452
+        .equ    nvbls,      0x454
+        .equ    _vblqueue,  0x456
+        .equ    colorptr,   0x45A
+        .equ    screenpt,   0x45E
+        .equ    _vbclock,   0x462
+        .equ    _frclock,   0x466
+        .equ    _hz_200,    0x4BA
+        .equ    _drvbits,   0x4C2
         .equ    memval3,    0x51A
+        .equ    _longframe, 0x59E
         .equ    MAGIC1,     0x752019F3
         .equ    MAGIC2,     0x237698AA
         .equ    MAGIC3,     0x5555AAAA

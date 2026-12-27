@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The NobuOS Authors */
+/*
+ * NobuOS - declarations shared by the C half of the ROM.
+ */
+#ifndef BOOT_H
+#define BOOT_H
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned long u32;
+
+#define REG8(a)  (*(volatile u8 *)(a))
+#define REG32(a) (*(volatile u32 *)(a))
+
+enum { C_BG, C_TEXT, C_DIM, C_PCB, C_CHIP, C_PASS, C_FAIL, C_PIN, C_WRITE, C_MARCH };
+
+/* Filled in by boot.s and video.s */
+extern u32 v_bank[2];
+extern u8 v_warm, v_conf, v_mono;
+
+/* Assembly */
+extern int probe_byte(volatile u8 *address);
+extern int cpu_type(void);
+extern void video_init(void);
+extern void vectors_init(void);
+extern void interrupts_init(void);
+extern void traps_init(int cpu);
+extern void screen_at(u32 address);
+
+/* C */
+extern void clear_line(u16 y);
+extern void system_init(void);
+extern void crash_screen(int vector);
+extern void run_tests(void);
+
+/* ------------------------------------------------ register-call wrappers --- */
+
+/*
+ * Text positions are steps of 4 grid pixels.  A character advances two steps
+ * in colour (8x8 font) and one in mono (8x16 font); COL(n) is the position of
+ * colour column n.  The text functions return the position after the text.
+ */
+#define COL(n)   ((n) * 2)
+#define ADVANCE  (v_mono ? 1 : 2)
+
+/* Fill part of a 16-pixel column; mask selects the pixels. */
+static inline void box(u16 col, u16 y, u16 h, u16 mask, u16 colour)
+{
+    register u16 d0 __asm__("d0") = col, d1 __asm__("d1") = y;
+    register u16 d2 __asm__("d2") = h, d3 __asm__("d3") = mask;
+    register u16 d4 __asm__("d4") = colour;
+    __asm__ volatile("jsr fill" : : "d"(d0), "d"(d1), "d"(d2), "d"(d3), "d"(d4)
+                     : "cc", "memory");
+}
+
+static inline u16 text(u16 step, u16 y, u16 colour, const char *s)
+{
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
+    register u16 d3 __asm__("d3") = colour;
+    register const char *a0 __asm__("a0") = s;
+    __asm__ volatile("jsr puts" : "+d"(d0), "+a"(a0) : "d"(d1), "d"(d3)
+                     : "d2", "cc", "memory");
+    return d0;
+}
+
+static inline u16 hex(u16 step, u16 y, u16 colour, u32 value, u16 digits)
+{
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
+    register u16 d3 __asm__("d3") = colour, d4 __asm__("d4") = digits;
+    register u32 d5 __asm__("d5") = value;
+    __asm__ volatile("jsr puthex" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d4), "d"(d5)
+                     : "d2", "cc", "memory");
+    return d0;
+}
+
+static inline u16 dec(u16 step, u16 y, u16 colour, u16 value)
+{
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
+    register u16 d3 __asm__("d3") = colour;
+    register u32 d5 __asm__("d5") = value;
+    __asm__ volatile("jsr putdec" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d5)
+                     : "d2", "cc", "memory");
+    return d0;
+}
+
+/* Draw text so that it ends at colour column `end`. */
+static inline void text_right(u16 end, u16 y, u16 colour, const char *s)
+{
+    u16 n = 0;
+
+    while (s[n])
+        n++;
+    text(COL(end) - n * ADVANCE, y, colour, s);
+}
+
+#endif
