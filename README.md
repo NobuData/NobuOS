@@ -1,2 +1,68 @@
 # NobuOS
 Vanity OS for the Atari ST
+
+A from-scratch operating system ROM for the Atari STE. The aim is to be the
+fastest OS the hardware can run while still running GEM programs.
+
+**Status: milestone 1.** The ROM boots, sizes RAM, tests it and stops. There is
+no GEMDOS, VDI or AES yet.
+
+## Build and run
+
+    make          # build/nobuos.img, 256 KB at $E00000
+    make run      # starts Hatari as a 4 MB STE
+
+Needs Python 3 and an m68k GNU toolchain. The default is Ubuntu's
+`gcc-14-m68k-linux-gnu`; for another one use e.g. `make CROSS=m68k-elf- GCCVER=`.
+
+## Boot RAM test
+
+| Input | Effect |
+|---|---|
+| none | Quick test: one address pattern over all RAM, then clear |
+| Shift, at power-on or during the first two passes | Thorough test, 10 passes |
+| any other key | Skip the rest, then clear |
+| warm reset | No test; RAM above $18000 is kept |
+
+The quick test checks every cell with one value (0 or 1). The thorough test
+checks both values, a checkerboard, and a march up and down.
+
+Each drawn chip is one data bit, D15 on the left. Real SIMMs may use fewer,
+wider chips, so trust the SIMM rather than the chip. The first 96 KB hold the
+screen and stack, so they are proven first, without using RAM. If that fails the
+screen turns a solid colour:
+
+| Colour | Meaning |
+|---|---|
+| blue | no RAM in bank 0 |
+| red | bank 0, D15-8 SIMM |
+| yellow | bank 0, D7-0 SIMM |
+| magenta | both bank 0 SIMMs |
+| white | unexpected exception |
+
+## Source
+
+| File | Contents |
+|---|---|
+| `src/boot.s` | reset, bank sizing, low-memory proof, CPU detection |
+| `src/memtest.s` | the per-byte test loops, with cycle counts |
+| `src/video.s` | boot display, colour and mono |
+| `src/ramtest.c` | layout, test sequence, keyboard |
+| `tools/shot.sh` | headless Hatari screenshot |
+
+Rule of thumb: assembly where every byte, call or interrupt passes through; C
+elsewhere. The build fails if GCC emits anything newer than a 68000 instruction.
+
+## Testing the test
+
+    make B=build/bad FAULT_ADDR=0x2A1234 FAULT_BITS=0x0400 [FAULT_PASS=n]
+    make B=build/low FAULT_LOW=0x0001
+
+## Provenance
+
+Written from public hardware and system-variable documentation. No Atari TOS or
+EmuTOS code; please keep contributions free of both. Glyphs are from Daniel Hepper's public-domain font8x8.
+
+## License
+
+Apache License 2.0. See `LICENSE` and `NOTICE`.
