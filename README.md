@@ -119,8 +119,9 @@ shapes are where setup still costs more than drawing.
 
     make B=build/test TESTS=1 && python3 tools/runtests.py [-v]
 
-boots a test ROM in Hatari as six machines (512 KB to 4 MB, mono, Mega STE, 68010
-and 68030) and checks every system call from user mode.
+boots a test ROM in Hatari as eight machines (512 KB to 4 MB, mono, Mega STE, 68010
+and 68030), checks every system call from user mode, and compares all drawing pixel
+by pixel. Everything is tested in low, medium and high resolution.
 
     make tos-test                         # build/calltest.prg
 

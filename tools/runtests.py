@@ -3,6 +3,9 @@
 # Copyright 2026 The NobuOS Authors
 """Boot the TESTS=1 ROM headless in several machines and report the results.
 
+Every resolution is covered: color machines run the system call tests in low and
+in medium, mono machines in high, and each run draws in all three formats.
+
     make B=build/test TESTS=1 && python3 tools/runtests.py
 
 Needs hatari and Xvfb.  Exits non-zero if a test fails or a run never ends.
@@ -16,8 +19,10 @@ RUNS = {
     "STE 512 KB": ["--machine", "ste", "--memsize", "512"],
     "STE mono": ["--machine", "ste", "--memsize", "1", "--monitor", "mono"],
     "Mega STE": ["--machine", "megaste", "--memsize", "4"],
+    "Mega STE mono": ["--machine", "megaste", "--memsize", "4", "--monitor", "mono"],
     "STE 68010": ["--machine", "ste", "--memsize", "1", "--cpulevel", "1"],
     "STE 68030": ["--machine", "ste", "--memsize", "1", "--cpulevel", "3"],
+    "68030 mono": ["--machine", "ste", "--memsize", "1", "--cpulevel", "3", "--monitor", "mono"],
 }
 nm = subprocess.run(["m68k-linux-gnu-nm", elf], check=True, capture_output=True, text=True).stdout
 log = next(int(l.split()[0], 16) for l in nm.splitlines() if l.split()[-1] == "test_log")
@@ -29,23 +34,23 @@ def run(item):
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
     dump, act, cmd = (d / f for f in ("dump", "act", "cmd"))
-    act.write_text(f"savebin {dump} ${log:x} $a0a\n")
+    act.write_text(f"savebin {dump} ${log:x} $100a\n")
     cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
     h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "60000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0xA0A):
+    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x100A):
         time.sleep(0.2)
     h.kill()
     h.wait()
     if not dump.exists():
-        return f"{name:12} DID NOT FINISH", 1
+        return f"{name:14} DID NOT FINISH", 1
     raw = dump.read_bytes()
     n, ok, failed = (int.from_bytes(raw[i:i + 2], "big") for i in (4, 6, 8))
     lines = [l for l in raw[10:10 + n].decode().split("\r\n")
              if l.startswith("FAIL") or l and "-v" in sys.argv]
-    return "\n    ".join([f"{name:12} {ok} passed, {failed} failed", *lines]), failed
+    return "\n    ".join([f"{name:14} {ok} passed, {failed} failed", *lines]), failed
 
 
 bad = 0
