@@ -61,7 +61,10 @@ elsewhere. The build fails if GCC emits anything newer than a 68000 instruction.
 ## Provenance
 
 Written from public hardware and system-variable documentation. No Atari TOS or
-EmuTOS code; please keep contributions free of both. Glyphs are from Daniel Hepper's public-domain font8x8.
+EmuTOS code; please keep contributions free of both.
+
+Mono screens use the Atari ST 8x16 system font, from a BSD-licensed conversion.
+Colour screens use an 8x8 font drawn for NobuOS to match it. See `NOTICE`.
 
 ## License
 

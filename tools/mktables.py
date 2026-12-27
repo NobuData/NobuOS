@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The NobuOS Authors
-"""Generate build/tables.inc: the 8x8 boot font and the pixel-doubling table.
+"""Generate build/tables.inc: the boot fonts and the pixel-doubling table.
 
-The glyphs in font8x8.txt come from Daniel Hepper's public-domain font8x8.
+Colour screens use font8x8.txt, mono screens font8x16.txt, as on the ST.
+See NOTICE for where the glyphs come from.
 """
 import pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
-rows = [l.split("|")[0].split() for l in (root / "tools/font8x8.txt").read_text().splitlines()]
-out = ["font:"]
-out += ["        .byte   " + ",".join("0x" + b for b in r) for r in rows]
+out = []
+for name, height in (("font8x8", 8), ("font8x16", 16)):
+    out.append(f"{name}:")
+    for line in (root / f"tools/{name}.txt").read_text().splitlines():
+        row = line.split("|")[0].split()
+        assert len(row) == height, line
+        out.append("        .byte   " + ",".join("0x" + b for b in row))
 out.append("doubled:")
 def dbl(n):
     return sum(3 << (2 * b) for b in range(8) if n >> b & 1)

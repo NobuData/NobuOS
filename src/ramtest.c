@@ -40,6 +40,14 @@ extern long march_up(u32), march_down(u32);
 
 /* ------------------------------------------------ register-call wrappers --- */
 
+/*
+ * Text positions are steps of 4 grid pixels.  A character advances two steps
+ * in colour (8x8 font) and one in mono (8x16 font); COL(n) is the position of
+ * colour column n.  The text functions return the position after the text.
+ */
+#define COL(n)   ((n) * 2)
+#define ADVANCE  (v_mono ? 1 : 2)
+
 /* Fill part of a 16-pixel column; mask selects the pixels. */
 static inline void box(u16 col, u16 y, u16 h, u16 mask, u16 colour)
 {
@@ -50,9 +58,9 @@ static inline void box(u16 col, u16 y, u16 h, u16 mask, u16 colour)
                      : "cc", "memory");
 }
 
-static inline u16 text(u16 cell, u16 y, u16 colour, const char *s)
+static inline u16 text(u16 step, u16 y, u16 colour, const char *s)
 {
-    register u16 d0 __asm__("d0") = cell, d1 __asm__("d1") = y;
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
     register u16 d3 __asm__("d3") = colour;
     register const char *a0 __asm__("a0") = s;
     __asm__ volatile("jsr puts" : "+d"(d0), "+a"(a0) : "d"(d1), "d"(d3)
@@ -60,9 +68,9 @@ static inline u16 text(u16 cell, u16 y, u16 colour, const char *s)
     return d0;
 }
 
-static inline u16 hex(u16 cell, u16 y, u16 colour, u32 value, u16 digits)
+static inline u16 hex(u16 step, u16 y, u16 colour, u32 value, u16 digits)
 {
-    register u16 d0 __asm__("d0") = cell, d1 __asm__("d1") = y;
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
     register u16 d3 __asm__("d3") = colour, d4 __asm__("d4") = digits;
     register u32 d5 __asm__("d5") = value;
     __asm__ volatile("jsr puthex" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d4), "d"(d5)
@@ -70,14 +78,24 @@ static inline u16 hex(u16 cell, u16 y, u16 colour, u32 value, u16 digits)
     return d0;
 }
 
-static inline u16 dec(u16 cell, u16 y, u16 colour, u16 value)
+static inline u16 dec(u16 step, u16 y, u16 colour, u16 value)
 {
-    register u16 d0 __asm__("d0") = cell, d1 __asm__("d1") = y;
+    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
     register u16 d3 __asm__("d3") = colour;
     register u32 d5 __asm__("d5") = value;
     __asm__ volatile("jsr putdec" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d5)
                      : "d2", "cc", "memory");
     return d0;
+}
+
+/* Draw text so that it ends at colour column `end`. */
+static void text_right(u16 end, u16 y, u16 colour, const char *s)
+{
+    u16 n = 0;
+
+    while (s[n])
+        n++;
+    text(COL(end) - n * ADVANCE, y, colour, s);
 }
 
 /* ------------------------------------------------------------- display --- */
@@ -122,13 +140,13 @@ static void draw_screen(void)
 {
     u16 c;
 
-    text(1, 6, C_TEXT, "NobuOS");
-    text(31, 6, C_DIM, "RAM test");
+    text(COL(1), 6, C_TEXT, "NobuOS");
+    text_right(39, 6, C_DIM, "RAM test");
     for (c = 0; c < 20; c++)
         box(c, 17, 1, c == 0 ? 0x00FF : c == 19 ? 0xFF00 : 0xFFFF, C_DIM);
 
-    text(1, 22, C_DIM, "Machine");
-    c = text(10, 22, C_TEXT, probe_byte(&REG8(0xFFFF8E21)) ? "Mega STE" :
+    text(COL(1), 22, C_DIM, "Machine");
+    c = text(COL(10), 22, C_TEXT, probe_byte(&REG8(0xFFFF8E21)) ? "Mega STE" :
              probe_byte(&REG8(0xFFFF8901)) ? "STE" : "ST");
     c = text(c, 22, C_TEXT, ", 68");
     u16 cpu = cpu_type();
@@ -139,23 +157,23 @@ static void draw_screen(void)
     else
         dec(text(c, 22, C_TEXT, "0"), 22, C_TEXT, cpu);
 
-    text(1, 32, C_DIM, "Memory");
-    text(dec(10, 32, C_TEXT, top >> 10), 32, C_TEXT, " KB");
-    text(1, 42, C_DIM, "Test");
+    text(COL(1), 32, C_DIM, "Memory");
+    text(dec(COL(10), 32, C_TEXT, top >> 10), 32, C_TEXT, " KB");
+    text(COL(1), 42, C_DIM, "Test");
 
     for (u16 b = 0; b < 2; b++) {
         u16 y = SIMM_Y(b);
-        c = dec(text(1, y - 10, C_DIM, "Bank "), y - 10, C_DIM, b);
+        c = dec(text(COL(1), y - 10, C_DIM, "Bank "), y - 10, C_DIM, b);
         if (!v_bank[b]) {
             text(c, y - 10, C_DIM, "  empty");
             continue;
         }
         const char *size = v_bank[b] == 0x200000 ? "1 MB" :
                            v_bank[b] == 0x80000 ? "256K" : "64K";
-        text(c + 1, y - 10, C_TEXT, size);
-        text(14, y - 10, C_DIM, "D15-8");
-        text(21, y - 10, C_TEXT, size);
-        text(35, y - 10, C_DIM, "D7-0");
+        text(c + 2, y - 10, C_TEXT, size);
+        text_right(19, y - 10, C_DIM, "D15-8");
+        text(COL(21), y - 10, C_TEXT, size);
+        text_right(39, y - 10, C_DIM, "D7-0");
         draw_simm(0, y);
         draw_simm(10, y);
     }
@@ -192,14 +210,14 @@ static void show_addr(u32 a)
         u16 s = 20 - 4 * i;
         u16 d = a >> s & 15;
         if (d != (shown_addr >> s & 15))
-            hex(10 + i, STATUS_Y, C_TEXT, d, 1);
+            hex(COL(10) + i * ADVANCE, STATUS_Y, C_TEXT, d, 1);
     }
     shown_addr = a;
 }
 
 static void show_mode(void)
 {
-    text(10, 42, C_TEXT, full ? "Thorough" : "Quick   ");
+    text(COL(10), 42, C_TEXT, full ? "Thorough" : "Quick   ");
     full_shown = full;
 }
 
@@ -302,9 +320,9 @@ static void run_sweep(const struct sweep *s, u16 number, u16 total)
     last_row = 0xFFFF;
     if (interactive) {
         clear_line(DETAIL_Y);
-        u16 c = dec(1, DETAIL_Y, C_DIM, number);
+        u16 c = dec(COL(1), DETAIL_Y, C_DIM, number);
         c = dec(text(c, DETAIL_Y, C_DIM, "/"), DETAIL_Y, C_DIM, total);
-        text(c + 1, DETAIL_Y, C_DIM, s->label);
+        text(c + 2, DETAIL_Y, C_DIM, s->label);
     }
     if (s->op != DOWN)
         paint_range(0, LOWEND, s->colour);
@@ -352,18 +370,18 @@ static void report(void)
     clear_line(DETAIL_Y);
     if (failed) {
         u16 b = fail_addr >= v_bank[0];
-        c = text(1, STATUS_Y, C_FAIL, "RAM FAULT");
+        c = text(COL(1), STATUS_Y, C_FAIL, "RAM FAULT");
         c = hex(text(c, STATUS_Y, C_TEXT, " at $"), STATUS_Y, C_TEXT, fail_addr, 6);
         hex(text(c, STATUS_Y, C_TEXT, ", bits $"), STATUS_Y, C_TEXT, fail_bits, 4);
-        c = dec(text(1, DETAIL_Y, C_TEXT, "Replace bank "), DETAIL_Y, C_TEXT, b);
+        c = dec(text(COL(1), DETAIL_Y, C_TEXT, "Replace bank "), DETAIL_Y, C_TEXT, b);
         text(c, DETAIL_Y, C_TEXT,
              !(fail[b] & 0xFF) ? ", left SIMM (D15-8)" :
              !(fail[b] & 0xFF00) ? ", right SIMM (D7-0)" : ", both SIMMs");
         return;
     }
-    text(1, STATUS_Y, C_TEXT, v_warm ? "RAM kept, warm start" :
+    text(COL(1), STATUS_Y, C_TEXT, v_warm ? "RAM kept, warm start" :
          skip ? "RAM not fully tested, skipped" : "RAM OK");
-    text(1, DETAIL_Y, C_DIM, "Nothing to boot yet.");
+    text(COL(1), DETAIL_Y, C_DIM, "Nothing to boot yet.");
 }
 
 /* Entered from boot.s with a stack and zeroed variables. */
@@ -374,15 +392,15 @@ void __attribute__((noreturn)) boot_main(void)
     draw_screen();
 
     if (v_warm) {
-        text(10, 42, C_TEXT, "Not run");
+        text(COL(10), 42, C_TEXT, "Not run");
     } else {
 #ifdef FAULT_ADDR
         full = FAULT_PASS > 1;
 #endif
         show_mode();
-        text(1, STATUS_Y, C_DIM, "Address");
+        text(COL(1), STATUS_Y, C_DIM, "Address");
         shown_addr = 0xFFFFFF;
-        text(17, STATUS_Y, C_DIM, "Shift: full  Key: skip");
+        text_right(39, STATUS_Y, C_DIM, "Shift: full  Key: skip");
         interactive = 1;
         for (u16 i = 0; i < (full ? THOROUGH : QUICK) && !skip; i++) {
             run_sweep(&sweeps[i], i + 1, full ? THOROUGH : QUICK);

@@ -37,7 +37,7 @@ $(B)/%.o: src/%.c | $(B)
 	$(CC) $(CFLAGS) $(DEFS) -fno-lto -S $< -o $(B)/$*.lst
 	$(CROSS)as -m68000 $(B)/$*.lst -o /dev/null
 
-build/tables.inc: tools/mktables.py tools/font8x8.txt
+build/tables.inc: tools/mktables.py tools/font8x8.txt tools/font8x16.txt
 	python3 $<
 
 $(B):

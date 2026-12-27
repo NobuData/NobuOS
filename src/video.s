@@ -6,6 +6,11 @@
 | Everything is laid out on a 320x200 grid.  A colour monitor shows it as is;
 | a mono monitor gets the same picture doubled to 640x400, with colours
 | turned into patterns.  Both modes use 160 bytes per logical line.
+|
+| Text is not doubled: as on the ST, colour uses the 8x8 font and mono the
+| 8x16 one, so a mono character is half as wide on the grid.  Text positions
+| therefore count steps of 4 grid pixels: a character advances 2 steps in
+| colour and 1 in mono.
 
         .include "src/hw.inc"
         .text
@@ -132,9 +137,9 @@ double_word:
         rts
 
 | Draw one character on the background colour.
-| in: d0.w cell 0-39, d1.w y, d2.b character, d3.w colour
-| keeps all registers
-putc:   movem.l d0-d7/a0-a2,-(sp)
+| in: d0.w text step (even in colour), d1.w y, d2.b character, d3.w colour
+| out: d0 = next text step.  keeps all other registers
+putc:   movem.l d0-d7/a0-a1,-(sp)
         lea     SCREEN,a0
         mulu    #160,d1
         adda.l  d1,a0
@@ -143,11 +148,12 @@ putc:   movem.l d0-d7/a0-a2,-(sp)
         bpl.s   1f
         moveq   #0,d2
 1:      lsl.w   #3,d2
-        lea     font(pc),a1
-        adda.w  d2,a1
-        moveq   #7,d7
         tst.b   v_mono
         bne.s   5f
+        lea     font8x8(pc),a1
+        adda.w  d2,a1
+        moveq   #7,d7
+        lsr.w   #1,d0               | byte column
         move.w  d0,d4
         andi.w  #1,d0
         andi.w  #0xFFFE,d4
@@ -166,34 +172,33 @@ putc:   movem.l d0-d7/a0-a2,-(sp)
         dbra    d6,3b
         lea     160-8(a0),a0
         dbra    d7,2b
-        bra.s   9f
-5:      add.w   d0,d0
+        movem.l (sp)+,d0-d7/a0-a1
+        addq.w  #2,d0
+        rts
+5:      add.w   d2,d2
+        lea     font8x16(pc),a1
+        adda.w  d2,a1
         adda.w  d0,a0
-        lea     doubled(pc),a2
-6:      moveq   #0,d4
-        move.b  (a1)+,d4
-        add.w   d4,d4
-        move.w  (a2,d4.w),d4
-        move.w  d4,(a0)
-        move.w  d4,80(a0)
-        lea     160(a0),a0
+        moveq   #15,d7
+6:      move.b  (a1)+,(a0)
+        lea     80(a0),a0
         dbra    d7,6b
-9:      movem.l (sp)+,d0-d7/a0-a2
+        movem.l (sp)+,d0-d7/a0-a1
+        addq.w  #1,d0
         rts
 
 | Draw a zero-terminated string.
-| in: a0 text, d0.w cell, d1.w y, d3.w colour
-| out: d0 = next cell, a0 past the terminator, d2 changed
+| in: a0 text, d0.w text step, d1.w y, d3.w colour
+| out: d0 = next text step, a0 past the terminator, d2 changed
 puts:
 1:      move.b  (a0)+,d2
         beq.s   2f
         bsr     putc
-        addq.w  #1,d0
         bra.s   1b
 2:      rts
 
-| Draw the low d4.w hex digits of d5.l.   in: d0 cell, d1 y, d3 colour
-| out: d0 = next cell.  changes d2
+| Draw the low d4.w hex digits of d5.l.   in: d0 text step, d1 y, d3 colour
+| out: d0 = next text step.  changes d2
 puthex: movem.l d4-d6,-(sp)
         move.w  d4,d6
         neg.w   d6
@@ -209,13 +214,12 @@ puthex: movem.l d4-d6,-(sp)
         bls.s   2f
         addq.b  #7,d2
 2:      bsr     putc
-        addq.w  #1,d0
         dbra    d4,1b
         movem.l (sp)+,d4-d6
         rts
 
-| Draw d5.w in decimal.   in: d0 cell, d1 y, d3 colour
-| out: d0 = next cell.  changes d2
+| Draw d5.w in decimal.   in: d0 text step, d1 y, d3 colour
+| out: d0 = next text step.  changes d2
 putdec: movem.l d4-d5,-(sp)
         moveq   #0,d4
         andi.l  #0xFFFF,d5
@@ -229,7 +233,6 @@ putdec: movem.l d4-d5,-(sp)
 2:      move.w  (sp)+,d2
         addi.b  #'0',d2
         bsr     putc
-        addq.w  #1,d0
         subq.w  #1,d4
         bne.s   2b
         movem.l (sp)+,d4-d5
