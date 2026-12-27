@@ -143,6 +143,11 @@ EmuTOS code; please keep contributions free of both.
 Mono screens use the Atari ST 8x16 system font, from a BSD-licensed conversion.
 Color screens use an 8x8 font drawn for NobuOS to match it. See `NOTICE`.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Performance work, AI-assisted work and reports
+from real hardware are all welcome.
+
 ## License
 
 Apache License 2.0. See `LICENSE` and `NOTICE`.
