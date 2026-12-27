@@ -328,6 +328,7 @@ void __attribute__((noreturn)) boot_main(void)
         text(COL(1), 26, C_FAIL, "This machine has no Blitter.");
         text(COL(1), 38, C_TEXT, "NobuOS needs one: an STE, a Mega STE,");
         text(COL(1), 48, C_TEXT, "or an ST with the chip fitted.");
+        text(COL(1), 66, C_FAIL, "SYSTEM HALTED");
         for (;;)
             ;
     }

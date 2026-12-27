@@ -14,7 +14,8 @@ B      ?= build
 #   make B=build/bench TESTS=1 BENCH=1      also check the CPU fill used as a baseline
 #   make B=build/crash CRASH=illegal        execute one instruction and crash
 #   make B=build/demo DEMO=blit_fill        draw 400 windows; or DEMO=cpu_fill
-DEFS   := $(if $(TESTS)$(DEMO),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
+#   make B=build/drag DRAG=blit_copy        drag a window; or DRAG=cpu_copy
+DEFS   := $(if $(TESTS)$(DEMO)$(DRAG),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
 comma  := ,
 ADEFS  := $(if $(FAULT_LOW),-Wa$(comma)--defsym$(comma)FAULT_LOW=$(FAULT_LOW))
 
@@ -24,7 +25,7 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o blit-test.o cpufill.o) $(if $(DEMO),demo.o cpufill.o))
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o blit-test.o cpufill.o cpucopy.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf
 	$(CROSS)objcopy -O binary -j .text --gap-fill 0xFF --pad-to 0xE40000 $< $@
@@ -39,6 +40,9 @@ $(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
 
 $(B)/blit-test.o: test/blit.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) $(if $(BENCH),-DBENCH) -c $< -o $@
+
+$(B)/drag.o: test/drag.c src/boot.h | $(B)
+	$(CC) $(CFLAGS) -DDRAG=$(DRAG) -c $< -o $@
 
 $(B)/demo.o: test/demo.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) -DDEMO=$(DEMO) -c $< -o $@

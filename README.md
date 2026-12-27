@@ -1,14 +1,18 @@
 # NobuOS
 Vanity OS for the Atari ST
 
+NobuOS is a hyper-optimized, from-scratch replacement for the standard Atari TOS,
+with emphasis on using the Blitter as much as possible, along with
+Assembler-optimized system calls.
+
 > [!IMPORTANT]
 > **This ROM will not operate in an Atari ST model without a Blitter. Blitter is required for this ROM.**
 
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 3.** The ROM boots, tests RAM, starts its clocks, answers its
-first 22 system calls and fills rectangles with the Blitter. It cannot run programs
+**Status: milestone 4.** The ROM boots, tests RAM, starts its clocks, answers its
+first 22 system calls, and fills and copies rectangles with the Blitter. It cannot run programs
 yet: there is no file system, console or AES, and the VDI has no calls yet. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
@@ -53,7 +57,7 @@ screen turns a solid colour:
 | `src/except.s` | exception vectors, crash record |
 | `src/irq.s` | 200 Hz clock, vertical blank and its queue |
 | `src/traps.s` | trap entry and the system calls |
-| `src/blit.s` | Blitter rectangle fill |
+| `src/blit.s` | Blitter rectangle fill and block copy |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, colour and mono |
@@ -72,17 +76,30 @@ The Blitter runs in hog mode, in slices of under a millisecond with interrupts
 served in between. Rectangle fills in low resolution, in 8 MHz cycles, against a
 careful general CPU version (`test/cpufill.s`):
 
-| | CPU | Blitter | |
+| Fill | CPU | Blitter | |
 |---|---|---|---|
-| 8x8, solid | 2,100 | 1,556 | 1.3x |
-| 60x10, solid | 5,148 | 2,420 | 2.1x |
-| 160x100, solid | 58,340 | 22,476 | 2.6x |
-| 160x100, pattern | 80,724 | 22,644 | 3.6x |
-| 320x200, solid | 159,908 | 66,836 | 2.4x |
-| 320x200, XOR | 299,076 | 130,836 | 2.3x |
+| 8x8, black or white | 2,100 | 1,180 | 1.8x |
+| 8x8, other colours | 2,100 | 1,624 | 1.3x |
+| 60x10, solid | 5,148 | 2,412 | 2.1x |
+| 160x100, solid | 58,340 | 22,464 | 2.6x |
+| 160x100, pattern | 80,724 | 22,632 | 3.6x |
+| 320x200, solid | 159,908 | 66,824 | 2.4x |
+| 320x200, XOR | 299,076 | 130,824 | 2.3x |
 
 One exception: a whole-screen clear written specially for the CPU, with 13
 registers per `movem`, takes about as long as the Blitter.
+
+Copies, against `test/cpucopy.s`:
+
+| Copy | CPU | Blitter | |
+|---|---|---|---|
+| 16x16 icon to any position | 11,788 | 3,392 | 3.5x |
+| 160x100 window, 3 pixels right and 1 down | 228,024 | 40,788 | 5.6x |
+| 160x100 window, same bit position | 79,576 | 40,788 | 2.0x |
+| 320x192 scroll by 8 lines | 226,504 | 126,376 | 1.8x |
+
+On the large copies the Blitter spends 94 to 97% of the time moving data. Small
+shapes are where setup still costs more than drawing.
 
 ## Tests
 

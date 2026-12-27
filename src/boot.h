@@ -35,6 +35,17 @@ struct fill {
 };
 extern void blit_fill(const struct fill *f);
 
+/* A block copy at any alignment; see blit.s. */
+struct copy {
+    short sx, sy, dx, dy, w, h;
+    const void *src;
+    void *dst;
+    short src_line, dst_line;           /* bytes */
+    short src_planes, dst_planes;
+    u8 op[4];
+};
+extern void blit_copy(const struct copy *c);
+
 /* C */
 extern void clear_line(u16 y);
 extern void system_init(void);

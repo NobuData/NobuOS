@@ -9,10 +9,12 @@
 
         .include "src/hw.inc"
         .text
-        .globl  blit_fill
+        .globl  blit_fill,blit_copy
 
         .equ    BLT,        0xFFFF8A00      | 16 halftone words
-        .equ    B_SRC,      0x20            | source increments and address
+        .equ    B_SXINC,    0x20
+        .equ    B_SYINC,    0x22
+        .equ    B_SRC,      0x24
         .equ    B_MASK1,    0x28
         .equ    B_MASK2,    0x2A
         .equ    B_MASK3,    0x2C
@@ -21,10 +23,10 @@
         .equ    B_DST,      0x32
         .equ    B_XCNT,     0x36
         .equ    B_YCNT,     0x38
-        .equ    B_HOP,      0x3A            | 0 = all ones, 1 = halftone
+        .equ    B_HOP,      0x3A            | 0 = all ones, 1 = halftone, 2 = source
         .equ    B_OP,       0x3B
         .equ    B_CTL,      0x3C            | b7 busy, b6 hog, b3-0 halftone line
-        .equ    B_SKEW,     0x3D
+        .equ    B_SKEW,     0x3D            | b7 extra first read, b6 no last read, b3-0
 
 | void blit_fill(const struct fill *f)
 | struct fill { short x1, y1, x2, y2, colour, mode; const short *pattern; }
@@ -35,7 +37,7 @@
 | pattern  16 words lined up with the screen, or 0 for solid
 blit_fill:
         move.l  4(sp),a0
-        movem.l d2-d7/a2-a3,-(sp)
+        movem.l d2-d7/a2-a4,-(sp)
         lea     BLT.w,a1
         movem.w (a0)+,d0-d5         | x1 y1 x2 y2 colour mode
 
@@ -56,28 +58,31 @@ blit_fill:
         sub.w   d1,d3
         addq.w  #1,d3               | d3 = height
         moveq   #15,d6
-        and.w   d1,d6               | first halftone line
+        and.w   d1,d6
+        move.w  d6,-(sp)            | first halftone line
 
         | Address and geometry: a word of every plane, then the next 16 pixels
         moveq   #0,d7
         move.b  sshiftmd.w,d7
-        add.w   d7,d7
-        add.w   d7,d7
+        lsl.w   #3,d7
         lea     tables(pc),a0
         lea     modes-tables(a0,d7.w),a2
         move.l  _v_bas_ad.w,a3
         move.w  (a2)+,d7            | bytes per line
         mulu    d7,d1
         adda.l  d1,a3
-        move.w  d7,-(sp)            | keep for the line increment
-        move.w  (a2),d7             | d7 = planes
+        move.w  d7,a4               | keep for the line increment
+        move.w  (a2)+,d7            | d7 = planes
+        move.w  (a2)+,d6            | columns to bytes, as a shift
+        swap    d6
+        move.w  (a2),d6             | colour with every plane set
+        swap    d6
         move.w  d0,d1
         lsr.w   #4,d1               | first word column
         move.w  d2,-(sp)
         lsr.w   #4,d2
         sub.w   d1,d2               | d2 = columns - 1
-        mulu    d7,d1
-        add.w   d1,d1
+        lsl.w   d6,d1
         adda.w  d1,a3               | a3 = first word of plane 0
 
         | Edge masks
@@ -91,6 +96,39 @@ blit_fill:
         tst.w   d2
         bne.s   2f
         and.w   d1,d0               | one column: both edges in one word
+
+        | If, besides, every plane gets the same operation, all of them fit in
+        | one pass: the "columns" are then the planes.  Black, white and XOR
+        | qualify, which covers most small shapes on a GEM screen.
+        cmpi.w  #MAXONE,d3
+        bhi.s   2f
+        swap    d6
+        and.w   d6,d4
+        beq.s   20f
+        cmp.w   d6,d4
+        beq.s   20f
+        cmpi.w  #3,d5
+        beq.s   20f
+        swap    d6
+        bra.s   2f
+20:     move.w  d0,B_MASK1(a1)
+        move.w  d0,B_MASK2(a1)
+        move.w  d0,B_MASK3(a1)
+        move.w  #2,B_DXINC(a1)
+        move.w  a4,d1
+        subq.w  #1,d7
+        sub.w   d7,d1
+        sub.w   d7,d1
+        move.w  d1,B_DYINC(a1)
+        addq.w  #1,d7
+        move.w  d7,B_XCNT(a1)
+        moveq   #0,d7               | one pass
+        add.w   d5,d5
+        lea     ops-tables-2(a0,d5.w),a2
+        move.w  (sp)+,d6
+        ori.w   #0xC0,d6
+        bra.s   3f
+
 2:      move.w  d0,B_MASK1(a1)
         move.w  #-1,B_MASK2(a1)
         move.w  d1,B_MASK3(a1)
@@ -100,8 +138,9 @@ blit_fill:
         move.w  d7,d0
         add.w   d0,d0
         move.w  d0,B_DXINC(a1)
-        mulu    d2,d0               | bytes from first to last word
-        move.w  (sp)+,d1
+        move.w  d2,d0
+        lsl.w   d6,d0               | bytes from first to last word
+        move.w  a4,d1
         sub.w   d0,d1
         move.w  d1,B_DYINC(a1)
         addq.w  #1,d2
@@ -115,6 +154,7 @@ blit_fill:
         | turns with the CPU, the usual advice, makes large fills 15% slower.
         | Instead, a long pass is cut into slices, and interrupts are served
         | between them.
+        move.w  (sp)+,d6
         ori.w   #0xC0,d6
         move.w  d2,d5               | words per line
         mulu    d3,d2               | words per plane
@@ -131,7 +171,7 @@ blit_fill:
         move.b  d6,B_CTL(a1)        | the CPU stops here until it is done
         addq.l  #2,a3
         dbra    d7,3b
-        movem.l (sp)+,d2-d7/a2-a3
+        movem.l (sp)+,d2-d7/a2-a4
         rts
 
 5:      move.l  #SLICE,d2
@@ -160,16 +200,17 @@ blit_fill:
         move.b  d6,B_CTL(a1)
         addq.l  #2,a3
         dbra    d7,6b
-        movem.l (sp)+,d2-d7/a2-a3
+        movem.l (sp)+,d2-d7/a2-a4
         rts
 
         | Words per slice.  At worst 8 cycles each, so under a millisecond:
         | less than the time one keyboard byte takes to arrive.
         .equ    SLICE,800
+        .equ    MAXONE,SLICE/4
 
 tables:
-| bytes per line, planes
-modes:  .word   160,4, 160,2, 80,1
+| bytes per line, planes, shift from columns to bytes, all planes set
+modes:  .word   160,4,3,15, 160,2,2,3, 80,1,1,1
 
 | {colour bit clear, colour bit set} for modes 1-4
 ops:    .byte   0,3, 4,7, 6,6, 1,13
@@ -178,3 +219,230 @@ left:   .word   0xFFFF,0x7FFF,0x3FFF,0x1FFF,0x0FFF,0x07FF,0x03FF,0x01FF
         .word   0x00FF,0x007F,0x003F,0x001F,0x000F,0x0007,0x0003,0x0001
 right:  .word   0x8000,0xC000,0xE000,0xF000,0xF800,0xFC00,0xFE00,0xFF00
         .word   0xFF80,0xFFC0,0xFFE0,0xFFF0,0xFFF8,0xFFFC,0xFFFE,0xFFFF
+
+| void blit_copy(const struct copy *c)
+| struct copy { short sx, sy, dx, dy, w, h;
+|               const void *src; void *dst; short src_line, dst_line;
+|               short src_planes, dst_planes; unsigned char op[4]; }
+|
+| Copy w x h pixels from one raster to another, or within one, at any
+| alignment.  Overlap is handled when src and dst are the same address.
+| Both rectangles must lie inside their rasters.
+| op          one Blitter operation per destination plane.  They are numbered
+|             like the VDI's 16 copy modes: 3 replaces, 6 is XOR, 7 is OR
+| src_planes  as many as dst_planes, or 1 to spread a one-plane source, such
+|             as text, over all destination planes
+blit_copy:
+        move.l  4(sp),a0
+        movem.l d2-d7/a2-a6,-(sp)
+        lea     BLT.w,a1
+        lea     tables(pc),a6
+        movem.w (a0)+,d0-d5         | sx sy dx dy w h
+        movem.l (a0)+,a2-a3         | src dst
+        movem.w (a0)+,d6-d7/a4-a5   | src line, dst line, src planes, dst planes
+        move.w  d5,-(sp)            | (sp) = h
+        swap    d5
+        clr.w   d5                  | d5.w = 0: left to right
+
+        | Within one raster, never write what is still to be read.
+        cmpa.l  a2,a3
+        bne.s   2f
+        cmp.w   d1,d3
+        blt.s   2f
+        bgt.s   1f
+        cmp.w   d0,d2
+        ble.s   2f
+        moveq   #1,d5               | same lines, moving right: right to left
+        bra.s   2f
+1:      swap    d5                  | moving down: last line first
+        subq.w  #1,d5
+        add.w   d5,d1
+        add.w   d5,d3
+        moveq   #0,d5
+        mulu    d6,d1
+        mulu    d7,d3
+        neg.w   d6
+        neg.w   d7
+        bra.s   3f
+2:      mulu    d6,d1
+        mulu    d7,d3
+3:      adda.l  d1,a2
+        adda.l  d3,a3
+
+        move.w  d4,d1
+        subq.w  #1,d1
+        move.w  d1,d3
+        add.w   d0,d1               | d1 = last source x
+        add.w   d2,d3               | d3 = last destination x
+
+        | Edge masks and skew
+        move.w  d2,d4
+        sub.w   d0,d4
+        andi.w  #15,d4
+        move.w  d4,-(sp)            | (sp) = skew, 2(sp) = h
+        moveq   #15,d4
+        and.w   d2,d4
+        add.w   d4,d4
+        move.w  left-tables(a6,d4.w),B_MASK1(a1)
+        moveq   #15,d4
+        and.w   d3,d4
+        add.w   d4,d4
+        move.w  right-tables(a6,d4.w),B_MASK3(a1)
+        move.w  #-1,B_MASK2(a1)
+
+        | One source word to one destination word: start from the end that
+        | needs no extra read, since the Blitter cannot both add a first read
+        | and drop the last one when they are the same read.
+        move.w  d0,d4
+        eor.w   d1,d4
+        andi.w  #0xFFF0,d4
+        bne.s   31f
+        move.w  d2,d4
+        eor.w   d3,d4
+        andi.w  #0xFFF0,d4
+        bne.s   31f
+        moveq   #15,d4
+        and.w   d0,d4
+        move.w  d4,a6
+        moveq   #15,d4
+        and.w   d2,d4
+        cmp.w   a6,d4
+        slt     d5
+31:     tst.b   d5
+        bne.s   5f
+
+        | Left to right: does the first destination word need two source words?
+        moveq   #15,d4
+        and.w   d0,d4
+        move.w  d4,a6
+        moveq   #15,d4
+        and.w   d2,d4
+        cmp.w   a6,d4
+        bge.s   4f
+        moveq   #1,d5
+4:      asr.w   #4,d0
+        asr.w   #4,d1
+        asr.w   #4,d2
+        asr.w   #4,d3
+        sub.w   d0,d1               | d1 = source words - 1
+        sub.w   d2,d3               | d3 = destination words - 1
+        add.w   a4,a4               | a4, a5 = x increments
+        add.w   a5,a5
+        bra.s   7f
+
+        | Right to left: the same from the other end, with the masks swapped.
+        | Here the newest source word enters the shifter above the previous one,
+        | so an unshifted copy needs the extra read too.
+5:      moveq   #0,d5
+        moveq   #15,d4
+        and.w   d1,d4
+        move.w  d4,a6
+        moveq   #15,d4
+        and.w   d3,d4
+        cmp.w   a6,d4
+        blt.s   6f
+        moveq   #1,d5
+6:      move.w  B_MASK1(a1),d4
+        move.w  B_MASK3(a1),B_MASK1(a1)
+        move.w  d4,B_MASK3(a1)
+        asr.w   #4,d0
+        asr.w   #4,d1
+        asr.w   #4,d2
+        asr.w   #4,d3
+        move.w  d1,d4
+        sub.w   d0,d1
+        move.w  d4,d0               | start in the last column
+        move.w  d3,d4
+        sub.w   d2,d3
+        move.w  d4,d2
+        add.w   a4,a4
+        add.w   a5,a5
+        move.w  a4,d4
+        mulu    d4,d0
+        adda.l  d0,a2
+        move.w  a5,d4
+        mulu    d4,d2
+        adda.l  d2,a3
+        move.w  a4,d4               | odd words are other planes, so the
+        neg.w   d4                  | direction only changes the increments
+        move.w  d4,a4
+        move.w  a5,d4
+        neg.w   d4
+        move.w  d4,a5
+        bra.s   8f
+7:      move.w  a4,d4
+        mulu    d4,d0
+        adda.l  d0,a2
+        move.w  a5,d4
+        mulu    d4,d2
+        adda.l  d2,a3
+
+8:      tst.w   d3                  | one word wide: both edges in one mask
+        bne.s   9f
+        move.w  B_MASK3(a1),d4
+        and.w   d4,B_MASK1(a1)
+
+        | Skew byte.  Words read per line are destination words plus the extra
+        | first one; if the source has fewer, drop the last read.
+9:      move.w  d3,d0
+        add.w   d5,d0
+        moveq   #0,d2
+        cmp.w   d1,d0
+        ble.s   10f
+        moveq   #0x40,d2
+10:     tst.w   d5
+        beq.s   11f
+        ori.w   #0x80,d2
+11:     or.w    (sp)+,d2
+        move.b  d2,B_SKEW(a1)
+
+        | Increments
+        move.w  a4,d0
+        move.w  d0,B_SXINC(a1)
+        muls    d1,d0
+        sub.w   d0,d6
+        move.w  d6,B_SYINC(a1)
+        move.w  a5,d0
+        move.w  d0,B_DXINC(a1)
+        muls    d3,d0
+        sub.w   d0,d7
+        move.w  d7,B_DYINC(a1)
+        addq.w  #1,d3
+        move.w  d3,B_XCNT(a1)
+        move.b  #2,B_HOP(a1)
+
+        | From here: d1 = planes - 1, d2 = lines per slice, d3 = h,
+        | d4 = step to the next source plane, a0 = operations
+        move.w  -4(a0),d4           | src planes
+        move.w  -2(a0),d1
+        subq.w  #1,d1
+        cmpi.w  #1,d4
+        beq.s   12f
+        moveq   #2,d4
+        bra.s   13f
+12:     moveq   #0,d4
+13:     move.l  #COPY_SLICE,d2
+        divu    d3,d2
+        move.w  (sp)+,d3
+        move.w  #0xC0,d6
+
+14:     move.b  (a0)+,B_OP(a1)
+        move.l  a2,B_SRC(a1)
+        move.l  a3,B_DST(a1)
+        move.w  d3,d0
+15:     cmp.w   d2,d0
+        bls.s   16f
+        move.w  d2,B_YCNT(a1)
+        move.b  d6,B_CTL(a1)
+        sub.w   d2,d0
+        bra.s   15b
+16:     move.w  d0,B_YCNT(a1)
+        move.b  d6,B_CTL(a1)
+        adda.w  d4,a2
+        addq.l  #2,a3
+        dbra    d1,14b
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+        | At worst 12 cycles a word: read source, read and write destination
+        .equ    COPY_SLICE,530
