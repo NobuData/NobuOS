@@ -35,7 +35,7 @@ static int draw_ok;
 static long draw_result(void)
 {
     u16 n = test_log.passed + test_log.failed;
-    u16 x = n % 2 * 20 + 1, y = 24 + n / 2 * 9;
+    u16 x = n % 2 * 20 + 1, y = 24 + n / 2 * 8;
 
     text(COL(x), y, draw_ok ? C_PASS : C_FAIL, draw_ok ? "ok" : "NO");
     text(COL(x + 3), y, C_TEXT, draw_name);

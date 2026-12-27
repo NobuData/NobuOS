@@ -5,7 +5,7 @@ A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
 **Status: milestone 2.** The ROM boots, tests RAM, starts its clocks and answers
-its first 23 system calls. It cannot run programs yet: there is no file system,
+its first 22 system calls. It cannot run programs yet: there is no file system,
 console, VDI or AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
