@@ -14,7 +14,7 @@ return with nothing done.
 | | 10 | Drvmap | no drives yet |
 | XBIOS (14) | 2, 3, 4 | Physbase, Logbase, Getrez | |
 | | 5 | Setscreen | does not reset the console, as there is none yet |
-| | 6, 7 | Setpalette, Setcolor | 12-bit STE colours |
+| | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
 | | 13 | Mfpint | |
 | | 17 | Random | the documented formula |
 | | 26, 27 | Jdisint, Jenabint | |
