@@ -21,7 +21,7 @@ _rom:   bra.s   reset
         .long   0x12272026          | build date, BCD mmddyyyy
         .word   0                   | USA, 60 Hz
         .word   ((2026-1980)<<9)+(12<<5)+27
-        .long   0,0,0,0
+        .long   0,shifts,run,0      | -, Kbshift state, running program, -
 
 | Jump to a stackless routine that returns through a6.
         .macro  CALL6 target

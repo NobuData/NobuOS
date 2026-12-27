@@ -168,13 +168,13 @@ xbios_calls:
         .equ    XBIOS_N,(.-xbios_calls)/4
 
 gemdos_calls:
-        CALLS   no_gemdos,0,0
+        .long   pterm0              | 0x00
         .long   cconin              | 0x01
         .long   cconout             | 0x02
         CALLS   no_gemdos,3,5
         .long   crawio              | 0x06
         .long   crawcin             | 0x07
-        .long   crawcin             | 0x08 Cnecin
+        .long   cnecin              | 0x08
         .long   cconws              | 0x09
         .long   cconrs              | 0x0A
         .long   cconis              | 0x0B
@@ -184,6 +184,13 @@ gemdos_calls:
         .long   super               | 0x20
         CALLS   no_gemdos,0x21,0x2F
         .long   sversion            | 0x30
+        .long   ptermres            | 0x31
+        CALLS   no_gemdos,0x32,0x47
+        .long   malloc              | 0x48
+        .long   mfree               | 0x49
+        .long   mshrink             | 0x4A
+        .long   pexec               | 0x4B
+        .long   pterm               | 0x4C
         .equ    GEMDOS_N,(.-gemdos_calls)/4
 
 | ==================================================================== BIOS ===

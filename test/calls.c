@@ -18,7 +18,7 @@ typedef unsigned long u32;
 #endif
 
 /* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[4096]; };
+struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[8192]; };
 struct log test_log;
 
 /* Medium resolution gets the same tests, marked in the log. */
@@ -350,6 +350,8 @@ static void test_all(void)
     test_cookies();
 #ifndef PROGRAM
     Supexec(test_console);
+    test_memory();
+    test_programs();
 #endif
 }
 

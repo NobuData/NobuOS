@@ -488,6 +488,6 @@ kbdvbase:
         .lcomm  repeat_left,2
         .lcomm  repeat_key,2
         .lcomm  repeat_rate,2       | delay, rate
-        .lcomm  shifts,2
+        .comm   shifts,2
         .lcomm  key_buffer,256
         .lcomm  midi_buffer,128

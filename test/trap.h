@@ -55,6 +55,16 @@
 /* GEMDOS */
 #define Super(p)              T_wl(1, 0x20, p)
 #define Cconws(s)             T_wl(1, 9, s)
+#define Cconout(c)            T_ww(1, 2, c)
+#define Cnecin()              T_w(1, 8)
+#define Pterm0()              T_w(1, 0)
+#define Ptermres(n, r)        TRAP(1, W(3) L(2) W(1), 8, IW(0x31), IL(n), IW(r))
+#define Malloc(n)             T_wl(1, 0x48, n)
+#define Mfree(p)              T_wl(1, 0x49, p)
+#define Mshrink(p, n)         TRAP(1, L(3) L(2) W(4) W(1), 12, IW(0x4A), IL(p), IL(n), IW(0))
+#define Pexec(m, f, c, e)     TRAP(1, L(5) L(4) L(3) W(2) W(1), 16, IW(0x4B), IW(m), IL(f), IL(c), IL(e))
+#define Pterm(r)              T_ww(1, 0x4C, r)
+#define Crawcin()             T_w(1, 7)
 #define Sversion()            ((unsigned short)T_w(1, 0x30))
 
 #endif

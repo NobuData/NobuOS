@@ -1,0 +1,101 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The NobuOS Authors */
+/*
+ * NobuOS tests - the program that test/programs.c starts.  The command line is
+ * one letter for what to do and the address of a record to answer in.
+ */
+#include "trap.h"
+#include "child.h"
+
+static const char *const words[] = { "relocated", "pointers" };     /* need fixing up */
+static long nothing[400];
+static struct answer *to;
+
+static long quit_inside(void)
+{
+    Pterm(31);
+    return 0;
+}
+
+static long read_sr(void)
+{
+    unsigned short sr;
+
+    __asm__("move.w sr,%0" : "=d"(sr));
+    return sr;
+}
+
+long main(const struct page *page)
+{
+    const char *s = page->command + 2;
+    unsigned long at = 0;
+    long clear = 0;
+
+    for (short i = 0; i < 8; i++, s++)
+        at = at << 4 | (*s <= '9' ? *s - '0' : *s - 'A' + 10);
+    to = (struct answer *)at;
+    to->runs++;
+
+    switch (page->command[1]) {
+    case 'i':                               /* describe yourself */
+        for (short i = 0; i < 400; i++)
+            clear |= nothing[i];
+        to->clear = !clear;
+        to->fixed_up = words[0][0] == 'r' && words[1][8 - 1] == 's' && words[1][0] == 'p';
+        to->page = (long)page;
+        to->parent = (long)page->parent;
+        to->length = page->command[0];
+        to->environment = (long)page->environment;
+        to->user_mode = Super(1L) == 0;
+        to->layout = page->low == (char *)page && page->text == (char *)page + 256 &&
+                     page->data == page->text + page->text_size &&
+                     page->bss == page->data + page->data_size &&
+                     page->dta == page->command;
+        return 7;
+    case 'm':                               /* leave memory behind */
+        for (short i = 0; i < 20; i++)
+            to->block = Malloc(1000L + i);
+        return 1;
+    case 's':                               /* end in supervisor mode, own stack */
+        Super(0L);
+        Pterm(30);
+        break;                              /* never gets here */
+    case 'x':                               /* end inside Supexec */
+        Supexec(quit_inside);
+        break;                              /* never gets here */
+    case '0':
+        Pterm0();
+        break;                              /* never gets here */
+    case 'n':                               /* a negative result */
+        Pterm(-5);
+        break;                              /* never gets here */
+    case 'r':                               /* stay, with 4 KB */
+        to->block = Malloc(2000L);
+        to->page = (long)page;
+        Ptermres(4096L, 9);
+        break;                              /* never gets here */
+    case 'c':                               /* read a key */
+        to->block = Cnecin();
+        return 2;
+    case 'w':                               /* read a key, Control-C included */
+        to->block = Crawcin();
+        return 3;
+    case 'p': {                             /* start another: 'm' */
+        long child;
+        char command[16];
+
+        for (short i = 0; i < 12; i++)
+            command[i] = page->command[i];
+        command[1] = 'm';
+        child = to->load(to->image, command, 0L);
+        to->result = Pexec(6, 0L, child, 0L);
+        to->parent = (long)page;
+        return 4;
+    }
+    case 'v':                               /* leave a vector pointing here */
+        Setexc(0x102, (long)read_sr);
+        Setexc(0x101, (long)read_sr);
+        return 5;
+    }
+    return -1;
+}

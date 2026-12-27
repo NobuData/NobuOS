@@ -373,7 +373,7 @@ void __attribute__((noreturn)) boot_main(void)
 #ifdef CRASH
         __asm__ volatile(CRASH);
 #endif
-        typewriter();
+        shell();
     }
     for (;;)
         ;

@@ -34,13 +34,13 @@ def run(item):
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
     dump, act, cmd, midi = (d / f for f in ("dump", "act", "cmd", "midi"))
-    act.write_text(f"savebin {dump} ${log:x} $100a\n")
+    act.write_text(f"savebin {dump} ${log:x} $200a\n")
     cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
     h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "60000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x100A):
+    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x200A):
         time.sleep(0.2)
     h.terminate()               # lets Hatari write out the MIDI file
     try:
@@ -61,13 +61,16 @@ def run(item):
     return "\n    ".join([f"{name:14} {ok} passed, {failed} failed", *lines]), failed
 
 
+# machines may be named: runtests.py "STE mono"
+names = [a for a in sys.argv[1:] if not a.startswith("-")]
+chosen = [(k, v) for k, v in RUNS.items() if not names or k in names]
 bad = 0
 with tempfile.TemporaryDirectory() as work:
     x = subprocess.Popen(["Xvfb", ":93", "-screen", "0", "800x600x24"], stderr=subprocess.DEVNULL)
     try:
         time.sleep(1)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
-            for text, failed in pool.map(run, RUNS.items()):
+            for text, failed in pool.map(run, chosen):
                 print(text, flush=True)
                 bad += failed
     finally:
