@@ -35,7 +35,10 @@ static int draw_ok;
 static long draw_result(void)
 {
     u16 n = test_log.passed + test_log.failed;
-    u16 x = n % 2 * 20 + 1, y = 24 + n / 2 * 8;
+    u16 x = n % 2 * 20 + 1, y = 21 + n / 2 * 8;
+
+    if (y > 181)
+        return 0;               /* logged, but there is no room to show it */
 
     text(COL(x), y, draw_ok ? C_PASS : C_FAIL, draw_ok ? "ok" : "NO");
     text(COL(x + 3), y, C_TEXT, draw_name);
@@ -43,7 +46,8 @@ static long draw_result(void)
 }
 #endif
 
-static void check(const char *name, int ok)
+/* Record one result, and show it. */
+void check(const char *name, int ok)
 {
 #ifndef PROGRAM
     draw_name = name;
@@ -332,10 +336,10 @@ void test_main(void)
 static long draw_totals(void)
 {
     u16 colour = test_log.failed ? C_FAIL : C_TEXT;
-    u16 c = dec(COL(1), 189, C_TEXT, test_log.passed);
+    u16 c = dec(COL(1), 191, C_TEXT, test_log.passed);
 
-    c = text(c, 189, C_TEXT, " passed, ");
-    text(dec(c, 189, colour, test_log.failed), 189, colour, " failed");
+    c = text(c, 191, C_TEXT, " passed, ");
+    text(dec(c, 191, colour, test_log.failed), 191, colour, " failed");
     return 0;
 }
 
@@ -351,6 +355,7 @@ void run_tests(void)
     for (u16 c = 0; c < 20; c++)
         box(c, 17, 1, c == 0 ? 0x00FF : c == 19 ? 0xFF00 : 0xFFFF, C_DIM);
 
+    test_blitter();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"
                      : : "a"(&stack[512]), "g"(test_main) : "d0", CLOBBER);
 

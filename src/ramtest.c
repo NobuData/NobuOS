@@ -323,6 +323,14 @@ void __attribute__((noreturn)) boot_main(void)
     top = v_bank[0] + v_bank[1];
     REG32(0x44E) = 0x10000;         /* the screen, inside proven memory */
     video_init();
+    if (!probe_byte(&REG8(0xFFFF8A00))) {
+        text(COL(1), 6, C_TEXT, "NobuOS");
+        text(COL(1), 26, C_FAIL, "This machine has no Blitter.");
+        text(COL(1), 38, C_TEXT, "NobuOS needs one: an STE, a Mega STE,");
+        text(COL(1), 48, C_TEXT, "or an ST with the chip fitted.");
+        for (;;)
+            ;
+    }
     draw_screen();
 
     if (v_warm) {

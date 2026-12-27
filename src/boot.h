@@ -28,11 +28,19 @@ extern void interrupts_init(void);
 extern void traps_init(int cpu);
 extern void screen_at(u32 address);
 
+/* A filled rectangle, corners included; see blit.s for modes and pattern. */
+struct fill {
+    short x1, y1, x2, y2, colour, mode;
+    const u16 *pattern;
+};
+extern void blit_fill(const struct fill *f);
+
 /* C */
 extern void clear_line(u16 y);
 extern void system_init(void);
 extern void crash_screen(int vector);
 extern void run_tests(void);
+extern void test_blitter(void);
 
 /* ------------------------------------------------ register-call wrappers --- */
 

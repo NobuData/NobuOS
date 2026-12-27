@@ -43,7 +43,7 @@ void system_init(void)
     move_screen();
     REG32(0x4F2) = 0xE00000;        /* _sysbase */
     REG32(0x4C2) = 0;               /* _drvbits: no drives yet */
-    blit_state = probe_byte(&REG8(0xFFFF8A00)) ? 3 : 0;
+    blit_state = 3;                 /* boot_main has checked it is there */
     traps_init(cpu);
     interrupts_init();
 

@@ -1,12 +1,15 @@
 # NobuOS
 Vanity OS for the Atari ST
 
+> [!IMPORTANT]
+> **This ROM will not operate in an Atari ST model without a Blitter. Blitter is required for this ROM.**
+
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 2.** The ROM boots, tests RAM, starts its clocks and answers
-its first 22 system calls. It cannot run programs yet: there is no file system,
-console, VDI or AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 3.** The ROM boots, tests RAM, starts its clocks, answers its
+first 22 system calls and fills rectangles with the Blitter. It cannot run programs
+yet: there is no file system, console or AES, and the VDI has no calls yet. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -50,6 +53,7 @@ screen turns a solid colour:
 | `src/except.s` | exception vectors, crash record |
 | `src/irq.s` | 200 Hz clock, vertical blank and its queue |
 | `src/traps.s` | trap entry and the system calls |
+| `src/blit.s` | Blitter rectangle fill |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, colour and mono |
@@ -63,6 +67,22 @@ elsewhere. The build fails if GCC emits anything newer than a 68000 instruction.
 
 VDI drawing goes through the Blitter wherever the Blitter can do the job. The CPU
 sets it up and handles only what it cannot do.
+
+The Blitter runs in hog mode, in slices of under a millisecond with interrupts
+served in between. Rectangle fills in low resolution, in 8 MHz cycles, against a
+careful general CPU version (`test/cpufill.s`):
+
+| | CPU | Blitter | |
+|---|---|---|---|
+| 8x8, solid | 2,100 | 1,556 | 1.3x |
+| 60x10, solid | 5,148 | 2,420 | 2.1x |
+| 160x100, solid | 58,340 | 22,476 | 2.6x |
+| 160x100, pattern | 80,724 | 22,644 | 3.6x |
+| 320x200, solid | 159,908 | 66,836 | 2.4x |
+| 320x200, XOR | 299,076 | 130,836 | 2.3x |
+
+One exception: a whole-screen clear written specially for the CPU, with 13
+registers per `movem`, takes about as long as the Blitter.
 
 ## Tests
 
