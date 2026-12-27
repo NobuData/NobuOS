@@ -38,9 +38,9 @@ checks both values, a checkerboard, and a march up and down.
 Each drawn chip is one data bit, D15 on the left. Real SIMMs may use fewer,
 wider chips, so trust the SIMM rather than the chip. The first 96 KB hold the
 screen and stack, so they are proven first, without using RAM. If that fails the
-screen turns a solid colour:
+screen turns a solid color:
 
-| Colour | Meaning |
+| Color | Meaning |
 |---|---|
 | blue | no RAM in bank 0 |
 | red | bank 0, D15-8 SIMM |
@@ -60,7 +60,7 @@ screen turns a solid colour:
 | `src/blit.s` | Blitter rectangle fill, block copy and text |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
-| `src/video.s` | boot display, colour and mono |
+| `src/video.s` | boot display, color and mono |
 | `src/ramtest.c` | layout, test sequence, keyboard |
 | `tools/shot.sh` | headless Hatari screenshot |
 
@@ -79,7 +79,7 @@ careful general CPU version (`test/cpufill.s`):
 | Fill | CPU | Blitter | |
 |---|---|---|---|
 | 8x8, black or white | 2,100 | 1,180 | 1.8x |
-| 8x8, other colours | 2,100 | 1,624 | 1.3x |
+| 8x8, other colors | 2,100 | 1,624 | 1.3x |
 | 60x10, solid | 5,148 | 2,412 | 2.1x |
 | 160x100, solid | 58,340 | 22,464 | 2.6x |
 | 160x100, pattern | 80,724 | 22,632 | 3.6x |
@@ -141,7 +141,7 @@ Written from public hardware and system-variable documentation. No Atari TOS or
 EmuTOS code; please keep contributions free of both.
 
 Mono screens use the Atari ST 8x16 system font, from a BSD-licensed conversion.
-Colour screens use an 8x8 font drawn for NobuOS to match it. See `NOTICE`.
+Color screens use an 8x8 font drawn for NobuOS to match it. See `NOTICE`.
 
 ## License
 

@@ -18,7 +18,7 @@ void run_tests(void)
         "The Blitter was built to move blocks of memory, and a line of text is a "
         "block of memory once somebody has put the letters next to each other. So "
         "the processor sets the type and the Blitter prints it, one whole line at "
-        "a time, in four colour planes. Every page here holds 920 letters. ";
+        "a time, in four color planes. Every page here holds 920 letters. ";
     static const u8 colours[] = { C_TEXT, C_FAIL, C_PASS, C_MARCH };
     struct fill bottom = { 0, 184, 319, 199, C_BG, 1, 0 };
     u32 start = REG32(0x4BA), time;
