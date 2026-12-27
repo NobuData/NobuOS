@@ -22,6 +22,7 @@
         .equ    KBD_CTL,    0xFFFFFC00
         .equ    KBD_DATA,   0xFFFFFC02
         .equ    MIDI_CTL,   0xFFFFFC04
+        .equ    MIDI_DATA,  0xFFFFFC06
         .equ    MFP_AER,    0xFFFFFA03
         .equ    MFP_DDR,    0xFFFFFA05
         .equ    MFP_IERA,   0xFFFFFA07      | IERB, IPRx, ISRx, IMRx follow at +2 each
@@ -62,9 +63,14 @@
         .equ    screenpt,   0x45E
         .equ    _vbclock,   0x462
         .equ    _frclock,   0x466
+        .equ    conterm,    0x484           | b0 click, b1 repeat, b2 bell, b3 report shifts
         .equ    _hz_200,    0x4BA
         .equ    _drvbits,   0x4C2
         .equ    memval3,    0x51A
+        .equ    xconstat,   0x51E           | eight vectors each
+        .equ    xconin,     0x53E
+        .equ    xcostat,    0x55E
+        .equ    xconout,    0x57E
         .equ    _longframe, 0x59E
         .equ    MAGIC1,     0x752019F3
         .equ    MAGIC2,     0x237698AA

@@ -33,23 +33,31 @@ def run(item):
     name, options = item
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
-    dump, act, cmd = (d / f for f in ("dump", "act", "cmd"))
+    dump, act, cmd, midi = (d / f for f in ("dump", "act", "cmd", "midi"))
     act.write_text(f"savebin {dump} ${log:x} $100a\n")
     cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
     h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
-                          "--sound", "off", "--fast-forward", "on", "--confirm-quit", "off",
+                          "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "60000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x100A):
         time.sleep(0.2)
-    h.kill()
-    h.wait()
+    h.terminate()               # lets Hatari write out the MIDI file
+    try:
+        h.wait(10)
+    except subprocess.TimeoutExpired:
+        h.kill()
+        h.wait()
     if not dump.exists():
         return f"{name:14} DID NOT FINISH", 1
     raw = dump.read_bytes()
     n, ok, failed = (int.from_bytes(raw[i:i + 2], "big") for i in (4, 6, 8))
     lines = [l for l in raw[10:10 + n].decode().split("\r\n")
              if l.startswith("FAIL") or l and "-v" in sys.argv]
+    sent = midi.read_bytes() if midi.exists() else b""
+    if sent != b"NobuOS!" * (1 if "mono" in name else 2):   # once in each resolution
+        failed += 1
+        lines.append(f"FAIL MIDI port sent {sent!r}")
     return "\n    ".join([f"{name:14} {ok} passed, {failed} failed", *lines]), failed
 
 

@@ -16,35 +16,52 @@ B      ?= build
 #   make B=build/demo DEMO=blit_fill        draw 400 windows; or DEMO=cpu_fill
 #   make B=build/drag DRAG=blit_copy        drag a window; or DRAG=cpu_copy
 #   make B=build/page PAGE=blit_text        print 100 pages; or PAGE=cpu_text
-DEFS   := $(if $(TESTS)$(DEMO)$(DRAG)$(PAGE),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
+#   make B=build/list LIST=strings          scroll 200 lines; or LIST=letters
+DEFS   := $(if $(TESTS)$(DEMO)$(DRAG)$(PAGE)$(LIST),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
 comma  := ,
 ADEFS  := $(if $(FAULT_LOW),-Wa$(comma)--defsym$(comma)FAULT_LOW=$(FAULT_LOW))
 
 ARCH   := -m68000 -fno-pic -no-pie -fno-leading-underscore
 CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-frame-pointer -ffreestanding \
-          -fno-stack-protector -fno-tree-loop-distribute-patterns \
+          -fno-stack-protector -fno-store-merging -fno-tree-loop-distribute-patterns \
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
-          $(if $(PAGE),page.o cputext.o))
+          keyboard.o console.o bconio.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf
 	$(CROSS)objcopy -O binary -j .text --gap-fill 0xFF --pad-to 0xE40000 $< $@
 	@$(CROSS)size $<
 
 # libgcc is deliberately not linked: distributions build it for the 68020.
+#
+# The Linux compilers ignore the 68000's alignment rule, whatever -mstrict-align
+# says: setting four chars in a row can become one long write at an odd address.
+# -fno-store-merging avoids most of it.  This check fails the build on the rest, as
+# far as the offsets show it; make the array a multiple of four long, or align it.
+ODD    := '\.[wl][[:space:]](.*,)?-?[0-9]*[13579]\(%|\.[wl][[:space:]].*[A-Za-z_]\+[0-9]*[13579](,|$$)'
 $(B)/nobuos.elf: $(OBJS) src/rom.ld
-	$(CC) $(CFLAGS) -nostdlib -static -Wl,--build-id=none,-z,noexecstack -T src/rom.ld -o $@ $(OBJS)
+	@rm -f $@.ltrans*.s
+	$(CC) $(CFLAGS) -save-temps=obj -nostdlib -static -Wl,--build-id=none,-z,noexecstack -T src/rom.ld -o $@ $(OBJS)
+	@ls $@.ltrans*.s >/dev/null && ! grep -nE $(ODD) $@.ltrans*.s || \
+	    { rm -f $@; echo "word access at an odd address, or no compiler output to check"; exit 1; }
 
 $(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
 	$(CC) $(AFLAGS) $(ADEFS) -c $< -o $@
+
+$(B)/console-test.o: test/console.c test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/blit-test.o: test/blit.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) $(if $(BENCH),-DBENCH) -c $< -o $@
 
 $(B)/page.o: test/page.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) -DPAGE=$(PAGE) -c $< -o $@
+
+$(B)/list.o: test/list.c test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -DLIST=$(LIST) -c $< -o $@
 
 $(B)/drag.o: test/drag.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) -DDRAG=$(DRAG) -c $< -o $@

@@ -54,6 +54,7 @@
 #define Blitmode(m)           ((short)T_ww(14, 64, m))
 /* GEMDOS */
 #define Super(p)              T_wl(1, 0x20, p)
+#define Cconws(s)             T_wl(1, 9, s)
 #define Sversion()            ((unsigned short)T_w(1, 0x30))
 
 #endif

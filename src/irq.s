@@ -55,6 +55,7 @@ clock:  addq.l  #1,_hz_200.w
         move.b  #0xDF,MFP_ISRB.w
         rte
 1:      movem.l d0-d7/a0-a6,-(sp)
+        bsr     keyboard_tick
         move.w  _timer_ms.w,-(sp)
         move.l  etv_timer.w,a0
         jsr     (a0)
@@ -69,6 +70,7 @@ vbl:    addq.l  #1,_frclock.w
         bmi.s   9f
         movem.l d0-d7/a0-a6,-(sp)
         addq.l  #1,_vbclock.w
+        bsr     console_tick
         move.l  colorptr.w,d0
         beq.s   1f
         move.l  d0,a0
