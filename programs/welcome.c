@@ -35,6 +35,7 @@ static void free_memory(void)
     Cconws(" KB free\r\n");
 }
 
+/* Show where the program is, then act on keys until told to quit. */
 long main(const struct page *page)
 {
     Cconws("\033E\033pNobuOS\033q  A program is running.\r\n\nLoaded at ");

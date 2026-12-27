@@ -25,6 +25,7 @@ static long read_sr(void)
     return sr;
 }
 
+/* Do what the command line says, and answer in the record it points to. */
 long main(const struct page *page)
 {
     const char *s = page->command + 2;

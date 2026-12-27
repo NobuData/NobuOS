@@ -116,6 +116,7 @@ static int run_out(u32 most)
     return ok && n > 200 && n < 300 && Malloc(-1L) == (long)most;
 }
 
+/* Malloc, Mfree and Mshrink.  Called in user mode; leaves all memory free. */
 void test_memory(void)
 {
     u32 most = Malloc(-1L), a, b;
@@ -218,6 +219,8 @@ static u32 checked_header(void)
     return **(u32 **)(*(u32 *)0x4F2 + 0x28);
 }
 
+/* Pexec, the ways to end, and the loader.  Called in user mode; Ptermres keeps
+   a few bytes. */
 void test_programs(void)
 {
     static const char strings[] = "PATH=A:\\\0TEMP=B:\\\0";

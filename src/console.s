@@ -58,6 +58,7 @@ con_out:
         bsr     show
         movem.l (sp)+,d2-d7/a2-a6
         rts
+| void con_raw(int device, int character)   shows control codes instead of obeying them
 con_raw:
         movem.l d2-d7/a2-a6,-(sp)
         bsr     hide
