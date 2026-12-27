@@ -117,12 +117,18 @@ gem:    movem.l d0-d1/a0,-(sp)
         .endm
 
 bios_calls:
-        CALLS   no_bios,0,4
+        CALLS   no_bios,0,0
+        .long   bconstat            |  1
+        .long   bconin              |  2
+        .long   bconout             |  3
+        CALLS   no_bios,4,4
         .long   setexc              |  5
         .long   tickcal             |  6
-        CALLS   no_bios,7,9
+        CALLS   no_bios,7,7
+        .long   bcostat             |  8
+        CALLS   no_bios,9,9
         .long   drvmap              | 10
-        CALLS   no_bios,11,11
+        .long   kbshift             | 11
         .equ    BIOS_N,(.-bios_calls)/4
 
 xbios_calls:
@@ -133,18 +139,28 @@ xbios_calls:
         .long   setscreen           |  5
         .long   setpalette          |  6
         .long   setcolor            |  7
-        CALLS   no_xbios,8,12
+        CALLS   no_xbios,8,11
+        .long   midiws              | 12
         .long   mfpint              | 13
-        CALLS   no_xbios,14,16
+        .long   iorec               | 14
+        CALLS   no_xbios,15,15
+        .long   keytbl              | 16
         .long   random              | 17
-        CALLS   no_xbios,18,25
+        CALLS   no_xbios,18,20
+        .long   cursconf            | 21
+        CALLS   no_xbios,22,23
+        .long   bioskeys            | 24
+        .long   ikbdws              | 25
         .long   jdisint             | 26
         .long   jenabint            | 27
         .long   giaccess            | 28
         .long   offgibit            | 29
         .long   ongibit             | 30
         .long   xbtimer             | 31
-        CALLS   no_xbios,32,36
+        CALLS   no_xbios,32,33
+        .long   kbdvbase            | 34
+        .long   kbrate              | 35
+        CALLS   no_xbios,36,36
         .long   vsync               | 37
         .long   supexec             | 38
         CALLS   no_xbios,39,63
@@ -152,7 +168,19 @@ xbios_calls:
         .equ    XBIOS_N,(.-xbios_calls)/4
 
 gemdos_calls:
-        CALLS   no_gemdos,0,0x1F
+        CALLS   no_gemdos,0,0
+        .long   cconin              | 0x01
+        .long   cconout             | 0x02
+        CALLS   no_gemdos,3,5
+        .long   crawio              | 0x06
+        .long   crawcin             | 0x07
+        .long   crawcin             | 0x08 Cnecin
+        .long   cconws              | 0x09
+        .long   cconrs              | 0x0A
+        .long   cconis              | 0x0B
+        CALLS   no_gemdos,0x0C,0x0F
+        .long   cconos              | 0x10
+        CALLS   no_gemdos,0x11,0x1F
         .long   super               | 0x20
         CALLS   no_gemdos,0x21,0x2F
         .long   sversion            | 0x30
@@ -218,8 +246,11 @@ setscreen:
         move.w  d0,-(sp)
         bsr   vsync               | change mode off screen
         move.w  (sp)+,d0
+        cmpi.w  #2,d0
+        bhi.s   3f                  | not a resolution of this machine
         move.b  d0,sshiftmd.w
         move.b  d0,SHIFTMODE.w
+        bsr     console_init
 3:      moveq   #0,d0
         rts
 

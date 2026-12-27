@@ -26,7 +26,8 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          keyboard.o console.o bconio.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf
@@ -39,6 +40,11 @@ $(B)/nobuos.elf: $(OBJS) src/rom.ld
 
 $(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
 	$(CC) $(AFLAGS) $(ADEFS) -c $< -o $@
+
+$(B)/console-test.o: test/console.c test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -fno-lto -S $< -o $(B)/console-test.lst
+	@! grep -nE '\.[wl] .*[^0-9][0-9]*[13579]\(%(sp|fp)' $(B)/console-test.lst
 
 $(B)/blit-test.o: test/blit.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) $(if $(BENCH),-DBENCH) -c $< -o $@
@@ -63,6 +69,10 @@ $(B)/%.o: src/%.c src/boot.h | $(B)
 	@# Fail if the flags ever let a post-68000 instruction through.
 	$(CC) $(CFLAGS) $(DEFS) -fno-lto -S $< -o $(B)/$*.lst
 	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*.lst -o /dev/null
+	@# GCC 14 can clear a small odd-sized local array with a word write at an
+	@# odd address, which a 68000 cannot do.  Give such arrays an even size.
+	@! grep -nE '\.[wl] .*[^0-9][0-9]*[13579]\(%(sp|fp)' $(B)/$*.lst || \
+	    { echo "$<: word access at an odd stack address"; exit 1; }
 
 build/tables.inc: tools/mktables.py tools/font8x8.txt tools/font8x16.txt
 	python3 $<

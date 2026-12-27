@@ -214,6 +214,8 @@ modes:  .word   160,4,3,15, 160,2,2,3, 80,1,1,1
 
 | {colour bit clear, colour bit set} for modes 1-4
 ops:    .byte   0,3, 4,7, 6,6, 1,13
+| mode 5, text only: {0,0} {0,1} {1,0} {1,1} for background and text bit
+        .byte   0,3,12,15
 
 left:   .word   0xFFFF,0x7FFF,0x3FFF,0x1FFF,0x0FFF,0x07FF,0x03FF,0x01FF
         .word   0x00FF,0x007F,0x003F,0x001F,0x000F,0x0007,0x0003,0x0001
@@ -451,7 +453,8 @@ blit_copy:
 | struct text { short x, y, colour, mode; const char *string; short length; }
 |
 | Draw 1 to 80 characters of the system font, 8x8 in colour and 8x16 in mono,
-| at any pixel position.  Modes as for blit_fill.  The text must already be
+| at any pixel position.  Modes as for blit_fill, and mode 5 for opaque text
+| with the background color in the high byte of `colour`.  The text must already be
 | clipped to the screen.  Characters outside 32-127 show as spaces.
 |
 | Setting up the Blitter costs more than drawing a letter, so the CPU first
@@ -592,11 +595,16 @@ blit_text:
         subq.w  #1,d1
         move.w  #0xC0,d7
         move.l  #text_columns,d2
+        move.w  d6,d4
+        lsr.w   #8,d4               | background, for mode 5
 8:      moveq   #1,d0
         lsr.w   #1,d6
         bcs.s   9f
         moveq   #0,d0
-9:      move.b  (a2,d0.w),B_OP(a1)
+9:      lsr.w   #1,d4
+        bcc.s   10f
+        addq.w  #2,d0
+10:     move.b  (a2,d0.w),B_OP(a1)
         move.l  d2,B_SRC(a1)
         move.l  a3,B_DST(a1)
         move.w  d3,B_YCNT(a1)

@@ -1,25 +1,38 @@
 # System calls
 
-Every call listed here is covered by `test/calls.c`. A call that is not listed is
+Every call listed here is covered by `test/calls.c` or `test/console.c`. A call that is not listed is
 counted in `unimplemented` with its trap and function number. BIOS and XBIOS then
 return the function number, GEMDOS returns -32 (EINVFN), and AES and VDI calls
 return with nothing done.
 
 | Trap | Number | Call | Notes |
 |---|---|---|---|
-| GEMDOS (1) | 0x20 | Super | 0 enters, 1 asks, an old stack goes back |
+| GEMDOS (1) | 0x01, 0x02 | Cconin, Cconout | |
+| | 0x06 | Crawio | |
+| | 0x07, 0x08 | Crawcin, Cnecin | Control-C does not end a program yet |
+| | 0x09 | Cconws | runs of text go through the Blitter |
+| | 0x0A | Cconrs | Backspace, Delete, Control-X, Return, Control-J |
+| | 0x0B, 0x10 | Cconis, Cconos | |
+| | 0x20 | Super | 0 enters, 1 asks, an old stack goes back |
 | | 0x30 | Sversion | reports 0.32, the TOS 2.06 level |
-| BIOS (13) | 5 | Setexc | includes the etv_ vectors at 0x100 |
+| BIOS (13) | 1, 2, 3, 8 | Bconstat, Bconin, Bconout, Bcostat | console, MIDI, keyboard controller, raw console; no printer or serial port yet |
+| | 5 | Setexc | includes the etv_ vectors at 0x100 |
 | | 6 | Tickcal | 20 ms |
 | | 10 | Drvmap | no drives yet |
+| | 11 | Kbshift | |
 | XBIOS (14) | 2, 3, 4 | Physbase, Logbase, Getrez | |
-| | 5 | Setscreen | does not reset the console, as there is none yet |
+| | 5 | Setscreen | a new resolution clears the screen and resets the console |
 | | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
+| | 12, 25 | Midiws, Ikbdws | |
 | | 13 | Mfpint | |
+| | 14 | Iorec | keyboard and MIDI only |
+| | 16, 24 | Keytbl, Bioskeys | US layout |
 | | 17 | Random | the documented formula |
+| | 21 | Cursconf | |
 | | 26, 27 | Jdisint, Jenabint | |
 | | 28, 29, 30 | Giaccess, Offgibit, Ongibit | |
 | | 31 | Xbtimer | |
+| | 34, 35 | Kbdvbase, Kbrate | |
 | | 37 | Vsync | |
 | | 38 | Supexec | |
 | | 64 | Blitmode | records the setting; nothing uses it yet |
@@ -37,3 +50,16 @@ round trip, including the caller's own push and clean-up, is 220 cycles in Hatar
 
 The entry code comes in two versions, for the 6-byte exception frame of the 68000
 and the 8-byte frame of later CPUs. The right one is installed at boot.
+
+## Console
+
+Print whole strings where you can: 39 letters take about 15,300 cycles with one
+Cconws and 93,900 with 39 Cconout calls (low resolution, Hatari), because a string
+goes to the Blitter as one run.
+
+VT52, 40 columns in low resolution and 80 in medium and high, 25 rows. All the
+usual codes work: ESC A B C D E H I J K L M Y b c d e f j k l o p q v w. Long lines
+wrap from the start; ESC w turns that off. The font has characters 32 to 127 only;
+others show as spaces.
+
+Devices go through the documented vectors at 0x51E, so programs can replace them.

@@ -53,7 +53,7 @@ Run these before opening a pull request. They take about a minute:
 
 - **Test in every resolution:** low, medium and high. The test ROM does this by itself,
   so a new check normally only has to avoid assuming a screen size.
-- New system calls need checks in `test/calls.c`, written from the documentation.
+- New system calls need checks in `test/calls.c` or `test/console.c`, written from the documentation.
 - New drawing code needs a comparison with a slow, obvious version in `test/blit.c`.
 - Break your code on purpose once, and make sure a test notices.
 

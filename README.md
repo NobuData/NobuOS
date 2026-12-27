@@ -11,9 +11,9 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 5.** The ROM boots, tests RAM, starts its clocks, answers its
-first 22 system calls, and uses the Blitter for rectangles, copies and text. It cannot run programs
-yet: there is no file system, console or AES, and the VDI has no calls yet. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 6.** The ROM boots, tests RAM, starts its clocks, answers its
+first 44 system calls, and has a VT52 console, a keyboard and Blitter drawing. It
+cannot run programs yet: there is no program loader, file system, VDI or AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -58,6 +58,9 @@ screen turns a solid color:
 | `src/irq.s` | 200 Hz clock, vertical blank and its queue |
 | `src/traps.s` | trap entry and the system calls |
 | `src/blit.s` | Blitter rectangle fill, block copy and text |
+| `src/keyboard.s` | keyboard, mouse packets, MIDI input, key repeat |
+| `src/console.s` | VT52 console |
+| `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
@@ -120,8 +123,8 @@ shapes are where setup still costs more than drawing.
     make B=build/test TESTS=1 && python3 tools/runtests.py [-v]
 
 boots a test ROM in Hatari as eight machines (512 KB to 4 MB, mono, Mega STE, 68010
-and 68030), checks every system call from user mode, and compares all drawing pixel
-by pixel. Everything is tested in low, medium and high resolution.
+and 68030), checks every system call, compares all drawing pixel by pixel, and
+compares the console with a simple model after hundreds of random strings. Everything is tested in low, medium and high resolution.
 
     make tos-test                         # build/calltest.prg
 

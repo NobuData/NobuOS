@@ -27,6 +27,10 @@ extern void vectors_init(void);
 extern void interrupts_init(void);
 extern void traps_init(int cpu);
 extern void screen_at(u32 address);
+extern void keyboard_init(void);
+extern void keyboard_byte(int byte);
+extern void bcon_init(void);
+extern void console_init(void);
 
 /* A filled rectangle, corners included; see blit.s for modes and pattern. */
 struct fill {
@@ -58,9 +62,12 @@ extern const u8 font8x8[], font8x16[];  /* characters 32 to 127 */
 /* C */
 extern void clear_line(u16 y);
 extern void system_init(void);
+extern void set_palette(void);
+extern void typewriter(void);
 extern void crash_screen(int vector);
 extern void run_tests(void);
 extern void test_blitter(void);
+extern long test_console(void);
 
 /* ------------------------------------------------ register-call wrappers --- */
 

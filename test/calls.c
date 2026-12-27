@@ -30,39 +30,18 @@ static void put(const char *s)
         test_log.text[test_log.length++] = *s++;
 }
 
-#ifndef PROGRAM
-static const char *draw_name;
-static int draw_ok;
-
-/* The boot display reads system variables, which user mode may not. */
-static long draw_result(void)
-{
-    u16 n = test_log.passed + test_log.failed;
-    u16 x = n % 2 * 20 + 1, y = 21 + n / 2 * 8;
-
-    /* logged, but there is no room, or the boot font cannot draw here */
-    if (y > 181 || REG8(0x44C) == 1)
-        return 0;
-
-    text(COL(x), y, draw_ok ? C_PASS : C_FAIL, draw_ok ? "ok" : "NO");
-    text(COL(x + 3), y, C_TEXT, draw_name);
-    return 0;
-}
-#endif
-
 /* Record one result, and show it. */
 void check(const char *name, int ok)
 {
-#ifndef PROGRAM
-    draw_name = name;
-    draw_ok = ok;
-    Supexec(draw_result);
-#endif
+    u16 from = test_log.length;
+
     put(ok ? "ok   " : "FAIL ");
     if (where)
         put(where);
     put(name);
     put("\r\n");
+    test_log.text[test_log.length] = 0;
+    Cconws(test_log.text + from);
     if (ok)
         test_log.passed++;
     else
@@ -324,6 +303,40 @@ static void test_cookies(void)
     check("cookie jar", found);
 }
 
+/* End with a clean screen: the totals, and whatever failed. */
+static void report(void)
+{
+    char number[8];
+    const char *line = test_log.text;
+
+    Cconws("\033E");
+    for (u16 i = 0; i < 2; i++) {
+        u16 n = i ? test_log.failed : test_log.passed, at = 7;
+
+        number[at] = 0;
+        do {
+            number[--at] = '0' + n % 10;
+            n /= 10;
+        } while (n);
+        Cconws(number + at);
+        Cconws(i ? " failed\r\n\n" : " passed, ");
+    }
+    while (line < test_log.text + test_log.length) {
+        char *end = (char *)line;
+
+        while (*end != '\n')
+            end++;
+        if (line[0] == 'F') {
+            char keep = end[1];
+
+            end[1] = 0;
+            Cconws(line);
+            end[1] = keep;
+        }
+        line = end + 1;
+    }
+}
+
 static void test_all(void)
 {
     test_gemdos();
@@ -335,6 +348,9 @@ static void test_all(void)
     test_mfp();
     test_sound_chip();
     test_cookies();
+#ifndef PROGRAM
+    Supexec(test_console);
+#endif
 }
 
 static volatile u8 shifter;
@@ -345,6 +361,9 @@ static int switch_to(short rez)
 {
     Setscreen(-1L, -1L, rez);
     Supexec(read_shifter);
+#ifndef PROGRAM
+    Supexec(set_palette);
+#endif
     return Getrez() == rez && shifter == rez && sysvar(0x44C) >> 24 == (u32)rez;
 }
 
@@ -364,37 +383,21 @@ void test_main(void)
         check("to medium", ok);
         check("back to low", switch_to(0));
     }
+    report();
     test_log.magic = 0x54455354;            /* "TEST": the log is complete */
 }
 
 #ifndef PROGRAM
-static long draw_totals(void)
-{
-    u16 colour = test_log.failed ? C_FAIL : C_TEXT;
-    u16 c = dec(COL(1), 191, C_TEXT, test_log.passed);
-
-    c = text(c, 191, C_TEXT, " passed, ");
-    text(dec(c, 191, colour, test_log.failed), 191, colour, " failed");
-    return 0;
-}
-
-/* Clear the display, then run the tests in user mode with their own stack. */
+/* The ROM's test run: drawing first, then the system calls in user mode. */
 void run_tests(void)
 {
     static u32 stack[512];
 
-    for (u16 y = 0; y < 200; y += 8)
-        clear_line(y);
-    text(COL(1), 6, C_TEXT, "NobuOS");
-    text_right(39, 6, C_DIM, "system call tests");
-    for (u16 c = 0; c < 20; c++)
-        box(c, 17, 1, c == 0 ? 0x00FF : c == 19 ? 0xFF00 : 0xFFFF, C_DIM);
-
+    set_palette();
+    console_init();
     test_blitter();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"
                      : : "a"(&stack[512]), "g"(test_main) : "d0", CLOBBER);
-
-    Supexec(draw_totals);
     for (;;)
         ;
 }
