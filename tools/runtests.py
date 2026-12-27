@@ -7,7 +7,8 @@
 
 Needs hatari and Xvfb.  Exits non-zero if a test fails or a run never ends.
 """
-import os, pathlib, subprocess, sys, tempfile
+import os, pathlib, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 root = pathlib.Path(__file__).resolve().parent.parent
 rom, elf = root / "build/test/nobuos.img", root / "build/test/nobuos.elf"
 RUNS = {
@@ -20,33 +21,42 @@ RUNS = {
 }
 nm = subprocess.run(["m68k-linux-gnu-nm", elf], check=True, capture_output=True, text=True).stdout
 log = next(int(l.split()[0], 16) for l in nm.splitlines() if l.split()[-1] == "test_log")
+
+
+def run(item):
+    """Boot one machine; return its line of output and the number of failures."""
+    name, options = item
+    d = pathlib.Path(tempfile.mkdtemp(dir=work))
+    env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
+    dump, act, cmd = (d / f for f in ("dump", "act", "cmd"))
+    act.write_text(f"savebin {dump} ${log:x} $a0a\n")
+    cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
+    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
+                          "--sound", "off", "--fast-forward", "on", "--confirm-quit", "off",
+                          "--run-vbls", "60000", "--parse", cmd], env=env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0xA0A):
+        time.sleep(0.2)
+    h.kill()
+    h.wait()
+    if not dump.exists():
+        return f"{name:12} DID NOT FINISH", 1
+    raw = dump.read_bytes()
+    n, ok, failed = (int.from_bytes(raw[i:i + 2], "big") for i in (4, 6, 8))
+    lines = [l for l in raw[10:10 + n].decode().split("\r\n")
+             if l.startswith("FAIL") or l and "-v" in sys.argv]
+    return "\n    ".join([f"{name:12} {ok} passed, {failed} failed", *lines]), failed
+
+
 bad = 0
-with tempfile.TemporaryDirectory() as d:
-    env = dict(os.environ, HOME=d, SDL_AUDIODRIVER="dummy", DISPLAY=":93")
+with tempfile.TemporaryDirectory() as work:
     x = subprocess.Popen(["Xvfb", ":93", "-screen", "0", "800x600x24"], stderr=subprocess.DEVNULL)
     try:
-        subprocess.run(["sleep", "1"])
-        for name, options in RUNS.items():
-            dump, act, cmd = (pathlib.Path(d) / f for f in ("dump", "act", "cmd"))
-            dump.unlink(missing_ok=True)
-            act.write_text(f"savebin {dump} ${log:x} $a0a\n")
-            cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
-            subprocess.run(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
-                            "--sound", "off", "--fast-forward", "on", "--confirm-quit", "off",
-                            "--run-vbls", "9000", "--parse", cmd], env=env, timeout=300,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if not dump.exists():
-                print(f"{name:12} DID NOT FINISH")
-                bad += 1
-                continue
-            raw = dump.read_bytes()
-            n, ok, failed = (int.from_bytes(raw[i:i + 2], "big") for i in (4, 6, 8))
-            lines = raw[10:10 + n].decode().split("\r\n")
-            print(f"{name:12} {ok} passed, {failed} failed")
-            for l in lines:
-                if l.startswith("FAIL") or "-v" in sys.argv:
-                    print("   ", l)
-            bad += failed
+        time.sleep(1)
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for text, failed in pool.map(run, RUNS.items()):
+                print(text, flush=True)
+                bad += failed
     finally:
         x.terminate()
 sys.exit(bool(bad))

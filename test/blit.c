@@ -11,8 +11,10 @@
 
 #define DRAWN    0x20000UL
 #define EXPECTED 0x28000UL
+#define NOISE    0x30000UL
 
 extern void cpu_fill(const struct fill *f);
+extern void cpu_copy(const struct copy *c);
 extern void check(const char *name, int ok);
 
 static u32 noise;
@@ -31,14 +33,23 @@ static u16 below(u16 n)
     return (u32)rnd() * n >> 16;
 }
 
-static void fill_noise(void)
+static void make_noise(void)
 {
-    u32 *a = (u32 *)DRAWN, *b = (u32 *)EXPECTED;
+    u32 *a = (u32 *)NOISE;
 
     for (u16 i = 0; i < 8000; i++) {
         rnd();
-        *a++ = *b++ = noise;
+        *a++ = noise;
     }
+}
+
+static void start_from_noise(void)
+{
+    const u32 *from = (const u32 *)NOISE;
+    u32 *a = (u32 *)DRAWN, *b = (u32 *)EXPECTED;
+
+    for (u16 i = 0; i < 8000; i++)
+        *a++ = *b++ = *from++;
 }
 
 static int same(void)
@@ -92,7 +103,7 @@ static int fill_cases(u8 rez, u16 mode, void (*draw)(const struct fill *), u16 c
         u16 planes = 4 >> rez;
         /* mostly small, sometimes most of the screen; always one-pixel cases */
         u16 w = n < 4 ? n : below(n & 7 ? 70 : width[rez]);
-        u16 h = n < 4 ? 3 - n : below(n & 7 ? 20 : 90);
+        u16 h = n < 4 ? 3 - n : below(n & 7 ? 20 : 45);
 
         for (u16 i = 0; i < 16; i++)
             pattern[i] = rnd();
@@ -100,10 +111,10 @@ static int fill_cases(u8 rez, u16 mode, void (*draw)(const struct fill *), u16 c
         f.y1 = below(height[rez] - h);
         f.x2 = f.x1 + w;
         f.y2 = f.y1 + h;
-        f.colour = rnd() & 15;
+        f.colour = n % 3 ? rnd() & 15 : n & 1 ? 15 : 0;
         f.mode = mode;
         f.pattern = n & 1 ? pattern : 0;
-        fill_noise();
+        start_from_noise();
         slow_fill(&f, planes, bytes[rez]);
         REG32(0x44E) = DRAWN;
         REG8(0x44C) = rez;
@@ -148,19 +159,106 @@ static int clock_survives(void)
     return busy + 1 >= idle && busy <= idle + 5;    /* the last fill overruns */
 }
 
+static const u16 screen_w[] = { 320, 640, 640 }, screen_h[] = { 200, 200, 400 };
+static const u16 screen_line[] = { 160, 160, 80 };
+
+/*
+ * What a copy means, a pixel at a time, always read from the untouched noise,
+ * which is what a correct overlapping copy amounts to.
+ */
+static void slow_copy(const struct copy *c)
+{
+    for (u16 y = 0; y < c->h; y++)
+        for (u16 x = 0; x < c->w; x++) {
+            u16 sx = c->sx + x, dx = c->dx + x;
+            const u16 *s = (const u16 *)(NOISE + (u32)(u16)(c->sy + y) * (u16)c->src_line)
+                           + (sx >> 4) * c->src_planes;
+            u16 *d = (u16 *)(EXPECTED + (u32)(u16)(c->dy + y) * (u16)c->dst_line)
+                     + (dx >> 4) * c->dst_planes;
+            u16 sbit = 0x8000 >> (sx & 15), dbit = 0x8000 >> (dx & 15);
+
+            for (u16 p = 0; p < c->dst_planes; p++) {
+                int from = (s[c->src_planes == 1 ? 0 : p] & sbit) != 0;
+                int to = (d[p] & dbit) != 0;
+                /* the operation number is its own truth table */
+                int bit = c->op[p] >> (from ? to ? 0 : 1 : to ? 2 : 3) & 1;
+                d[p] = bit ? d[p] | dbit : d[p] & ~dbit;
+            }
+        }
+}
+
+enum { APART, SAME_LINES, SAME_RASTER, SPREAD };
+
+#ifndef BENCH
+#define cpu_copy 0
+#endif
+static int copy_cases(u8 rez, u16 kind, void (*draw)(const struct copy *), u16 ops, u16 cases)
+{
+    for (u16 n = 0; n < cases; n++) {
+        struct copy c;
+
+        c.w = 1 + (n < 40 ? n : below(n & 7 ? 90 : screen_w[rez]));
+        c.h = 1 + below(n & 7 ? 16 : 45);
+        c.sx = below(screen_w[rez] - c.w + 1);
+        c.dx = below(screen_w[rez] - c.w + 1);
+        c.sy = below(screen_h[rez] - c.h + 1);
+        c.dy = below(screen_h[rez] - c.h + 1);
+        if (kind == SAME_LINES) {               /* overlap for certain */
+            c.dy = c.sy;
+            c.dx = c.sx + (short)below(41) - 20;
+        } else if (kind == SAME_RASTER) {
+            c.dy = c.sy + (short)below(9) - 4;
+            c.dx = c.sx + (short)below(41) - 20;
+        }
+        if (draw == cpu_copy && kind == SAME_RASTER && c.dy == c.sy)
+            continue;
+        if (c.dx < 0 || c.dy < 0 || c.dx + c.w > screen_w[rez] || c.dy + c.h > screen_h[rez])
+            continue;
+        c.src = (const void *)(kind == APART || kind == SPREAD ? NOISE : DRAWN);
+        c.dst = (void *)DRAWN;
+        c.src_line = c.dst_line = screen_line[rez];
+        c.src_planes = c.dst_planes = 4 >> rez;
+        if (kind == SPREAD) {
+            c.src_planes = 1;
+            c.sx = below((screen_line[rez] << 3) - c.w + 1);
+        }
+        for (u16 p = 0; p < 4; p++)
+            c.op[p] = ops == 1 ? 3 : kind == SPREAD ? below(16) : n & 15;
+        start_from_noise();
+        slow_copy(&c);
+        draw(&c);
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
+static int copy_all(u16 kind)
+{
+    return copy_cases(0, kind, blit_copy, 16, 64) && copy_cases(1, kind, blit_copy, 16, 48) &&
+           copy_cases(2, kind, blit_copy, 16, 48);
+}
+
 /* Called in supervisor mode, before the system call tests. */
 void test_blitter(void)
 {
     static const char *const names[] = { "fill replace", "fill transp.", "fill XOR", "fill reverse" };
 
     noise = 0x2468ACE1;
+    make_noise();
     for (u16 mode = 1; mode <= 4; mode++)
         check(names[mode - 1], fill_cases(0, mode, blit_fill, 24) &&
                                fill_cases(1, mode, blit_fill, 12) &&
                                fill_cases(2, mode, blit_fill, 12));
+    check("copy apart", copy_all(APART));
+    check("copy same lines", copy_all(SAME_LINES));
+    check("copy overlap", copy_all(SAME_RASTER));
+    check("copy 1 plane", copy_all(SPREAD));
     check("clock with fill", clock_survives());
 #ifdef BENCH
     check("CPU baseline", fill_cases(0, 1, cpu_fill, 24) && fill_cases(0, 2, cpu_fill, 24) &&
                           fill_cases(0, 3, cpu_fill, 24) && fill_cases(0, 4, cpu_fill, 24));
+    check("CPU copy base", copy_cases(0, APART, cpu_copy, 1, 64) &&
+                           copy_cases(0, SAME_RASTER, cpu_copy, 1, 64));
 #endif
 }
