@@ -41,6 +41,8 @@ void set_palette(void)
     static const u16 rgb[16] = {
         0xFFF, 0xD33, 0x293, 0xEB3, 0x36C, 0x94B, 0x2AB, 0xCCC,
         0x777, 0xF99, 0x9D9, 0xFE9, 0x9BF, 0xD9E, 0x9DE, 0x000 };
+    static const u8 pen[16] = { 0, 15, 1, 2, 4, 6, 3, 5, 7, 8, 9, 10, 12, 14, 11, 13 };
+    extern u16 asked[16][3];                /* vdi.s: 0 to 1000 for each gun */
     u8 rez = REG8(0x44C);
 
     for (u16 i = 0; i < 16; i++) {
@@ -49,6 +51,10 @@ void set_palette(void)
 
         /* the STE keeps the lowest bit of each gun in bit 3 */
         ((volatile u16 *)0xFFFF8240)[i] = (c >> 1 & 0x777) | (c & 0x111) << 3;
+
+        c = rgb[pen[i]];
+        for (u16 gun = 0; gun < 3; gun++, c <<= 4)
+            asked[i][gun] = (u16)((c >> 8 & 15) * 1000 + 7) / 15;
     }
 }
 
@@ -71,6 +77,7 @@ void system_init(void)
     keyboard_init();
     mem_init();
     process_init();
+    vdi_init();
 
     n = cookie(n, 0x5F435055, cpu);                             /* _CPU */
     n = cookie(n, 0x5F56444F, ste ? 0x10000 : 0);               /* _VDO */

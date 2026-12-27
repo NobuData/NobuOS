@@ -398,6 +398,7 @@ void run_tests(void)
     set_palette();
     console_init();
     test_blitter();
+    test_vdi();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"
                      : : "a"(&stack[512]), "g"(test_main) : "d0", CLOBBER);
     for (;;)

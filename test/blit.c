@@ -8,22 +8,20 @@
  * whole buffers are compared, so a stray write outside the rectangle fails too.
  */
 #include "../src/boot.h"
-
-#define DRAWN    0x20000UL
-#define EXPECTED 0x28000UL
-#define NOISE    0x30000UL
+#include "draw.h"
 
 extern void cpu_fill(const struct fill *f);
 extern void cpu_copy(const struct copy *c);
 extern void cpu_text(const struct text *t);
 extern void check(const char *name, int ok);
 
-static const u16 screen_w[] = { 320, 640, 640 }, screen_h[] = { 200, 200, 400 };
-static const u16 screen_line[] = { 160, 160, 80 };
+const u16 screen_w[] = { 320, 640, 640 }, screen_h[] = { 200, 200, 400 };
+const u16 screen_line[] = { 160, 160, 80 };
 
 static u32 noise;
 
-static u16 rnd(void)
+/* The next 16 random bits */
+u16 rnd(void)
 {
     noise ^= noise << 13;
     noise ^= noise >> 17;
@@ -32,7 +30,7 @@ static u16 rnd(void)
 }
 
 /* 0 to n-1, without the 32-bit division a 68000 lacks */
-static u16 below(u16 n)
+u16 below(u16 n)
 {
     return (u32)rnd() * n >> 16;
 }
@@ -47,7 +45,8 @@ static void make_noise(void)
     }
 }
 
-static void start_from_noise(void)
+/* Both buffers get the same noise. */
+void start_from_noise(void)
 {
     const u32 *from = (const u32 *)NOISE;
     u32 *a = (u32 *)DRAWN, *b = (u32 *)EXPECTED;
@@ -56,7 +55,8 @@ static void start_from_noise(void)
         *a++ = *b++ = *from++;
 }
 
-static int same(void)
+/* 1 if both buffers hold the same picture */
+int same(void)
 {
     const u32 *a = (const u32 *)DRAWN, *b = (const u32 *)EXPECTED;
 
@@ -136,7 +136,7 @@ static void slow_text(const struct text *t, u16 rez)
     u16 planes = 4 >> rez, high = rez == 2 ? 16 : 8;
 
     for (u16 i = 0; i < t->length; i++) {
-        u8 c = t->string[i];
+        u8 c = ((const u8 *)t->string)[i];
         const u8 *glyph = (rez == 2 ? font8x16 : font8x8) +
                           (c >= 32 && c < 128 ? (c - 32) * high : 0);
 
@@ -176,6 +176,7 @@ static int text_cases(u8 rez, void (*draw)(const struct text *), int any_place, 
         for (u16 i = 0; i < sizeof string; i++)
             string[i] = n % 5 ? 32 + below(96) : rnd();
         t.string = string;
+        t.wide = 0;
         t.x = below(screen_w[rez] - 8 * t.length + 1);
         if (!any_place)
             t.x &= ~7;

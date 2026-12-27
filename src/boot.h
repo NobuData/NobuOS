@@ -33,6 +33,7 @@ extern void bcon_init(void);
 extern void console_init(void);
 extern void mem_init(void);
 extern void process_init(void);
+extern void vdi_init(void);
 extern long load_image(const void *program, const char *command, const char *environment);
 
 /* A filled rectangle, corners included; see blit.s for modes and pattern. */
@@ -56,8 +57,8 @@ extern void blit_copy(const struct copy *c);
 /* A string in the system font at any pixel position; see blit.s. */
 struct text {
     short x, y, colour, mode;
-    const char *string;
-    short length;
+    const void *string;
+    short length, wide;                 /* wide: the characters are words */
 };
 extern void blit_text(const struct text *t);
 extern const u8 font8x8[], font8x16[];  /* characters 32 to 127 */
@@ -73,6 +74,7 @@ extern void test_blitter(void);
 extern long test_console(void);
 extern void test_memory(void);
 extern void test_programs(void);
+extern void test_vdi(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

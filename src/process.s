@@ -131,6 +131,8 @@ ptermres:
         bsr     mem_resize
         move.l  run,d0
         bsr     mem_keep
+        move.l  run,d0
+        bsr     vdi_keep
         move.w  (sp)+,d0
         bra     finish
 | void Pterm(int code)
@@ -147,6 +149,8 @@ finish: lea     root_page,a0
         move.l  run,a3
         move.l  a3,d0
         bsr     mem_release
+        move.l  a3,d0
+        bsr     vdi_release
         move.l  P_PARENT(a3),run
         move.l  P_SAVED(a3),sp
         moveq   #0,d0

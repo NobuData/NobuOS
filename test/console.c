@@ -21,7 +21,6 @@
 #define Cconin()       T_w(1, 1)
 #define Crawio(c)      T_ww(1, 6, c)
 #define Cconrs(b)      T_wl(1, 10, b)
-#define Cconis()       T_w(1, 11)
 
 extern void check(const char *name, int ok);
 

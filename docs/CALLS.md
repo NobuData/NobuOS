@@ -1,7 +1,7 @@
 # System calls
 
-Every call listed here is covered by `test/calls.c`, `test/console.c` or
-`test/programs.c`. A call that is not listed is
+Every call listed here is covered by `test/calls.c`, `test/console.c`,
+`test/programs.c` or `test/vdi.c`. A call that is not listed is
 counted in `unimplemented` with its trap and function number. BIOS and XBIOS then
 return the function number, GEMDOS returns -32 (EINVFN), and AES and VDI calls
 return with nothing done.
@@ -55,6 +55,43 @@ round trip, including the caller's own push and clean-up, is 220 cycles in Hatar
 
 The entry code comes in two versions, for the 6-byte exception frame of the 68000
 and the 8-byte frame of later CPUs. The right one is installed at boot.
+
+## VDI
+
+Trap 2 with d0 = 115 and the parameter block in d1.
+
+| Opcode | Call | Notes |
+|---|---|---|
+| 1, 2, 3 | v_opnwk, v_clswk, v_clrwk | the screen in its current resolution |
+| 100, 101 | v_opnvwk, v_clsvwk | up to 32 workstations; closed when their program ends |
+| 102 | vq_extnd | reports only what there is |
+| 129 | vs_clip | |
+| 32 | vswr_mode | replace, transparent, XOR, reverse transparent |
+| 23, 24, 25, 104, 112 | vsf_interior, vsf_style, vsf_color, vsf_perimeter, vsf_udpat | 24 patterns and 12 hatches, drawn for NobuOS; user patterns have one plane |
+| 114 | vr_recfl | |
+| 11, 1 | v_bar | the other shapes of opcode 11 are not there yet |
+| 109, 121 | vro_cpyfm, vrt_cpyfm | screen and memory, all 16 operations; copies to memory are not clipped |
+| 8 | v_gtext | at any pixel position |
+| 22, 39 | vst_color, vst_alignment | |
+| 12, 107, 13, 21, 106 | vst_height, vst_point, vst_rotation, vst_font, vst_effects | one font in one size, upright and plain: they return that |
+| 116, 117, 131 | vqt_extent, vqt_width, vqt_fontinfo | |
+| 37, 38 | vqf_attributes, vqt_attributes | |
+| 14, 26 | vs_color, vq_color | 4096 colors; no effect on a mono monitor |
+
+Every shape is clipped before the Blitter is set up, so hidden parts cost nothing. The
+check takes about 100 cycles when nothing is hidden. Letters at the edge of the
+rectangle are cut by the Blitter's edge masks in the same single pass. Cycles in
+Hatari, low resolution, including the trap:
+
+| Call | Cycles |
+|---|---|
+| 320 x 100 rectangle, all visible | 35,124 |
+| the same, 90% hidden | 5,496 |
+| the same, all hidden | 944 |
+| 40 letters, all visible | 13,288 |
+| the same, cut at the top | 12,172 |
+| the same, half of them hidden | 8,132 |
+| the same, all hidden | 1,004 |
 
 ## Memory and programs
 
