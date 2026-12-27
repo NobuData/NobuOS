@@ -13,7 +13,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  traps_init,unimplemented
+        .globl  traps_init,unimplemented,note
 
         .equ    EINVFN,-32
 
@@ -74,11 +74,11 @@ bad_bios:
         bra.s   1f
 bad_xbios:
         moveq   #14,d1
-1:      bsr.s   note
+1:      bsr     note
         rte                         | d0 = function number, as TOS does
 bad_gemdos:
         moveq   #1,d1
-        bsr.s   note
+        bsr     note
         moveq   #EINVFN,d0
         rte
 no_bios:
@@ -87,27 +87,20 @@ no_bios:
 no_xbios:
         moveq   #14,d1
 2:      lsr.w   #2,d0
-        bra.s   note
+        bra     note
 no_gemdos:
         moveq   #1,d1
         lsr.w   #2,d0
-        bsr.s   note
+        bsr     note
         moveq   #EINVFN,d0
         rts
+| d1 = trap, d0.w = function: count it and remember it.  Extends d0; changes a0
 note:   lea     unimplemented,a0
         addq.w  #1,(a0)+
         move.w  d1,(a0)+
         move.w  d0,(a0)
         ext.l   d0
         rts
-
-| AES and VDI are not there yet.  d0 is left alone, which is also how
-| vq_gdos learns that no GDOS is loaded.
-gem:    movem.l d0-d1/a0,-(sp)
-        moveq   #2,d1
-        bsr.s   note
-        movem.l (sp)+,d0-d1/a0
-        rte
 
 | ------------------------------------------------------------------ tables ---
         .macro  CALLS none,from,to

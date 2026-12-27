@@ -6,6 +6,7 @@
  */
 #include "trap.h"
 #include "child.h"
+#include "../programs/vdi.h"
 
 static const char *const words[] = { "relocated", "pointers" };     /* need fixing up */
 static long nothing[400];
@@ -93,6 +94,10 @@ long main(const struct page *page)
         to->parent = (long)page;
         return 4;
     }
+    case 'd':                               /* leave workstations open */
+        to->block = open_vdi(100);
+        to->result = open_vdi(100);
+        return 6;
     case 'v':                               /* leave a vector pointing here */
         Setexc(0x102, (long)read_sr);
         Setexc(0x101, (long)read_sr);

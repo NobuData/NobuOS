@@ -275,6 +275,10 @@ void test_programs(void)
     check("vectors restored", r == 5 && Setexc(0x101, -1L) == (long)old_critic && Setexc(0x102, -1L) == (long)old_term);
     check("os_run", Supexec(checked_header) == (long)root);
 
+    r = start('d', 0);
+    page = answer.block;
+    check("closes the VDI", r == 6 && page > 0 && answer.result > page && start('d', 0) == 6 && answer.block == page);
+
     command[1] = 'i';
     check("registers kept", registers_kept(load(child, command, 0)));
 

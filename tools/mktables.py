@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The NobuOS Authors
-"""Generate build/tables.inc: the boot fonts and the pixel-doubling table.
+"""Generate build/tables.inc: the boot fonts and the pixel-doubling table;
+build/keys.inc: the keyboard; build/patterns.inc: the VDI fill patterns.
 
 Colour screens use font8x8.txt, mono screens font8x16.txt, as on the ST.
 See NOTICE for where the glyphs come from.
@@ -45,3 +46,49 @@ for name, table in (("keys_plain", plain), ("keys_shifted", shifted), ("keys_cap
 (root / "build").mkdir(exist_ok=True)
 (root / "build/tables.inc").write_text("\n".join(out) + "\n")
 (root / "build/keys.inc").write_text("\n".join(out2) + "\n")
+
+# VDI fill patterns, 16 x 16, drawn for NobuOS.  Patterns 1-8 are shades up to
+# solid, the others textures; hatches are lines.
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+def shade(k):
+    return lambda x, y: BAYER[y % 4][x % 4] < 2 * k
+patterns = [shade(k) for k in range(1, 9)] + [
+    lambda x, y: y % 8 == 0 or x % 16 == (0 if y % 16 < 8 else 8),              # bricks
+    lambda x, y: (x + y) % 8 == 0 or ((x - y) % 16 == 0 and (x + y) % 16 < 8),  # slanted bricks
+    lambda x, y: (x % 8, y % 8) in ((0, 0), (1, 1), (2, 2), (4, 0), (3, 1), (6, 5)),            # grass
+    lambda x, y: (x % 8, y % 4) in ((0, 0), (1, 1), (2, 1), (3, 0), (4, 0), (5, 1), (6, 1), (7, 0)),  # waves
+    lambda x, y: (x % 8, y % 8) in ((1, 1), (1, 2), (5, 5), (5, 6)),            # rain
+    lambda x, y: (x % 8 < 4) != (y % 8 < 4),                                    # checks
+    lambda x, y: x % 4 == 0 and y % 4 == 0,                                     # dots
+    lambda x, y: (x % 8 < 2 and y % 8 < 2) or (x % 8 in (4, 5) and y % 8 in (4, 5)),            # large dots
+    lambda x, y: (x + y) % 8 == 0 or (x - y) % 8 == 0,                          # diamonds
+    lambda x, y: (x % 8 - 3.5) ** 2 + (y % 8 - 3.5) ** 2 < 9,                   # balls
+    lambda x, y: (x % 8 == 0 and y % 8 < 5) or (y % 8 == 0 and x % 8 < 5),      # corners
+    lambda x, y: x % 8 + y % 8 < 7 and x % 8 > 0 and y % 8 > 0,                 # triangles
+    lambda x, y: (x // 2 + y // 2) % 4 == 0 or ((x // 2 - y // 2) % 4 == 0 and y % 4 < 2),      # weave
+    lambda x, y: x % 2 == 0 if y % 8 < 4 else y % 2 == 0,                       # basket
+    lambda x, y: abs(x % 16 - 8) == y % 8,                                      # zigzag
+    lambda x, y: x % 8 == 0 or y % 8 == 0 or (x % 8 == 4 and y % 8 == 4),       # tiles
+]
+hatches = [
+    lambda x, y: (x + y) % 4 == 0,
+    lambda x, y: (x + y) % 8 < 2,
+    lambda x, y: (x + y) % 8 == 0 or (x - y) % 8 == 0,
+    lambda x, y: x % 4 == 0,
+    lambda x, y: y % 4 == 0,
+    lambda x, y: x % 4 == 0 or y % 4 == 0,
+    lambda x, y: (x + y) % 8 == 0,
+    lambda x, y: (x + y) % 16 < 3,
+    lambda x, y: (x + y) % 16 == 0 or (x - y) % 16 == 0,
+    lambda x, y: x % 8 == 0,
+    lambda x, y: y % 8 == 0,
+    lambda x, y: x % 8 == 0 or y % 8 == 0,
+]
+assert len(patterns) == 24 and len(hatches) == 12
+out3 = []
+for name, group in (("patterns", patterns), ("hatches", hatches)):
+    out3.append(f"{name}:")
+    for f in group:
+        rows = [sum(0x8000 >> x for x in range(16) if f(x, y)) for y in range(16)]
+        out3.append("        .word   " + ",".join(f"0x{r:04X}" for r in rows))
+(root / "build/patterns.inc").write_text("\n".join(out3) + "\n")

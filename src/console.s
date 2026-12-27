@@ -108,6 +108,7 @@ con_string:
 | Draw d4 characters from -1(a5) with the Blitter and move past them.
 | They end before the last column.
 run:    subq.l  #1,a5
+        clr.w   -(sp)               | bytes
         move.w  d4,-(sp)            | length
         move.l  a5,-(sp)
         move.w  #5,-(sp)            | opaque
@@ -126,7 +127,7 @@ run:    subq.l  #1,a5
         move.w  d0,-(sp)
         pea     (sp)
         bsr     blit_text
-        lea     4+14(sp),sp
+        lea     4+16(sp),sp
         add.w   d4,col
         adda.w  d4,a5
         rts

@@ -64,6 +64,7 @@
 #define Mshrink(p, n)         TRAP(1, L(3) L(2) W(4) W(1), 12, IW(0x4A), IL(p), IL(n), IW(0))
 #define Pexec(m, f, c, e)     TRAP(1, L(5) L(4) L(3) W(2) W(1), 16, IW(0x4B), IW(m), IL(f), IL(c), IL(e))
 #define Pterm(r)              T_ww(1, 0x4C, r)
+#define Cconis()              T_w(1, 11)
 #define Crawcin()             T_w(1, 7)
 #define Sversion()            ((unsigned short)T_w(1, 0x30))
 

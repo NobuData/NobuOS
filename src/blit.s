@@ -9,7 +9,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  blit_fill,blit_copy,blit_text
+        .globl  blit_fill,blit_copy,blit_text,text_build
 
         .equ    BLT,        0xFFFF8A00      | 16 halftone words
         .equ    B_SXINC,    0x20
@@ -233,7 +233,9 @@ right:  .word   0x8000,0xC000,0xE000,0xF000,0xF800,0xFC00,0xFE00,0xFF00
 | op          one Blitter operation per destination plane.  They are numbered
 |             like the VDI's 16 copy modes: 3 replaces, 6 is XOR, 7 is OR
 | src_planes  as many as dst_planes, or 1 to spread a one-plane source, such
-|             as text, over all destination planes
+|             as text, over all destination planes.  Whenever the numbers
+|             differ, src_planes is just the words from one column of the source
+|             to the next
 blit_copy:
         move.l  4(sp),a0
         movem.l d2-d7/a2-a6,-(sp)
@@ -418,8 +420,8 @@ blit_copy:
         move.w  -4(a0),d4           | src planes
         move.w  -2(a0),d1
         subq.w  #1,d1
-        cmpi.w  #1,d4
-        beq.s   12f
+        cmp.w   -2(a0),d4
+        bne.s   12f
         moveq   #2,d4
         bra.s   13f
 12:     moveq   #0,d4
@@ -450,12 +452,13 @@ blit_copy:
         .equ    COPY_SLICE,530
 
 | void blit_text(const struct text *t)
-| struct text { short x, y, colour, mode; const char *string; short length; }
+| struct text { short x, y, colour, mode; const void *string; short length, wide; }
 |
 | Draw 1 to 80 characters of the system font, 8x8 in colour and 8x16 in mono,
 | at any pixel position.  Modes as for blit_fill, and mode 5 for opaque text
 | with the background color in the high byte of `colour`.  The text must already be
-| clipped to the screen.  Characters outside 32-127 show as spaces.
+| clipped to the screen.  Characters outside 32-127 show as spaces.  They are
+| bytes, or words if `wide` is set, as the VDI has them.
 |
 | Setting up the Blitter costs more than drawing a letter, so the CPU first
 | puts the whole string together and the Blitter draws it in one go.  The
@@ -465,7 +468,20 @@ blit_copy:
 blit_text:
         move.l  4(sp),a0
         movem.l d2-d7/a2-a6,-(sp)
-        lea     text_columns,a3
+        bsr.s   build
+        bra     5f
+
+| Only put the string together, in text_columns.  a0 = struct text
+| A column is two letters wide: 8 words from one to the next, or 16 in mono, and
+| a line of it is one word.  Changes d0-d1/a1 only.
+text_build:
+        movem.l d2-d7/a2-a4,-(sp)
+        bsr.s   build
+        movem.l (sp)+,d2-d7/a2-a4
+        rts
+
+| -> d3 = height, d2 = bytes from one column to the next   keeps a0/a1/a5/a6
+build:  lea     text_columns,a3
         move.l  8(a0),a2            | string
         move.w  12(a0),d7           | length
         addq.w  #1,d7
@@ -473,12 +489,16 @@ blit_text:
         subq.w  #1,d7               | pairs - 1
         moveq   #32,d5
         moveq   #96,d6
-        cmpi.b  #2,sshiftmd.w
-        beq.s   4f
+        tst.w   14(a0)
+        bne     6f
 
-        .macro  GLYPH shift
+        .macro  GLYPH shift,wide
+        .ifc    \wide,w
+        move.w  (a2)+,d0
+        .else
         moveq   #0,d0
         move.b  (a2)+,d0
+        .endif
         sub.w   d5,d0
         cmp.w   d6,d0
         blo.s   .Lin\@
@@ -486,29 +506,31 @@ blit_text:
 .Lin\@: lsl.w   #\shift,d0
         .endm
 
+        .macro  BUILD wide
+        cmpi.b  #2,sshiftmd.w
+        beq.s   4f
         lea     font8x8,a4
-1:      GLYPH   3
+1:      GLYPH   3,\wide
         movem.l (a4,d0.w),d0-d1
         movep.l d0,0(a3)
         movep.l d1,8(a3)
-        GLYPH   3
+        GLYPH   3,\wide
         movem.l (a4,d0.w),d0-d1
         movep.l d0,1(a3)
         movep.l d1,9(a3)
         lea     16(a3),a3
         dbra    d7,1b
-        moveq   #8,d3               | height
-        moveq   #16,d2              | bytes from one column to the next
-        bra.s   5f
-
+        moveq   #8,d3
+        moveq   #16,d2
+        rts
 4:      lea     font8x16,a4
-2:      GLYPH   4
+2:      GLYPH   4,\wide
         movem.l (a4,d0.w),d0-d3
         movep.l d0,0(a3)
         movep.l d1,8(a3)
         movep.l d2,16(a3)
         movep.l d3,24(a3)
-        GLYPH   4
+        GLYPH   4,\wide
         movem.l (a4,d0.w),d0-d3
         movep.l d0,1(a3)
         movep.l d1,9(a3)
@@ -518,6 +540,10 @@ blit_text:
         dbra    d7,2b
         moveq   #16,d3
         moveq   #32,d2
+        rts
+        .endm
+        BUILD   b
+6:      BUILD   w
 
 5:      lea     BLT.w,a1
         lea     tables(pc),a6
@@ -614,4 +640,4 @@ blit_text:
         movem.l (sp)+,d2-d7/a2-a6
         rts
 
-        .lcomm  text_columns,80*16
+        .comm   text_columns,82*16  | 81 letters can be partly visible in 640 pixels
