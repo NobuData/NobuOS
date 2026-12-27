@@ -4,8 +4,9 @@ Vanity OS for the Atari ST
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 1.** The ROM boots, sizes RAM, tests it and stops. There is
-no GEMDOS, VDI or AES yet.
+**Status: milestone 2.** The ROM boots, tests RAM, starts its clocks and answers
+its first 23 system calls. It cannot run programs yet: there is no file system,
+console, VDI or AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -46,6 +47,11 @@ screen turns a solid colour:
 |---|---|
 | `src/boot.s` | reset, bank sizing, low-memory proof, CPU detection |
 | `src/memtest.s` | the per-byte test loops, with cycle counts |
+| `src/except.s` | exception vectors, crash record |
+| `src/irq.s` | 200 Hz clock, vertical blank and its queue |
+| `src/traps.s` | trap entry and the system calls |
+| `src/system.c` | system variables, cookie jar, screen placement |
+| `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, colour and mono |
 | `src/ramtest.c` | layout, test sequence, keyboard |
 | `tools/shot.sh` | headless Hatari screenshot |
@@ -53,7 +59,27 @@ screen turns a solid colour:
 Rule of thumb: assembly where every byte, call or interrupt passes through; C
 elsewhere. The build fails if GCC emits anything newer than a 68000 instruction.
 
-## Testing the test
+## Drawing rule
+
+VDI drawing goes through the Blitter wherever the Blitter can do the job. The CPU
+sets it up and handles only what it cannot do.
+
+## Tests
+
+    make B=build/test TESTS=1 && python3 tools/runtests.py [-v]
+
+boots a test ROM in Hatari as six machines (512 KB to 4 MB, mono, Mega STE, 68010
+and 68030) and checks every system call from user mode.
+
+    make tos-test                         # build/calltest.prg
+
+builds the same checks as a program. Run it on another TOS to check the tests
+themselves; it writes `RESULT.TXT`.
+
+    make B=build/crash CRASH=illegal      # show the crash screen
+
+Faults can be planted to test the RAM test:
+
 
     make B=build/bad FAULT_ADDR=0x2A1234 FAULT_BITS=0x0400 [FAULT_PASS=n]
     make B=build/low FAULT_LOW=0x0001

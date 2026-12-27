@@ -15,7 +15,7 @@ _rom:   bra.s   reset
         .word   0x0206              | TOS level whose API NobuOS is aiming at
         .long   reset
         .long   _rom
-        .long   LOWEND              | end of OS RAM
+        .long   STACKTOP            | end of OS RAM
         .long   reset
         .long   0                   | no GEM parameter block yet
         .long   0x12272026          | build date, BCD mmddyyyy

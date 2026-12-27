@@ -9,16 +9,20 @@ B      ?= build
 # Fault injection for testing the test, e.g.
 #   make B=build/bad FAULT_ADDR=0x2A1234 FAULT_BITS=0x0400 [FAULT_PASS=n]
 #   make B=build/low FAULT_LOW=0x0001
-DEFS   := $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
+# Other test builds:
+#   make B=build/test TESTS=1               run the system call tests at boot
+#   make B=build/crash CRASH=illegal        execute one instruction and crash
+DEFS   := $(if $(TESTS),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
 comma  := ,
 ADEFS  := $(if $(FAULT_LOW),-Wa$(comma)--defsym$(comma)FAULT_LOW=$(FAULT_LOW))
 
 ARCH   := -m68000 -fno-pic -no-pie -fno-leading-underscore
-CFLAGS := $(ARCH) -std=gnu11 -O2 -flto -fomit-frame-pointer -ffreestanding \
+CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-frame-pointer -ffreestanding \
           -fno-stack-protector -fno-tree-loop-distribute-patterns \
-          -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra
+          -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
-OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o ramtest.o)
+OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf
 	$(CROSS)objcopy -O binary -j .text --gap-fill 0xFF --pad-to 0xE40000 $< $@
@@ -31,11 +35,14 @@ $(B)/nobuos.elf: $(OBJS) src/rom.ld
 $(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
 	$(CC) $(AFLAGS) $(ADEFS) -c $< -o $@
 
-$(B)/%.o: src/%.c | $(B)
+$(B)/%.o: test/%.c test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/%.o: src/%.c src/boot.h | $(B)
 	$(CC) $(CFLAGS) $(DEFS) -c $< -o $@
 	@# Fail if the flags ever let a post-68000 instruction through.
 	$(CC) $(CFLAGS) $(DEFS) -fno-lto -S $< -o $(B)/$*.lst
-	$(CROSS)as -m68000 $(B)/$*.lst -o /dev/null
+	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*.lst -o /dev/null
 
 build/tables.inc: tools/mktables.py tools/font8x8.txt tools/font8x16.txt
 	python3 $<
@@ -43,9 +50,16 @@ build/tables.inc: tools/mktables.py tools/font8x8.txt tools/font8x16.txt
 $(B):
 	mkdir -p $@
 
+# The same system call tests as a program for any TOS: writes RESULT.TXT
+tos-test: build/calltest.prg
+build/calltest.prg: test/calls.c test/trap.h test/start.s tools/mkprg.py | $(B)
+	$(CC) $(AFLAGS) -c test/start.s -o build/start.o
+	$(CC) $(filter-out -flto,$(CFLAGS)) -DPROGRAM -c test/calls.c -o build/calls-prg.o
+	python3 tools/mkprg.py $(CROSS) $@ build/start.o build/calls-prg.o
+
 run: $(B)/nobuos.img
 	hatari --machine ste --memsize 4 --tos $< --patch-tos off
 
 clean:
 	rm -rf build
-.PHONY: run clean
+.PHONY: run clean tos-test

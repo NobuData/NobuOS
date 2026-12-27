@@ -8,15 +8,9 @@
  * 96 KB, which hold the vectors, this code's variables, the stack and the
  * screen.
  */
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned long u32;
-
-#define REG8(a)  (*(volatile u8 *)(a))
-#define REG32(a) (*(volatile u32 *)(a))
+#include "boot.h"
 
 enum { LOWEND = 0x18000, CHUNK = 0x4000 };
-enum { C_BG, C_TEXT, C_DIM, C_PCB, C_CHIP, C_PASS, C_FAIL, C_PIN, C_WRITE, C_MARCH };
 
 /* Filled in by boot.s */
 u32 v_bank[2];          /* bytes per bank, 0 = empty */
@@ -32,71 +26,9 @@ static u8 failed, full, skip, kbd_ready, full_shown, interactive;
 static u16 last_row;
 static u32 shown_addr;
 
-extern void video_init(void);
-extern int probe_byte(volatile u8 *), cpu_type(void);
 extern void pat_write(u32, long), fill_const(u32, long);
 extern long pat_verify(u32, long), verify_const(u32, long);
 extern long march_up(u32), march_down(u32);
-
-/* ------------------------------------------------ register-call wrappers --- */
-
-/*
- * Text positions are steps of 4 grid pixels.  A character advances two steps
- * in colour (8x8 font) and one in mono (8x16 font); COL(n) is the position of
- * colour column n.  The text functions return the position after the text.
- */
-#define COL(n)   ((n) * 2)
-#define ADVANCE  (v_mono ? 1 : 2)
-
-/* Fill part of a 16-pixel column; mask selects the pixels. */
-static inline void box(u16 col, u16 y, u16 h, u16 mask, u16 colour)
-{
-    register u16 d0 __asm__("d0") = col, d1 __asm__("d1") = y;
-    register u16 d2 __asm__("d2") = h, d3 __asm__("d3") = mask;
-    register u16 d4 __asm__("d4") = colour;
-    __asm__ volatile("jsr fill" : : "d"(d0), "d"(d1), "d"(d2), "d"(d3), "d"(d4)
-                     : "cc", "memory");
-}
-
-static inline u16 text(u16 step, u16 y, u16 colour, const char *s)
-{
-    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
-    register u16 d3 __asm__("d3") = colour;
-    register const char *a0 __asm__("a0") = s;
-    __asm__ volatile("jsr puts" : "+d"(d0), "+a"(a0) : "d"(d1), "d"(d3)
-                     : "d2", "cc", "memory");
-    return d0;
-}
-
-static inline u16 hex(u16 step, u16 y, u16 colour, u32 value, u16 digits)
-{
-    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
-    register u16 d3 __asm__("d3") = colour, d4 __asm__("d4") = digits;
-    register u32 d5 __asm__("d5") = value;
-    __asm__ volatile("jsr puthex" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d4), "d"(d5)
-                     : "d2", "cc", "memory");
-    return d0;
-}
-
-static inline u16 dec(u16 step, u16 y, u16 colour, u16 value)
-{
-    register u16 d0 __asm__("d0") = step, d1 __asm__("d1") = y;
-    register u16 d3 __asm__("d3") = colour;
-    register u32 d5 __asm__("d5") = value;
-    __asm__ volatile("jsr putdec" : "+d"(d0) : "d"(d1), "d"(d3), "d"(d5)
-                     : "d2", "cc", "memory");
-    return d0;
-}
-
-/* Draw text so that it ends at colour column `end`. */
-static void text_right(u16 end, u16 y, u16 colour, const char *s)
-{
-    u16 n = 0;
-
-    while (s[n])
-        n++;
-    text(COL(end) - n * ADVANCE, y, colour, s);
-}
 
 /* ------------------------------------------------------------- display --- */
 
@@ -119,7 +51,8 @@ static u16 row_shift(u16 b)
     return v_bank[b] == 0x200000 ? 16 : v_bank[b] == 0x80000 ? 14 : 12;
 }
 
-static void clear_line(u16 y)
+/* Blank one line of text. */
+void clear_line(u16 y)
 {
     for (u16 c = 0; c < 20; c++)
         box(c, y, 8, 0xFFFF, C_BG);
@@ -388,6 +321,7 @@ static void report(void)
 void __attribute__((noreturn)) boot_main(void)
 {
     top = v_bank[0] + v_bank[1];
+    REG32(0x44E) = 0x10000;         /* the screen, inside proven memory */
     video_init();
     draw_screen();
 
@@ -414,16 +348,23 @@ void __attribute__((noreturn)) boot_main(void)
                 fill_const(a, 0);
     }
 
+    REG32(0x42E) = top;
     if (!failed) {
         REG8(0x424) = v_conf;
-        REG32(0x42E) = top;
-        REG32(0x432) = LOWEND;
-        REG32(0x436) = top;
         REG32(0x420) = 0x752019F3;
         REG32(0x43A) = 0x237698AA;
         REG32(0x51A) = 0x5555AAAA;
     }
     report();
+    if (!failed) {
+        system_init();
+#ifdef TESTS
+        run_tests();
+#endif
+#ifdef CRASH
+        __asm__ volatile(CRASH);
+#endif
+    }
     for (;;)
         ;
 }

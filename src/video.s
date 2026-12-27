@@ -44,16 +44,15 @@ patterns:
         .word   0x0000,0x0000, 0xFFFF,0xFFFF, 0xF0F0,0x0F0F, 0xFFFF,0xFFFF
         .word   0xAAAA,0x5555, 0xEEEE,0xBBBB
 
-| Pick the mode from the monitor, clear the screen, show it.
+| void video_init(void)
+| Pick the mode from the monitor, clear the screen at _v_bas_ad, show it.
 video_init:
-        lea     SCREEN,a0
+        move.l  _v_bas_ad.w,a0
         move.w  #8000-1,d0
 1:      clr.l   (a0)+
         dbra    d0,1b
-        move.b  #(SCREEN>>16)&255,VBASE_HI.w
-        move.b  #(SCREEN>>8)&255,VBASE_MID.w
-        move.b  #0,VBASE_LO.w
-        move.l  #SCREEN,_v_bas_ad.w
+        move.l  _v_bas_ad.w,d0
+        bsr     set_physbase
         btst    #7,MFP_GPIP.w
         seq     v_mono
         beq.s   3f
@@ -63,16 +62,18 @@ video_init:
 2:      move.w  (a0)+,(a1)+
         dbra    d0,2b
         move.b  #0,SHIFTMODE.w
+        clr.b   sshiftmd.w
         rts
 3:      move.w  #0x777,PALETTE.w
         move.b  #2,SHIFTMODE.w
+        move.b  #2,sshiftmd.w
         rts
 
 | Fill part of one 16-pixel column.
 | in: d0.w column 0-19, d1.w y, d2.w height, d3.w pixel mask, d4.w colour
 | keeps all registers
 fill:   movem.l d0-d7/a0-a1,-(sp)
-        lea     SCREEN,a0
+        move.l  _v_bas_ad.w,a0
         mulu    #160,d1
         adda.l  d1,a0
         lsl.w   #2,d0
@@ -140,7 +141,7 @@ double_word:
 | in: d0.w text step (even in colour), d1.w y, d2.b character, d3.w colour
 | out: d0 = next text step.  keeps all other registers
 putc:   movem.l d0-d7/a0-a1,-(sp)
-        lea     SCREEN,a0
+        move.l  _v_bas_ad.w,a0
         mulu    #160,d1
         adda.l  d1,a0
         andi.w  #0x7F,d2
