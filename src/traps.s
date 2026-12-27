@@ -44,11 +44,12 @@ dos8:   ENTRY   8,gemdos_calls,GEMDOS_N,bad_gemdos
 
 | void traps_init(int cpu)    cpu as cpu_type() reports it
 traps_init:
+        move.l  a2,-(sp)
         lea     bios6(pc),a0
         lea     xbios6(pc),a1
         lea     dos6(pc),a2
         clr.w   _longframe.w
-        tst.l   4(sp)
+        tst.l   8(sp)
         beq.s   1f
         lea     bios8(pc),a0
         lea     xbios8(pc),a1
@@ -61,6 +62,7 @@ traps_init:
         move.l  a0,0x88.w
         clr.w   unimplemented
         clr.l   seed
+        move.l  (sp)+,a2
         rts
 
 | ------------------------------------------------- calls that do not exist ---
