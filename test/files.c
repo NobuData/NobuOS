@@ -8,6 +8,7 @@
 #include "../src/boot.h"
 #include "trap.h"
 #include "child.h"
+#include "../programs/aes.h"
 
 struct dta {
     char system[21];
@@ -229,6 +230,11 @@ static int programs(void)
         ok &= run_child('f', 0, "\\CHILD.PRG") == 10 && answer.block >= 6;
     /* it begins in our folder, but then its folder is its own */
     ok &= Dsetpath("\\FOLDER") == 0 && run_child('j', 0, "\\CHILD.PRG") == 0 && Dsetpath("\\") == 0;
+    /* a program of the AES, by its name, and gone with its end */
+    aes(10);
+    ok &= run_child('e', 0, "\\CHILD.PRG") == 0 && answer.block != aes_global[2];
+    aes_from[0] = "CHILD";
+    ok &= aes(13) == -1 && aes(10) == aes_global[2] && aes(19) == 1;
     ok &= run_child('g', 0, "\\CHILD.PRG") == 0 && (page = Fopen("SMALL.TXT", 0)) >= 6 && Fclose(page) == 0;
     return ok;
 }

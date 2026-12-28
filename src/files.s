@@ -2505,7 +2505,7 @@ copy:   move.w  a0,d1
 
         .lcomm  drives,DRIVES*D_SIZE
         .lcomm  open_files,FILES*F_SIZE
-        .lcomm  pattern,12
+        .comm   pattern,12                  | the last name looked for
         .lcomm  path,128
         .set    path_end,path+126
         .lcomm  last_raw,2

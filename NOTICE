@@ -11,3 +11,8 @@ ntwk and used under the BSD 3-Clause License in tools/font8x16.LICENSE.
 
 tools/font8x8.txt was drawn for NobuOS to match it. It is not a copy of the
 Atari ST 8x8 font.
+
+Pictures
+--------
+The bee that the mouse turns into while a program is busy (tools/mouse.txt) is drawn
+after the logo of Apiome, https://github.com/apiome/apiome, Apache License 2.0.

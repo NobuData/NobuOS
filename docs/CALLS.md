@@ -1,7 +1,7 @@
 # System calls
 
 Every call listed here is covered by `test/calls.c`, `test/console.c`,
-`test/programs.c`, `test/files.c` or `test/vdi.c`. A call that is not listed is
+`test/programs.c`, `test/files.c`, `test/events.c` or `test/vdi.c`. A call that is not listed is
 counted in `unimplemented` with its trap and function number. BIOS and XBIOS then
 return the function number, GEMDOS returns -32 (EINVFN), and AES and VDI calls
 return with nothing done.
@@ -136,6 +136,33 @@ These are without the 1,000 or so cycles of the VDI call.
 The pointer moves at the start of the vertical blank, before the beam reaches it. The
 CPU draws it, because the interrupted program may be setting up the Blitter. As on TOS,
 a program hides the pointer before it draws where the pointer may be.
+
+## AES
+
+Trap 2 with d0 = 200 and the parameter block in d1. The AES is only beginning: there are
+no objects, menus, dialogs or windows yet. Calls that are missing return 0.
+
+| Number | Call | Notes |
+|---|---|---|
+| 10, 19 | appl_init, appl_exit | says it is version 3.20; a program that ends without appl_exit is signed off |
+| 11, 12 | appl_read, appl_write | a pipe of 256 bytes for each program |
+| 13 | appl_find | by the name of the program file |
+| 20 to 25 | evnt_keybd, evnt_button, evnt_mouse, evnt_mesag, evnt_timer, evnt_multi | |
+| 26 | evnt_dclick | 175 to 450 milliseconds |
+| 77 | graf_handle | |
+| 78 | graf_mouse | eight shapes, drawn for NobuOS, or the program's own |
+| 79 | graf_mkstate | |
+
+Up to eight programs share the machine and take turns while they wait. When nobody has
+anything to do, the processor stops until the next interrupt, 5 milliseconds at most.
+Keys and clicks go to the program in front.
+
+Clicks are noted by the interrupt, with their time and place, so none is lost or put in
+the wrong order while a program is busy. A program that waits for one click gets it at
+once. If it waits for two, a single click is reported after the time for a double click.
+As on TOS, a button that is still held counts again: wait until it is let go.
+
+d0 = 201 lets the other programs go on without waiting for anything.
 
 ## Memory and programs
 

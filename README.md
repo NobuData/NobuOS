@@ -11,11 +11,13 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 12.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 13.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 89 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
-them, those in the AUTO folder first. It cannot format disks yet and has no AES, so
-programs with windows do not work. See [docs/CALLS.md](docs/CALLS.md) for what works.
+them, those in the AUTO folder first. The AES has begun: programs get events and
+messages, but there are no menus, dialogs or windows yet. See
+[docs/CALLS.md](docs/CALLS.md) for what works, and
+[the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
 ## Build and run
 
@@ -65,13 +67,14 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the program built into the ROM, a benchmark, and a small notes program |
+| `programs/` | the program built into the ROM, a benchmark, a notes program, and one that shows events |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
 | `src/floppy.s` | the floppy controller, and the BIOS disk calls |
 | `src/hard.s` | hard disks on the ACSI port, and their partitions |
 | `src/cache.s` | disk cache |
+| `src/gem.s`, `src/aes.c` | AES: programs, messages and events |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |
 | `src/system.c` | system variables, cookie jar, screen placement |

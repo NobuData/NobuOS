@@ -13,7 +13,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  traps_init,unimplemented,note
+        .globl  traps_init,unimplemented,note,note_call
 
         .equ    EINVFN,-32
 
@@ -95,6 +95,11 @@ no_gemdos:
         moveq   #EINVFN,d0
         rts
 | d1 = trap, d0.w = function: count it and remember it.  Extends d0; changes a0
+| void note_call(int call)                  the same from the AES: 3
+note_call:
+        move.l  4(sp),d0
+        moveq   #3,d1
+| Remember call d0.w of kind d1.w as one there is not.   -> d0 = its number
 note:   lea     unimplemented,a0
         addq.w  #1,(a0)+
         move.w  d1,(a0)+

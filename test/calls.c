@@ -352,6 +352,7 @@ static void test_all(void)
     Supexec(test_console);
     test_memory();
     test_programs();
+    test_aes();
     test_files();
 #endif
 }

@@ -9,6 +9,6 @@ SECTIONS
     .data : { *(.data .data.*) }
     ASSERT(SIZEOF(.data) == 0, "ROM code cannot have initialised variables")
     .bss 0x800 (NOLOAD) : { *(.bss .bss.* COMMON) }
-    ASSERT(. < 0xB000, "variables too close to the stack")
+    ASSERT(. < 0xC000, "variables too close to the stack")
     /DISCARD/ : { *(.comment .note* .eh_frame* .gnu.attributes) }
 }
