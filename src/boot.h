@@ -38,6 +38,7 @@ extern void floppy_vectors(void);
 extern void floppy_init(void);
 extern void cache_init(void);
 extern void files_init(void);
+extern void clock_init(void);
 extern long load_image(const void *program, const char *command, const char *environment);
 
 /* A filled rectangle, corners included; see blit.s for modes and pattern. */

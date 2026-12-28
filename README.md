@@ -11,11 +11,11 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 10.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 74 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
-reads floppy disks, and starts TOS programs from them, those in the AUTO folder first.
-It cannot write to disks yet and has no AES, so programs with windows do not work. See
-[docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 11.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 87 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+reads and writes floppy disks, and starts TOS programs from them, those in the AUTO
+folder first. It cannot format disks or use hard disks yet and has no AES, so programs
+with windows do not work. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -65,13 +65,14 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the program built into the ROM |
+| `programs/` | the program built into the ROM, a benchmark, and a small notes program |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
 | `src/floppy.s` | the floppy controller, and the BIOS disk calls |
 | `src/cache.s` | disk cache |
 | `src/files.s` | folders, paths and files |
+| `src/clock.s` | date and time |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
@@ -135,9 +136,12 @@ shapes are where setup still costs more than drawing.
 
 boots a test ROM in Hatari as eight machines (512 KB to 4 MB, mono, Mega STE, 68010
 and 68030), checks every system call, compares all drawing pixel by pixel, and
-compares the console with a simple model after hundreds of random strings. Everything is tested in low, medium and high resolution.
+compares the console with a simple model after hundreds of random strings. The floppies
+that were written are then checked on the host: no damage, and the right contents in
+every file. Everything is tested in low, medium and high resolution.
 
     python3 tools/mkdisk.py disk.st PROGRAM.PRG   # a floppy image with your files
+    python3 tools/checkdisk.py disk.st            # what is on it, and is it damaged?
 
     make tos-test                         # build/calltest.prg
 

@@ -112,6 +112,9 @@ long main(const struct page *page)
         Fopen("A:\\EMPTY.DAT", 0);
         to->block = Fopen("A:\\SMALL.TXT", 0);
         return 10;
+    case 'k':                               /* write, and forget to close it */
+        to->block = Fcreate("A:\\CHILD.OUT", 0);
+        return Fwrite(to->block, 26L, "written by another program") != 26;
     case 'j':                               /* start where the parent is */
         return Fopen("NAME01.DAT", 0) < 6;
     case 'g':                               /* go to another folder */

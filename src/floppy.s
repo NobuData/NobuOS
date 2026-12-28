@@ -6,11 +6,16 @@
 | Reading uses the controller's multiple-sector command, so a whole track comes
 | in during one turn of the disk.  The DMA chip counts the sectors; when the last
 | byte has arrived, the command is cut off.
+|
+| Writing goes sector by sector, because only then does the controller say of each
+| whether it went well.  The gap between two sectors lasts some two milliseconds,
+| long enough to start the next one in, so a track still takes a single turn.
+| Another turn reads it back, unless a program has cleared _fverify.
 
         .include "src/hw.inc"
         .text
         .globl  floppy_vectors,floppy_init,floppy_tick,floppy_same
-        .globl  floprd,floprate,rwabs,getbpb,mediach
+        .globl  floprd,flopwr,flopver,floprate,rwabs,getbpb,mediach
 
         .equ    FDC,        0xFFFF8604      | data: controller register, or sector count
         .equ    DMA_MODE,   0xFFFF8606      | which one; reading: status
@@ -38,6 +43,8 @@
         .equ    EBADRQ,     -5
         .equ    E_SEEK,     -6
         .equ    ESECNF,     -8
+        .equ    EWRITF,     -10
+        .equ    EWRPRO,     -13
         .equ    E_CHNG,     -14
         .equ    EUNDEV,     -15
 
@@ -54,6 +61,7 @@ floppy_vectors:
         move.l  a0,hdv_init.w
         move.l  #disk_buffer,_dskbufp.w
         move.w  #3,seekrate.w
+        move.w  #1,_fverify.w
         clr.w   _nflops.w
         clr.w   _bootdev.w
         st      flock.w                     | nothing to watch yet
@@ -302,6 +310,134 @@ read_track:
         move.l  d2,d0
         rts
 
+| Write d7 sectors to one track from even address a4.   As for read_track.
+write_track:
+        move.w  sr,-(sp)
+        move.w  #0x2300,sr
+        st      flock.w
+        move.w  d3,last_drive
+        movem.l d6-d7/a2-a3,-(sp)
+        bsr     drive_state
+        move.w  #3,-(sp)                    | attempts
+1:      move.w  2+2(sp),d6                  | as given: low words of d6 and d7
+        move.w  2+6(sp),d7
+        move.l  a4,a3
+        bsr     select
+        bsr     seek
+        bne     7f
+2:      move.l  a3,a0
+        moveq   #M_WRITE>>8,d1
+        bsr     one_sector
+        bne     5f
+        lea     512(a3),a3
+        addq.w  #1,d6
+        subq.w  #1,d7
+        bne     2b
+
+        tst.w   _fverify.w
+        beq     4f
+        move.w  2+2(sp),d6
+        move.w  2+6(sp),d7
+        move.l  a4,a3
+3:      move.l  _dskbufp.w,a0
+        lea     512(a0),a0
+        move.l  a0,a2
+        moveq   #0,d1
+        bsr     one_sector
+        bne     5f
+        moveq   #512/16-1,d0
+31:     cmpm.l  (a2)+,(a3)+
+        bne     32f
+        cmpm.l  (a2)+,(a3)+
+        bne     32f
+        cmpm.l  (a2)+,(a3)+
+        bne     32f
+        cmpm.l  (a2)+,(a3)+
+        dbne    d0,31b
+        bne     32f
+        addq.w  #1,d6
+        subq.w  #1,d7
+        bne     3b
+4:      moveq   #0,d2
+        bra     6f
+32:     moveq   #EWRITF,d2
+5:      cmpi.w  #EWRPRO,d2                  | trying again would not help
+        beq     6f
+        cmpi.w  #EDRVNR,d2
+        beq     6f
+        subq.w  #1,(sp)
+        beq     6f
+        bsr     stop
+        move.w  #-1,T_TRACK(a5)
+        bra     1b
+7:      moveq   #E_SEEK,d2
+        subq.w  #1,(sp)
+        bne     1b
+        moveq   #EDRVNR,d2
+6:      addq.l  #2,sp
+        ext.l   d2
+        move.l  d2,-(sp)
+        bsr     stop                        | the sensors can be read again
+        move.l  (sp)+,d2
+        movem.l (sp)+,d6-d7/a2-a3
+        move.l  _hz_200.w,T_USED(a5)
+        clr.w   flock.w
+        move.w  (sp)+,sr
+        move.l  d2,d0
+        rts
+
+| Move sector d6 between the disk and even address a0; d1 = 1 to write, 0 to read.
+| The head is on the track.  -> d2 = 0 or an error (flags set)    changes d0-d1/a1
+one_sector:
+        move.l  a0,d0
+        move.b  d0,DMA_LOW.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_MID.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_HIGH.w
+        lsl.w   #8,d1
+        move.w  d1,a1                       | the direction, part of every mode word
+        move.w  #R_COUNT,d0
+        or.w    d1,d0
+        eori.w  #M_WRITE,d0                 | changing it clears the DMA chip
+        move.w  d0,DMA_MODE.w
+        PAUSE
+        eori.w  #M_WRITE,d0
+        moveq   #1,d1
+        bsr     put
+        move.w  a1,d0
+        ori.w   #R_SECTOR,d0
+        move.w  d6,d1
+        bsr     put
+        move.w  a1,d0
+        move.w  #0x80,d1                    | read
+        tst.w   d0
+        beq     1f
+        move.w  #0xA0,d1                    | write
+1:      ori.w   #R_COMMAND,d0
+        bsr     put
+        move.w  #700,d2
+        bsr     wait
+        bne     8f
+        bsr     fdc_status
+        moveq   #0,d2
+        andi.w  #0x5C,d0                    | protected, not found, CRC, data lost
+        beq     9f
+        moveq   #EWRPRO,d2
+        btst    #S_PROTECT,d0
+        bne     9f
+        moveq   #ESECNF,d2
+        btst    #S_NOTFOUND,d0
+        bne     9f
+        moveq   #E_CRC,d2
+        btst    #S_CRC,d0
+        bne     9f
+        moveq   #EWRITF,d2
+        bra     9f
+8:      moveq   #EDRVNR,d2
+9:      tst.l   d2
+        rts
+
 | void floppy_tick(void)                    every vertical blank
 | Let go of the drives once the motor has stopped, and watch for the disk being
 | changed: sliding it in or out covers the write protection sensor.
@@ -341,7 +477,13 @@ floppy_tick:
 
 | long Floprd(void *buffer, long unused, int drive, int sector, int track,
 |             int side, int count)
-floprd: movem.l d3-d7/a3-a6,-(sp)
+floprd: lea     read_track(pc),a1
+        bra     1f
+| long Flopwr(...)                          the same arguments
+flopwr: lea     write_track(pc),a1
+1:      bsr     files_sync
+        movem.l d3-d7/a3-a6,-(sp)
+        move.l  a1,a3
         move.l  (a0)+,a4
         addq.l  #4,a0
         movem.w (a0),d3/d6
@@ -352,10 +494,52 @@ floprd: movem.l d3-d7/a3-a6,-(sp)
         move.w  a4,d0
         btst    #0,d0
         bne     1f
-        bsr     read_track
+        jsr     (a3)
+        lea     write_track(pc),a0
+        cmpa.l  a0,a3
+        bne     2f
+        move.l  d0,-(sp)
+        move.w  d3,d0
+        bsr     cache_forget
+        move.l  (sp)+,d0
         bra     2f
 1:      moveq   #EBADRQ,d0
 2:      movem.l (sp)+,d3-d7/a3-a6
+        rts
+
+| long Flopver(int *bad, long unused, int drive, int sector, int track, int side,
+|              int count)                   read sectors only to see if they are good
+| Leaves a list of those that are not, ending with 0.
+flopver:
+        bsr     files_sync
+        movem.l d3-d7/a3-a6,-(sp)
+        move.l  (a0)+,a3
+        addq.l  #4,a0
+        movem.w (a0),d3/d6
+        move.w  4(a0),d5
+        movem.w 6(a0),d4/d7
+        cmp.w   _nflops.w,d3
+        bhs     8f
+        move.w  d7,a6                       | read_track wants a count of 1 in d7
+        bra     3f
+1:      moveq   #1,d7
+        move.l  _dskbufp.w,a4
+        bsr     read_track
+        tst.l   d0
+        beq     2f
+        moveq   #EDRVNR,d1
+        cmp.l   d1,d0
+        beq     9f
+        move.w  d6,(a3)+
+2:      addq.w  #1,d6
+        subq.w  #1,a6
+3:      move.w  a6,d0
+        bne     1b
+        clr.w   (a3)
+        moveq   #0,d0
+        bra     9f
+8:      moveq   #EBADRQ,d0
+9:      movem.l (sp)+,d3-d7/a3-a6
         rts
 
 | int Floprate(int drive, int rate)         step rate of both drives; -1 asks
@@ -370,13 +554,23 @@ floprate:
 
 | The BIOS calls go through the vectors, with their arguments on the stack.
 | long Rwabs(int flags, void *buffer, int count, int first, int drive)
-rwabs:  move.l  hdv_rw.w,a1
+rwabs:  bsr     files_sync                  | the disk as the program should see it
+        move.l  hdv_rw.w,a1
+        move.w  10(a0),-(sp)                | drive and flags, for later
+        move.w  (a0),-(sp)
         move.w  10(a0),-(sp)
         move.l  6(a0),-(sp)
         move.l  2(a0),-(sp)
         move.w  (a0),-(sp)
         jsr     (a1)
         lea     12(sp),sp
+        btst    #0,1(sp)
+        beq     1f
+        move.l  d0,-(sp)
+        move.w  4+2(sp),d0
+        bsr     cache_forget                | the files may not be what they were
+        move.l  (sp)+,d0
+1:      addq.l  #4,sp
         rts
 | struct bpb *Getbpb(int drive)
 getbpb: move.l  hdv_bpb.w,a1
@@ -428,8 +622,6 @@ floppy_same:
 do_rw:  move.w  14(sp),d0
         cmp.w   _nflops.w,d0
         bhs     8f
-        btst    #0,5(sp)
-        bne     7f                          | writing comes later
         btst    #1,5(sp)
         bne     1f
         move.w  d0,-(sp)
@@ -442,7 +634,11 @@ do_rw:  move.w  14(sp),d0
         move.l  44+6(sp),a4
         moveq   #0,d5
         move.w  44+12(sp),d5
-        bsr     drive_state
+        lea     read_track(pc),a3
+        btst    #0,44+5(sp)
+        beq     11f
+        lea     write_track(pc),a3
+11:     bsr     drive_state
         move.w  T_SECTORS(a5),d2
         bne     2f
         moveq   #9,d2                       | not looked at: only for the first ones
@@ -456,7 +652,7 @@ do_rw:  move.w  14(sp),d0
         lsr.w   #1,d5
         addx.w  d4,d4
 3:      ext.l   d5
-        move.w  44+10(sp),d0                | left to read
+        move.w  44+10(sp),d0                | left to do
         beq     5f
         move.w  d2,d7
         sub.w   d6,d7
@@ -467,7 +663,7 @@ do_rw:  move.w  14(sp),d0
 4:      move.w  a4,d0
         btst    #0,d0
         bne     51f
-        bsr     read_track
+        jsr     (a3)
         tst.l   d0
         bmi     50f
         moveq   #0,d0
@@ -478,15 +674,26 @@ do_rw:  move.w  14(sp),d0
         bra     52f
 51:     moveq   #1,d7                       | odd address: one at a time
         move.l  a4,-(sp)
-        move.l  _dskbufp.w,a4
-        bsr     read_track
+        btst    #0,4+44+5(sp)
+        beq     512f
+        move.l  a4,a0                       | writing: there first
+        move.l  _dskbufp.w,a1
+        move.w  #512-1,d0
+511:    move.b  (a0)+,(a1)+
+        dbra    d0,511b
+512:    move.l  _dskbufp.w,a4
+        jsr     (a3)
         move.l  a4,a0
         move.l  (sp)+,a4
         tst.l   d0
         bmi     50f
-        move.w  #512-1,d0
-511:    move.b  (a0)+,(a4)+
-        dbra    d0,511b
+        btst    #0,44+5(sp)
+        beq     513f
+        lea     512(a4),a4
+        bra     52f
+513:    move.w  #512-1,d0
+514:    move.b  (a0)+,(a4)+
+        dbra    d0,514b
 52:     sub.w   d7,44+10(sp)
         moveq   #0,d5
         move.w  44+12(sp),d5
@@ -501,8 +708,6 @@ do_rw:  move.w  14(sp),d0
 50:     movem.l (sp)+,d2-d7/a2-a6
         rts
 6:      moveq   #E_CHNG,d0
-        rts
-7:      moveq   #EBADRQ,d0
         rts
 8:      moveq   #EUNDEV,d0
         rts

@@ -1,19 +1,28 @@
 | SPDX-License-Identifier: Apache-2.0
 | Copyright 2026 The NobuOS Authors
 |
-| NobuOS - files: folders, paths, reading, and the GEMDOS calls for them
+| NobuOS - files: folders, paths, reading, writing, and the GEMDOS calls for them
 |
 | Written from the published descriptions of the FAT format and of GEMDOS.
 |
 | Inside: a5 = the drive, d3 = first cluster of a folder (0 = the root folder),
 | d4 = number of an entry in it.  Routines return d0 = 0 or a negative error.
+|
+| What reaches the disk when: a long write goes there at once.  Short ones gather in
+| the cache until they fill a track.  Everything else, such as the rest of a file,
+| the FAT and the folders, is written before the call that changed it returns; for a
+| file that is being written that call is Fclose, or the end of the program.
+|
+| Changed sectors are only ever kept for one drive, the one in `changed_drive`, and
+| `drive` has made sure in the same call that it still holds the same disk.
 
         .include "src/hw.inc"
         .text
         .globl  files_init,files_end
         .globl  dsetdrv,dgetdrv,fsetdta,fgetdta,dfree,dsetpath,dgetpath,fopen,fclose,fread
         .globl  fwrite,fseek,fattrib,fdup,fforce,fsfirst,fsnext,fdatime
-        .globl  file_open,file_read
+        .globl  file_open,file_read,files_sync,start_written
+        .globl  fcreate,fdelete,frename,dcreate,ddelete
 
         .equ    P_DTA,      0x20            | in the base page
         .equ    P_FOLDERS,  0x40            | 16 words: current folder of each drive
@@ -28,6 +37,7 @@
         .equ    EACCDN,     -36
         .equ    EIHNDL,     -37
         .equ    EDRIVE,     -46
+        .equ    ENSAME,     -48
         .equ    ENMFIL,     -49
         .equ    ERANGE,     -64
 
@@ -43,7 +53,12 @@
         .equ    D_WIDE,     16              | 16-bit FAT
         .equ    D_SECTORS,  18              | on the disk
         .equ    D_SUM,      20              | of the first two sectors, to know it again
-        .equ    D_SIZE,     24
+        .equ    D_FATS,     24              | copies of the FAT: 1 or 2
+        .equ    D_FATSIZE,  26              | sectors
+        .equ    D_LOW,      28              | first and last sector of the FAT that was
+        .equ    D_HIGH,     30              |   changed, and not in the copy; low > high: none
+        .equ    D_HINT,     32              | no cluster below this one is free
+        .equ    D_SIZE,     34
         .equ    DRIVES,     16
 
         | An open file
@@ -57,7 +72,12 @@
         .equ    F_AT,       20
         .equ    F_TIME,     24              | time and date
         .equ    F_USERS,    28              | handles that share it
-        .equ    F_SIZE,     32
+        .equ    F_ESECTOR,  30              | where its entry is: sector, offset in it
+        .equ    F_EOFFSET,  32
+        .equ    F_CHANGED,  34              | the entry has to be written
+        .equ    F_STAMPED,  36              | with the time that Fdatime set
+        .equ    F_MODE,     38              | as for Fopen
+        .equ    F_SIZE,     40
         .equ    FILES,      40
         .equ    FIRST,      6               | handles below are the standard ones
 
@@ -85,17 +105,21 @@ files_init:
         lea     root_page,a0
         move.l  #0xFFFFFEFD,P_STDFH(a0)     | console twice, serial, printer
         move.w  #0xFFFF,P_STDFH+4(a0)
+        clr.l   changed_drive
         rts
 
-| Close all files of the program d0.        changes d1/a0
+| Close all files of the program d0.
 files_end:
-        lea     open_files,a0
-        moveq   #FILES-1,d1
-1:      cmp.l   F_OWNER(a0),d0
-        bne.s   2f
-        clr.l   F_OWNER(a0)
-2:      lea     F_SIZE(a0),a0
-        dbra    d1,1b
+        movem.l d0-d7/a0-a6,-(sp)
+        move.l  d0,d3
+        lea     open_files,a4
+        moveq   #FILES-1,d4
+1:      cmp.l   F_OWNER(a4),d3
+        bne     2f
+        bsr     close_file
+2:      lea     F_SIZE(a4),a4
+        dbra    d4,1b
+        movem.l (sp)+,d0-d7/a0-a6
         rts
 
 | Little-endian word at \from -> \reg.w
@@ -108,7 +132,13 @@ files_end:
 
 | d0.w = drive -> a5 = the drive, ready to use, d0 = 0 or an error (flags set)
 | changes d1-d2/a0-a2
-drive:  cmpi.w  #DRIVES,d0
+drive:  move.l  changed_drive,d1            | changes on another one: write them first
+        beq     1f
+        move.l  d1,a5
+        cmp.w   D_NUMBER(a5),d0
+        beq     1f
+        bsr     files_sync
+1:      cmpi.w  #DRIVES,d0
         bhs     8f
         move.l  _drvbits.w,d1
         btst    d0,d1
@@ -143,13 +173,14 @@ drive:  cmpi.w  #DRIVES,d0
 
 | -> d0 = sum over the first two sectors: the serial number, the layout, and the
 | start of the FAT.  d1 negative after an error.   changes d2/a0-a2
-sum:    lea     disk_buffer,a0
+sum:    move.w  D_NUMBER(a5),d2
+        lea     disk_buffer,a0
         moveq   #2,d0
         moveq   #0,d1
-        move.w  D_NUMBER(a5),d2
         bsr     disk_read_quietly
         bne     2f
         lea     disk_buffer,a0
+add_up: moveq   #0,d0
         move.w  #1024/4-1,d1
 1:      rol.l   #1,d0
         add.l   (a0)+,d0
@@ -157,6 +188,30 @@ sum:    lea     disk_buffer,a0
         moveq   #0,d1
         rts
 2:      move.l  d0,d1
+        rts
+
+| The first piece a2 of a disk was written: from now on it is known by this.
+| changes d0-d2/a0-a1
+start_written:
+        move.l  a5,-(sp)
+        move.w  (a2),d0                     | drive
+        mulu    #D_SIZE,d0
+        lea     drives,a5
+        adda.l  d0,a5
+        moveq   #3,d0
+        and.w   8(a2),d0                    | has it both sectors?
+        subq.w  #3,d0
+        bne     1f
+        move.l  12(a2),a0
+        bsr     add_up
+        bra     2f
+1:      move.l  a2,-(sp)
+        bsr     sum
+        move.l  (sp)+,a2
+        tst.l   d1
+        bmi     3f
+2:      move.l  d0,D_SUM(a5)
+3:      move.l  (sp)+,a5
         rts
 
 | Look at a new disk: nothing that was known of the old one holds.
@@ -180,9 +235,12 @@ mount:  bsr     forget
         move.w  d0,D_ENTRIES(a5)
         move.w  10(a0),d1                   | last FAT
         move.w  16(a0),d0
+        move.w  8(a0),D_FATSIZE(a5)
+        move.w  #1,D_FATS(a5)
         btst    #1,d0
         bne     4f
         sub.w   8(a0),d1                    | the first of two
+        move.w  #2,D_FATS(a5)
 4:      move.w  d1,D_FAT(a5)
         andi.w  #1,d0
         move.w  d0,D_WIDE(a5)
@@ -216,6 +274,7 @@ gone:   bsr     forget
         bra     not_ready
 | changes d0-d1/a0
 forget: clr.w   D_READY(a5)
+        bsr     no_changes
         move.w  D_NUMBER(a5),d0
         bsr     cache_forget
         lea     open_files,a0               | files on it are gone
@@ -223,6 +282,7 @@ forget: clr.w   D_READY(a5)
 1:      cmpa.l  F_DRIVE(a0),a5
         bne     2f
         move.w  #-1,F_FIRST(a0)
+        clr.w   F_CHANGED(a0)
 2:      lea     F_SIZE(a0),a0
         dbra    d1,1b
         move.w  D_NUMBER(a5),d1             | every running program: root folder
@@ -232,6 +292,15 @@ forget: clr.w   D_READY(a5)
         move.l  0x24(a0),d0
         move.l  d0,a0
         bne     3b
+        rts
+| changes d0
+no_changes:
+        cmpa.l  changed_drive,a5
+        bne     1f
+        clr.l   changed_drive
+1:      move.w  #-1,D_LOW(a5)
+        clr.w   D_HIGH(a5)
+        move.w  #2,D_HINT(a5)
         rts
 
 | Sector d1.w of drive a5 -> a0 = data, d2 = sectors in a row   (d0, flags: error)
@@ -319,6 +388,296 @@ first_sector:
         add.w   D_DATA(a5),d1
         rts
 
+| ----------------------------------------------------------------- changes ---
+
+| The sector that cache_get or cache_new gave last was changed.  Keeps a0.
+| changes d0-d1/a1
+changed:
+        move.l  a5,changed_drive
+        bra     cache_changed
+
+| Everything that was changed on drive a5 goes to the disk.
+| -> d0 = 0 or an error (flags set), and then nothing is left of the changes
+| changes d1-d2/a0-a2
+flush:  move.w  D_LOW(a5),d1                | the second FAT gets what the first got
+        cmpi.w  #2,D_FATS(a5)
+        bne     3f
+1:      cmp.w   D_HIGH(a5),d1
+        bhi     3f
+        move.w  d1,-(sp)
+        add.w   D_FAT(a5),d1
+        bsr     sector
+        bmi     8f
+        move.l  a0,a2                       | stays: it is the one used last
+        move.w  (sp),d1
+        add.w   D_FAT(a5),d1
+        add.w   D_FATSIZE(a5),d1
+        move.w  D_NUMBER(a5),d0
+        bsr     cache_new
+        bne     8f
+        move.l  a0,a1
+        moveq   #512/16-1,d0
+2:      move.l  (a2)+,(a1)+
+        move.l  (a2)+,(a1)+
+        move.l  (a2)+,(a1)+
+        move.l  (a2)+,(a1)+
+        dbra    d0,2b
+        bsr     changed
+        move.w  (sp)+,d1
+        addq.w  #1,d1
+        bra     1b
+3:      move.w  D_NUMBER(a5),d0
+        bsr     cache_flush
+        bne     abandon
+        move.w  #-1,D_LOW(a5)
+        clr.w   D_HIGH(a5)
+        clr.l   changed_drive
+        moveq   #0,d0
+        rts
+8:      addq.l  #2,sp
+
+| The disk cannot be written, error d0: go back to what is on it.  Files that were
+| being written there cannot be used any more, because their clusters may not be theirs.
+| -> d0 (flags set)                         changes d1-d2/a0-a1
+abandon:
+        move.l  d0,-(sp)
+        move.w  D_NUMBER(a5),d0
+        bsr     cache_forget
+        bsr     no_changes
+        lea     open_files,a0
+        moveq   #FILES-1,d1
+1:      cmpa.l  F_DRIVE(a0),a5
+        bne     2f
+        tst.w   F_CHANGED(a0)
+        beq     2f
+        move.w  #-1,F_FIRST(a0)
+        clr.w   F_CHANGED(a0)
+2:      lea     F_SIZE(a0),a0
+        dbra    d1,1b
+        move.l  (sp)+,d0
+        rts
+
+| End of a call that changes the disk, with d0 as its result so far: write what it did,
+| or take it back if the disk failed.
+| -> d0 (flags set)                         changes d1-d2/a0-a2
+finish: bsr     check_disk
+        move.l  d0,-(sp)
+        tst.l   changed_drive
+        beq     1f
+        bsr     flush
+        bmi     2f
+1:      move.l  (sp)+,d0
+        rts
+2:      addq.l  #4,sp
+        tst.l   d0
+        rts
+
+| d0 = result: if it is an error of the disk, forget the changes.  -> d0 (flags set)
+check_disk:
+        tst.l   d0
+        bpl     1f
+        cmpi.l  #EINVFN,d0                  | -32 and below: only GEMDOS said no
+        ble     1f
+        cmpi.l  #E_CHNG,d0
+        beq     1f
+        bra     abandon
+1:      tst.l   d0
+        rts
+
+| Before anything goes past the cache: write what is waiting.   keeps all registers
+files_sync:
+        tst.l   changed_drive
+        beq     1f
+        movem.l d0-d2/a0-a2/a5,-(sp)
+        move.l  changed_drive,a5
+        move.w  D_NUMBER(a5),d0
+        bsr     drive                       | is it still the same disk?
+        bne     2f
+        tst.l   changed_drive
+        beq     2f
+        bsr     flush
+2:      movem.l (sp)+,d0-d2/a0-a2/a5
+1:      rts
+
+| Entry d0.w of the FAT becomes d1.w (0xFFFF: the last cluster of a file).
+| -> d0 = 0 or an error (flags set)         changes d1-d2/a0-a1
+set_cluster:
+        movem.l d3-d5,-(sp)
+        move.w  d0,d3
+        move.w  d1,d4
+        tst.w   D_WIDE(a5)
+        beq     1f
+        move.w  d3,d1
+        lsr.w   #8,d1
+        bsr     fat_sector
+        bmi     9f
+        andi.w  #0xFF,d3
+        add.w   d3,d3
+        ror.w   #8,d4
+        move.w  d4,(a0,d3.w)
+        bra     8f
+
+        | Twelve bits.  The first byte has the low eight, or the low four on top;
+        | the second one has the rest.
+1:      move.w  d3,d5
+        lsr.w   #1,d5
+        add.w   d3,d5                       | d5 = offset
+        andi.w  #0xFFF,d4
+        btst    #0,d3
+        bne     2f
+        move.w  d4,d2
+        lsr.w   #8,d2
+        andi.w  #0xFF,d4
+        move.w  d2,-(sp)
+        move.w  #0x00F0,-(sp)               | what stays of the first and the second
+        bra     3f
+2:      move.w  d4,d2
+        lsr.w   #4,d2
+        lsl.w   #4,d4
+        andi.w  #0xF0,d4
+        move.w  d2,-(sp)
+        move.w  #0x0F00,-(sp)
+3:      move.b  (sp),d3
+        bsr     4f
+        bmi     7f
+        addq.w  #1,d5
+        move.b  1(sp),d3
+        move.w  2(sp),d4
+        bsr     4f
+        bmi     7f
+        addq.l  #4,sp
+        moveq   #0,d0
+        bra     9f
+7:      addq.l  #4,sp
+        tst.l   d0
+        bra     9f
+
+4:      move.w  d5,d1                       | byte d5: keep the bits d3, add d4
+        lsr.w   #8,d1
+        lsr.w   #1,d1
+        bsr     fat_sector
+        bmi     5f
+        move.w  d5,d1
+        andi.w  #511,d1
+        and.b   (a0,d1.w),d3
+        or.b    d4,d3
+        move.b  d3,(a0,d1.w)
+        bsr     changed
+        moveq   #0,d0
+5:      rts
+
+8:      bsr     changed
+        moveq   #0,d0
+9:      movem.l (sp)+,d3-d5
+        rts
+
+| Sector d1.w of the FAT, to be changed -> as for `sector`
+fat_sector:
+        cmp.w   D_LOW(a5),d1
+        bhs     1f
+        move.w  d1,D_LOW(a5)
+1:      cmp.w   D_HIGH(a5),d1
+        bls     2f
+        move.w  d1,D_HIGH(a5)
+2:      add.w   D_FAT(a5),d1
+        bra     sector
+
+| Take a free cluster and put it behind cluster d1.w; d1 = 0: it begins something new.
+| Files stay in one piece where they can: the next cluster is tried first.
+| -> d0 = cluster, 0 if the disk is full, or an error (flags set)
+| changes d1-d2/a0-a1
+allocate:
+        movem.l d3-d5,-(sp)
+        move.w  d1,d5
+        move.w  d1,d3
+        addq.w  #1,d3
+        tst.w   d5
+        bne     1f
+        move.w  D_HINT(a5),d3
+1:      move.w  D_CLUSTERS(a5),d4
+2:      move.w  d3,d0
+        subq.w  #2,d0
+        cmp.w   D_CLUSTERS(a5),d0
+        blo     3f
+        moveq   #2,d3                       | go on from the first one
+3:      bsr     raw_entry
+        bmi     9f
+        beq     4f
+        addq.w  #1,d3
+        subq.w  #1,d4
+        bne     2b
+        moveq   #0,d0
+        bra     9f
+4:      move.w  d3,d0
+        moveq   #-1,d1
+        bsr     set_cluster
+        bmi     9f
+        tst.w   d5
+        bne     5f
+        move.w  d3,D_HINT(a5)
+        addq.w  #1,D_HINT(a5)
+        bra     6f
+5:      move.w  d5,d0
+        move.w  d3,d1
+        bsr     set_cluster
+        bmi     9f
+6:      moveq   #0,d0
+        move.w  d3,d0
+9:      movem.l (sp)+,d3-d5
+        rts
+
+| Give back cluster d0.w and all that follow it.  -> d0 = 0 or an error (flags set)
+| changes d1-d2/a0-a1
+release:
+        movem.l d3-d4,-(sp)
+        move.w  d0,d3
+1:      move.w  d3,d0
+        subq.w  #2,d0
+        cmp.w   D_CLUSTERS(a5),d0
+        bhs     8f                          | the end, or the FAT is damaged
+        move.w  d3,d0
+        bsr     next_cluster
+        bmi     9f
+        move.w  d0,d4
+        cmp.w   D_HINT(a5),d3
+        bhs     2f
+        move.w  d3,D_HINT(a5)
+2:      move.w  d3,d0
+        moveq   #0,d1
+        bsr     set_cluster
+        bmi     9f
+        move.w  d4,d3
+        bra     1b
+8:      moveq   #0,d0
+9:      movem.l (sp)+,d3-d4
+        rts
+
+| Fill cluster d0.w with zeros.             -> d0 = 0 or an error (flags set)
+| changes d1-d2/a0-a1
+blank_cluster:
+        movem.l d3-d4,-(sp)
+        bsr     first_sector
+        move.w  d1,d3
+        move.w  D_CLUSTER(a5),d4
+1:      move.w  D_NUMBER(a5),d0
+        move.w  d3,d1
+        bsr     cache_new
+        bne     9f
+        move.l  a0,a1
+        moveq   #512/16-1,d1
+2:      clr.l   (a1)+
+        clr.l   (a1)+
+        clr.l   (a1)+
+        clr.l   (a1)+
+        dbra    d1,2b
+        bsr     changed
+        addq.w  #1,d3
+        subq.w  #1,d4
+        bne     1b
+        moveq   #0,d0
+9:      movem.l (sp)+,d3-d4
+        rts
+
 | ----------------------------------------------------------------- folders ---
 
 | Entry d4 of the part of a folder that begins at cluster d3 (0 = root folder).
@@ -347,11 +706,13 @@ entry:  tst.w   d3
 3:      move.w  d4,d0
         lsr.w   #4,d0
         add.w   d0,d1
+        move.w  d1,entry_sector
         bsr     sector
         bmi     9f
         moveq   #15,d1
         and.w   d4,d1
         lsl.w   #5,d1
+        move.w  d1,entry_offset
         adda.w  d1,a0
         moveq   #0,d0
         rts
@@ -399,6 +760,139 @@ search: bsr     entry
         bra     search
 8:      moveq   #1,d0
 9:      rts
+
+| Room for one more entry in folder d3, which grows if it has to; the root folder
+| cannot.  -> a0 = entry, d0 = 0 or an error (flags set)    changes d1-d4/a1-a2
+free_entry:
+        moveq   #0,d4
+1:      bsr     entry
+        bmi     9f
+        bne     3f
+        move.b  (a0),d0
+        beq     2f
+        cmpi.b  #0xE5,d0
+        beq     8f                          | deleted
+        addq.w  #1,d4
+        bra     1b
+
+        | The first one never used.  The next marks the end from now on.
+2:      movem.w d3-d4,-(sp)
+        addq.w  #1,d4
+        bsr     entry
+        bmi     21f
+        bne     21f
+        tst.b   (a0)
+        beq     21f
+        clr.b   (a0)
+        bsr     changed
+        moveq   #0,d0
+21:     movem.w (sp)+,d3-d4
+        tst.l   d0
+        bmi     9f
+        bsr     entry
+        rts
+
+3:      tst.w   d3                          | full.  d3 = its last cluster, d4 = 0
+        beq     7f
+        move.w  d3,d1
+        bsr     allocate
+        bmi     9f
+        beq     7f
+        move.w  d0,d3
+        bsr     blank_cluster
+        bmi     9f
+        bra     free_entry
+7:      moveq   #EACCDN,d0
+        rts
+8:      moveq   #0,d0
+9:      rts
+
+| Is the name at a3 fit for something new?  -> d0 = 0 or an error (flags set)
+| changes d1/a0
+good_name:
+        cmpi.b  #' ',(a3)
+        beq     8f
+        cmpi.b  #'.',(a3)
+        beq     8f
+        move.l  a3,a0
+        moveq   #11-1,d1
+1:      move.b  (a0)+,d0
+        cmpi.b  #'?',d0
+        beq     8f
+        cmpi.b  #':',d0
+        beq     8f
+        cmpi.b  #' ',d0
+        blo     8f
+        dbra    d1,1b
+        moveq   #0,d0
+        rts
+8:      moveq   #EACCDN,d0
+        rts
+
+| Write entry a0 anew: name a3, attributes d0.b, first cluster d1.w, no length, the
+| time of now.  Keeps a0.                   changes d0-d2/a1-a2
+make_entry:
+        move.w  d1,-(sp)
+        move.w  d0,-(sp)
+        move.l  a0,-(sp)
+        bsr     clock_now
+        move.l  (sp),a0
+        move.l  a3,a1
+        moveq   #11-1,d1
+1:      move.b  (a1)+,(a0)+
+        dbra    d1,1b
+        move.b  5(sp),(a0)+
+        clr.l   (a0)+
+        clr.l   (a0)+
+        clr.w   (a0)+
+        swap    d0
+        ror.w   #8,d0
+        move.w  d0,(a0)+
+        swap    d0
+        ror.w   #8,d0
+        move.w  d0,(a0)+
+        move.w  6(sp),d1
+        ror.w   #8,d1
+        move.w  d1,(a0)+
+        clr.l   (a0)
+        move.l  (sp)+,a0
+        addq.l  #4,sp
+        bra     changed
+
+| Is there an open file whose entry is the one looked at last?
+| -> eq: none.  ne: a1 = the first such     changes d1-d2
+in_use: lea     open_files,a1
+        moveq   #FILES-1,d1
+1:      tst.l   F_OWNER(a1)
+        beq     2f
+        tst.w   F_DEVICE(a1)
+        bmi     2f
+        cmpa.l  F_DRIVE(a1),a5
+        bne     2f
+        cmpi.w  #-1,F_FIRST(a1)
+        beq     2f
+        move.w  F_ESECTOR(a1),d2
+        cmp.w   entry_sector,d2
+        bne     2f
+        move.w  F_EOFFSET(a1),d2
+        cmp.w   entry_offset,d2
+        beq     3f
+2:      lea     F_SIZE(a1),a1
+        dbra    d1,1b
+        moveq   #0,d1
+        rts
+3:      moveq   #1,d1
+        rts
+
+| The entry looked at last, once more: it may have left the cache since.
+| -> a0, d0 = 0 or an error (flags set)     changes d1-d2/a1
+same_entry:
+        move.w  entry_sector,d1
+        bsr     sector
+        bmi     1f
+        adda.w  entry_offset,a0
+        moveq   #0,d0
+1:      rts
 
 | One name of a path, at a1, to 11 characters at a3.
 | -> a1 behind it, d1 = the character that ended it (0 or \)
@@ -611,6 +1105,134 @@ dsetpath:
 9:      movem.l (sp)+,d3-d6/a3-a5
         rts
 
+| long Dcreate(const char *path)
+dcreate:
+        movem.l d3-d7/a3-a5,-(sp)
+        move.l  (a0),a1
+        bsr     walk
+        bne     9f
+        tst.w   d6
+        bne     8f
+        bsr     good_name
+        bmi     9f
+        move.w  d3,d7                       | d7 = the folder it goes into
+        moveq   #0,d4
+        moveq   #0x16,d5
+        bsr     search
+        bmi     9f
+        beq     8f                          | there is one of that name
+        move.w  d7,d3
+        bsr     free_entry
+        bmi     7f
+        moveq   #0,d1
+        bsr     allocate
+        bmi     7f
+        beq     8f
+        move.w  d0,d6                       | d6 = its cluster
+        move.w  entry_sector,-(sp)
+        move.w  entry_offset,-(sp)
+        bsr     blank_cluster
+        bmi     6f
+        move.w  d6,d0
+        bsr     first_sector
+        bsr     sector
+        bmi     6f
+        lea     dots(pc),a3
+        moveq   #0x10,d0
+        move.w  d6,d1
+        bsr     make_entry
+        lea     ENTRY(a0),a0
+        lea     dots+11(pc),a3
+        moveq   #0x10,d0
+        move.w  d7,d1
+        bsr     make_entry
+        move.w  (sp)+,entry_offset
+        move.w  (sp)+,entry_sector
+        bsr     same_entry
+        bmi     7f
+        lea     pattern,a3
+        moveq   #0x10,d0
+        move.w  d6,d1
+        bsr     make_entry
+        moveq   #0,d0
+7:      bsr     finish
+        bra     9f
+6:      addq.l  #4,sp
+        bra     7b
+8:      moveq   #EACCDN,d0
+        bra     7b                          | (its folder may have grown)
+9:      movem.l (sp)+,d3-d7/a3-a5
+        rts
+dots:   .ascii  ".          "
+        .ascii  "..         "
+        .even
+
+| long Ddelete(const char *path)            only an empty one that nobody is in
+ddelete:
+        movem.l d3-d7/a3-a5,-(sp)
+        move.l  (a0),a1
+        bsr     walk
+        bne     9f
+        tst.w   d6
+        bne     7f
+        cmpi.b  #'.',(a3)
+        beq     8f
+        moveq   #0,d4
+        moveq   #0x16,d5
+        bsr     search
+        bmi     9f
+        bne     7f
+        btst    #A_FOLDER,E_ATTR(a0)
+        beq     7f
+        LITTLE  E_CLUSTER(a0),d7            | d7 = its cluster
+        move.w  D_NUMBER(a5),d0
+        add.w   d0,d0
+        move.l  run,a0
+1:      cmp.w   P_FOLDERS(a0,d0.w),d7
+        beq     8f
+        move.l  0x24(a0),d1                 | the program that started this one
+        move.l  d1,a0
+        bne     1b
+        move.w  entry_sector,-(sp)
+        move.w  entry_offset,-(sp)
+        move.w  d7,d3
+        moveq   #2,d4                       | behind "." and ".."
+2:      bsr     entry
+        bmi     6f
+        bne     4f
+        move.b  (a0),d0
+        beq     4f
+        cmpi.b  #0xE5,d0
+        beq     3f
+        cmpi.b  #0x0F,E_ATTR(a0)
+        bne     5f
+3:      addq.w  #1,d4
+        bra     2b
+4:      move.w  (sp)+,entry_offset
+        move.w  (sp)+,entry_sector
+        bsr     same_entry
+        bmi     9f
+        bsr     delete
+        bsr     finish
+        bra     9f
+5:      moveq   #EACCDN,d0
+6:      addq.l  #4,sp
+        bra     9f
+7:      moveq   #EPTHNF,d0
+        bra     9f
+8:      moveq   #EACCDN,d0
+9:      movem.l (sp)+,d3-d7/a3-a5
+        rts
+
+| Delete entry a0, just looked at, and what belongs to it.
+| -> d0 = 0 or an error (flags set)         changes d1-d2/a0-a1
+delete: LITTLE  E_CLUSTER(a0),d2
+        move.b  #0xE5,(a0)
+        move.w  d2,-(sp)
+        bsr     changed
+        move.w  (sp)+,d0
+        bra     release
+
 | long Dgetpath(char *path, int drive)      0 = current, 1 = A
 | Only the first cluster of the folder is known, so the names are found by going
 | up: each folder is looked for in the one above.
@@ -806,7 +1428,7 @@ handle: tst.w   d0
 1:      subi.w  #FIRST,d0
         cmpi.w  #FILES,d0
         bhs     8f
-        lsl.w   #5,d0
+        mulu    #F_SIZE,d0
         lea     open_files,a4
         adda.w  d0,a4
         tst.l   F_OWNER(a4)
@@ -841,6 +1463,8 @@ new_file:
         clr.w   F_DEVICE(a4)
         clr.l   F_AT(a4)
         clr.l   F_CLUSTER(a4)               | and F_INDEX
+        clr.l   F_CHANGED(a4)               | and F_STAMPED
+        clr.l   F_DRIVE(a4)
         move.w  #1,F_USERS(a4)
         tst.w   d0
         rts
@@ -898,7 +1522,23 @@ file_open:
         bne     7f
 4:      bsr     new_file
         bmi     9f
+        move.w  d2,F_MODE(a4)
+        bsr     in_use
+        beq     from_entry
+        bsr     from_entry                  | the entry may be behind the times
+        move.w  F_FIRST(a1),F_FIRST(a4)
+        move.l  F_LENGTH(a1),F_LENGTH(a4)
+        tst.w   d0
+        rts
+7:      moveq   #EACCDN,d0
+        rts
+8:      moveq   #EFILNF,d0
+9:      rts
+| File a4 is the one of entry a0.           keeps d0, changes d1
+from_entry:
         move.l  a5,F_DRIVE(a4)
+        move.w  entry_sector,F_ESECTOR(a4)
+        move.w  entry_offset,F_EOFFSET(a4)
         LITTLE  E_CLUSTER(a0),d1
         move.w  d1,F_FIRST(a4)
         LITTLE  E_LENGTH+2(a0),d1
@@ -911,10 +1551,6 @@ file_open:
         move.l  d1,F_TIME(a4)
         tst.w   d0
         rts
-7:      moveq   #EACCDN,d0
-        rts
-8:      moveq   #EFILNF,d0
-9:      rts
 devices:
         .ascii  "CON:AUX:PRN:"
 
@@ -926,14 +1562,18 @@ fclose: move.w  (a0),d0
         subi.w  #FIRST,d0
         cmpi.w  #FILES,d0
         bhs     8f
-        lsl.w   #5,d0
+        mulu    #F_SIZE,d0
         lea     open_files,a4
         adda.w  d0,a4
         tst.l   F_OWNER(a4)
         beq     8f
         subq.w  #1,F_USERS(a4)
         bne     1f
-        clr.l   F_OWNER(a4)
+        movem.l d3-d7/a3/a5-a6,-(sp)
+        bsr     close_file
+        movem.l (sp)+,d3-d7/a3/a5-a6
+        move.l  (sp)+,a4
+        rts
 1:      moveq   #0,d0
         move.l  (sp)+,a4
         rts
@@ -949,6 +1589,251 @@ fclose: move.w  (a0),d0
         rts
 standard:
         .byte   -1,-1,-2,-3,-1,-1
+
+| Close file a4, writing what is left to write.  -> d0 = 0 or an error (flags set)
+| changes d1-d2/a0-a2/a5
+close_file:
+        moveq   #0,d0
+        tst.w   F_CHANGED(a4)
+        beq     9f
+        move.l  F_DRIVE(a4),a5
+        move.w  D_NUMBER(a5),d0
+        bsr     drive                       | is it still the same disk?
+        bne     9f
+        moveq   #E_CHNG,d0
+        cmpi.w  #-1,F_FIRST(a4)
+        beq     9f
+        bsr     write_entry
+        bsr     finish
+9:      clr.l   F_OWNER(a4)
+        clr.w   F_CHANGED(a4)
+        tst.l   d0
+        rts
+
+| Bring the entry of file a4 up to date.    -> d0 = 0 or an error (flags set)
+| changes d1-d2/a0-a1
+write_entry:
+        move.w  F_ESECTOR(a4),entry_sector
+        move.w  F_EOFFSET(a4),entry_offset
+        tst.w   F_STAMPED(a4)
+        bne     1f
+        bsr     clock_now
+        move.l  d0,F_TIME(a4)
+1:      bsr     same_entry
+        bmi     9f
+        bset    #5,E_ATTR(a0)               | to be archived
+        LITTLE  F_FIRST(a4),d0
+        move.w  d0,E_CLUSTER(a0)
+        LITTLE  F_LENGTH+2(a4),d0
+        move.w  d0,E_LENGTH(a0)
+        LITTLE  F_LENGTH(a4),d0
+        move.w  d0,E_LENGTH+2(a0)
+        LITTLE  F_TIME(a4),d0
+        move.w  d0,E_TIME(a0)
+        LITTLE  F_TIME+2(a4),d0
+        move.w  d0,E_TIME+2(a0)
+        bsr     changed
+        moveq   #0,d0
+9:      rts
+
+| long Fcreate(const char *path, int attributes)    0x08: the disk's label
+| A file of that name is emptied.
+fcreate:
+        movem.l d3-d7/a3-a5,-(sp)
+        moveq   #0x2F,d7
+        and.w   4(a0),d7                    | d7 = attributes
+        move.l  (a0),a1
+        move.w  d7,-(sp)
+        bsr     walk
+        movem.w (sp)+,d7                    | (keeps the flags)
+        bne     9f
+        tst.w   d6
+        bne     8f
+        bsr     good_name
+        bmi     9f
+        move.w  d3,-(sp)
+        moveq   #0,d4
+        moveq   #0x16,d5
+        btst    #A_LABEL,d7
+        beq     1f
+        moveq   #8,d5                       | any label there is
+        lea     anything(pc),a3
+1:      bsr     search
+        movem.w (sp)+,d6                    | d6 = the folder it goes into
+        lea     pattern,a3
+        bmi     9f
+        bne     3f
+
+        | There is one: it loses its clusters.
+        btst    #A_FOLDER,E_ATTR(a0)
+        bne     8f
+        btst    #A_READONLY,E_ATTR(a0)
+        bne     8f
+        bsr     in_use
+        bne     8f
+        bsr     new_file
+        bmi     9f
+        LITTLE  E_CLUSTER(a0),d6
+        move.w  d7,d0
+        ori.w   #0x20,d0
+        moveq   #0,d1
+        bsr     make_entry
+        move.w  d6,d0
+        bsr     release
+        bmi     7f
+        bra     5f
+
+3:      bsr     new_file
+        bmi     9f
+        move.w  d6,d3
+        bsr     free_entry
+        bmi     7f
+        move.w  d7,d0
+        ori.w   #0x20,d0
+        moveq   #0,d1
+        bsr     make_entry
+5:      bsr     same_entry
+        bmi     7f
+        bsr     from_entry
+        move.w  #2,F_MODE(a4)
+        moveq   #0,d0
+7:      bsr     finish
+        bmi     71f
+        move.l  a4,d0                       | the handle
+        subi.l  #open_files,d0
+        divu    #F_SIZE,d0
+        ext.l   d0
+        addq.l  #FIRST,d0
+        bra     9f
+71:     clr.l   F_OWNER(a4)
+        bra     9f
+8:      moveq   #EACCDN,d0
+9:      movem.l (sp)+,d3-d7/a3-a5
+        rts
+anything:
+        .ascii  "???????????"
+        .even
+
+| long Fdelete(const char *path)            not if it is open
+fdelete:
+        movem.l d3-d6/a3-a5,-(sp)
+        move.l  (a0),a1
+        bsr     walk
+        bne     9f
+        tst.w   d6
+        bne     7f
+        bsr     good_name                   | one file, and not a pattern
+        bmi     7f
+        moveq   #0,d4
+        moveq   #0x06,d5
+        bsr     search
+        bmi     9f
+        bne     7f
+        btst    #A_READONLY,E_ATTR(a0)
+        bne     8f
+        bsr     in_use
+        bne     8f
+        bsr     delete
+        bsr     finish
+        bra     9f
+7:      moveq   #EFILNF,d0
+        bra     9f
+8:      moveq   #EACCDN,d0
+9:      movem.l (sp)+,d3-d6/a3-a5
+        rts
+
+| long Frename(int unused, const char *from, const char *to)
+| Files may move to another folder of the same drive; folders stay where they are.
+frename:
+        movem.l d3-d7/a3-a6,-(sp)
+        move.l  6(a0),a4                    | a4 = new path
+        move.l  2(a0),a1
+        bsr     walk
+        bne     9f
+        tst.w   d6
+        bne     7f
+        bsr     good_name
+        bmi     7f
+        move.w  d3,d7                       | d7 = folder
+        moveq   #0,d4
+        moveq   #0x16,d5
+        bsr     search
+        bmi     9f
+        bne     7f
+        btst    #A_READONLY,E_ATTR(a0)
+        bne     8f
+        lea     old_entry,a1
+        moveq   #ENTRY/4-1,d0
+1:      move.l  (a0)+,(a1)+
+        dbra    d0,1b
+        move.l  entry_sector,a6             | and entry_offset
+        move.l  a5,-(sp)
+        move.l  a4,a1
+        bsr     walk
+        movem.l (sp)+,a1
+        bne     9f
+        cmpa.l  a5,a1
+        bne     6f
+        tst.w   d6
+        bne     8f
+        bsr     good_name
+        bmi     9f
+        move.w  d3,d6                       | d6 = new folder
+        moveq   #0,d4
+        moveq   #0x16,d5
+        bsr     search
+        bmi     9f
+        bne     2f
+        cmpa.l  entry_sector,a6             | taken, or its own name
+        bne     8f
+        moveq   #0,d0
+        bra     9f
+2:      move.l  a6,entry_sector
+        cmp.w   d6,d7
+        beq     4f
+
+        | Another folder: a new entry there with all the rest of the old one
+        btst    #A_FOLDER,old_entry+E_ATTR
+        bne     8f
+        bsr     in_use
+        bne     8f
+        move.w  d6,d3
+        bsr     free_entry
+        bmi     5f
+        lea     old_entry,a1
+        move.l  a0,a2
+        moveq   #ENTRY/4-1,d0
+3:      move.l  (a1)+,(a2)+
+        dbra    d0,3b
+        bsr     put_name
+        move.l  a6,entry_sector
+        bsr     same_entry
+        bmi     5f
+        move.b  #0xE5,(a0)
+        bsr     changed
+        moveq   #0,d0
+        bra     5f
+
+4:      bsr     same_entry
+        bmi     5f
+        bsr     put_name
+        moveq   #0,d0
+5:      bsr     finish
+        bra     9f
+6:      moveq   #ENSAME,d0
+        bra     9f
+7:      moveq   #EFILNF,d0
+        bra     9f
+8:      moveq   #EACCDN,d0
+9:      movem.l (sp)+,d3-d7/a3-a6
+        rts
+| The name at a3 into entry a0              changes d0-d1/a0-a1
+put_name:
+        move.l  a3,a1
+        moveq   #11-1,d0
+1:      move.b  (a1)+,(a0)+
+        dbra    d0,1b
+        bra     changed
 
 | long Fdup(int standard)                   a second handle for the same thing
 fdup:   movem.l d3-d4/a3-a5,-(sp)
@@ -1026,44 +1911,64 @@ fseek:  move.l  a4,-(sp)
 9:      move.l  (sp)+,a4
         rts
 
-| long Fdatime(int time[2], int handle, int set)     only asking, so far
+| long Fdatime(int time[2], int handle, int set)
 fdatime:
-        move.l  a4,-(sp)
-        move.w  4(a0),d0
+        movem.l a3-a5,-(sp)
+        move.l  a0,a3
+        move.w  4(a3),d0
         bsr     handle
         bmi     9f
         bne     8f
-        tst.w   6(a0)
-        bne     8f
-        move.l  (a0),a1
+        move.l  (a3),a1
+        tst.w   6(a3)
+        bne     1f
         move.l  F_TIME(a4),(a1)
         moveq   #0,d0
         bra     9f
+1:      move.l  (a1),F_TIME(a4)             | written when the file is closed
+        move.w  #1,F_STAMPED(a4)
+        move.w  #1,F_CHANGED(a4)
+        moveq   #0,d0
+        bra     9f
 8:      moveq   #EINVFN,d0
-9:      move.l  (sp)+,a4
+9:      movem.l (sp)+,a3-a5
         rts
 
-| long Fattrib(const char *path, int set, int attributes)   only asking, so far
+| long Fattrib(const char *path, int set, int attributes)   -> the attributes
 fattrib:
-        movem.l d3-d6/a3-a5,-(sp)
-        moveq   #EINVFN,d0
-        tst.w   4(a0)
-        bne     9f
+        movem.l d3-d7/a3-a5,-(sp)
+        movem.w 4(a0),d3/d7
+        move.w  d3,-(sp)
         move.l  (a0),a1
         bsr     walk
-        bne     9f
+        bne     7f
         tst.w   d6
-        bne     8f
+        bne     6f
         moveq   #0,d4
         moveq   #0x16,d5
         bsr     search
-        bmi     9f
-        bne     8f
+        bmi     7f
+        bne     6f
         moveq   #0,d0
         move.b  E_ATTR(a0),d0
-        bra     9f
-8:      moveq   #EFILNF,d0
-9:      movem.l (sp)+,d3-d6/a3-a5
+        tst.w   (sp)
+        beq     7f
+        btst    #A_FOLDER,d0
+        bne     5f
+        moveq   #0,d0
+        move.b  d7,d0
+        andi.b  #0x27,d0
+        move.b  d0,E_ATTR(a0)
+        move.l  d0,d7
+        bsr     changed
+        move.l  d7,d0
+        bsr     finish
+        bra     7f
+5:      moveq   #EACCDN,d0
+        bra     7f
+6:      moveq   #EFILNF,d0
+7:      addq.l  #2,sp
+        movem.l (sp)+,d3-d7/a3-a5
         rts
 
 | long Fread(int handle, long count, void *buffer)
@@ -1093,14 +1998,15 @@ fread:  movem.l d3-d7/a3-a6,-(sp)
 9:      movem.l (sp)+,d3-d7/a3-a6
         rts
 
-| long Fwrite(int handle, long count, const void *buffer)    only the console so far
-fwrite: movem.l d3/d7/a3-a4,-(sp)
+| long Fwrite(int handle, long count, const void *buffer)
+| -> bytes written, fewer than asked for if the disk is full
+fwrite: movem.l d3-d7/a3-a6,-(sp)
         move.w  (a0),d0
         move.l  2(a0),d7
         move.l  6(a0),a3
         bsr     handle
         bmi     9f
-        beq     8f
+        beq     3f
         move.l  d7,d3
 1:      tst.l   d3
         beq     2f
@@ -1115,8 +2021,262 @@ fwrite: movem.l d3/d7/a3-a4,-(sp)
         bra     1b
 2:      move.l  d7,d0
         bra     9f
-8:      moveq   #EACCDN,d0
-9:      movem.l (sp)+,d3/d7/a3-a4
+3:      moveq   #EACCDN,d0
+        tst.w   F_MODE(a4)                  | opened for reading only
+        beq     9f
+        bsr     file_write
+        bsr     check_disk
+9:      movem.l (sp)+,d3-d7/a3-a6
+        rts
+
+| Write d7 bytes from a3 to file a4.  -> d0 = bytes written, or an error (flags set)
+| changes d1-d7/a0-a3/a5
+file_write:
+        move.l  F_DRIVE(a4),a5
+        move.w  D_NUMBER(a5),d0
+        bsr     drive                       | is it still the same disk?
+        bne     9f
+        moveq   #E_CHNG,d0
+        cmpi.w  #-1,F_FIRST(a4)
+        beq     9f
+        moveq   #0,d0
+        tst.l   d7
+        ble     9f
+        move.l  a3,-(sp)
+        move.w  #1,F_CHANGED(a4)
+        clr.w   F_STAMPED(a4)
+        move.w  #1,extending
+
+1:      bsr     locate
+        bmi     6f
+        bne     5f                          | the disk is full
+
+        | Whole sectors go straight there if they are many, as in file_read.
+        tst.w   d4
+        bne     2f
+        move.l  cache_bytes,d0
+        lsr.l   #1,d0
+        cmp.l   d0,d7
+        blo     2f
+        move.w  a3,d0
+        btst    #0,d0
+        bne     2f
+        move.l  d7,d0
+        moveq   #9,d1
+        lsr.l   d1,d0
+        beq     2f
+        cmp.l   d6,d0
+        bls     11f
+        move.l  d6,d0
+11:     move.w  d0,d6
+        move.w  d5,d1
+        move.w  d0,d2
+        move.w  D_NUMBER(a5),d0
+        bsr     cache_drop
+        move.l  a5,changed_drive
+        move.w  d6,d0
+        move.w  d5,d1
+        move.w  D_NUMBER(a5),d2
+        move.l  a3,a0
+        bsr     disk_write
+        bne     6f
+        moveq   #0,d0
+        move.w  d6,d0
+        moveq   #9,d1
+        lsl.l   d1,d0
+        adda.l  d0,a3
+        bsr     moved_on
+        bne     1b
+        bra     5f
+
+        | Else through the cache, one sector after the other.  What it held is
+        | needed only if some of it stays.
+2:      moveq   #0,d3
+        move.w  #512,d3
+        sub.w   d4,d3
+        cmp.l   d7,d3
+        bls     21f
+        move.l  d7,d3                       | d3 = bytes for this sector
+21:     move.w  D_NUMBER(a5),d0
+        move.w  d5,d1
+        tst.w   d4
+        bne     22f
+        cmpi.w  #512,d3
+        beq     23f
+        move.l  F_AT(a4),d2
+        add.l   d3,d2
+        cmp.l   F_LENGTH(a4),d2
+        bhs     23f
+22:     bsr     sector
+        bmi     6f
+        bra     3f
+23:     bsr     cache_new
+        bne     6f
+        cmpi.w  #512,d3
+        beq     3f
+        move.l  a0,a1                       | no old secrets behind the end
+        moveq   #512/16-1,d1
+24:     clr.l   (a1)+
+        clr.l   (a1)+
+        clr.l   (a1)+
+        clr.l   (a1)+
+        dbra    d1,24b
+3:      adda.w  d4,a0
+        move.l  a3,a1
+        move.l  a0,a3
+        move.l  a1,a0
+        move.l  d3,d0
+        move.l  a0,-(sp)
+        bsr     copy
+        move.l  (sp)+,a3
+        adda.l  d3,a3
+        bsr     changed
+        move.w  d4,d0
+        add.w   d3,d0
+        cmpi.w  #512,d0
+        bne     4f
+        bsr     cache_push
+        bne     6f
+4:      move.l  d3,d0
+        bsr     moved_on
+        beq     5f
+        moveq   #0,d4
+        addq.w  #1,d5
+        subq.l  #1,d6
+        bne     2b
+        bra     1b
+
+5:      clr.w   extending
+        bsr     tell_others
+        move.l  a3,d0
+        sub.l   (sp)+,d0
+        rts
+6:      clr.w   extending
+        addq.l  #4,sp
+        tst.l   d0
+9:      rts
+
+| d0 more bytes are written.                -> d7 = bytes left (flags set)
+moved_on:
+        add.l   F_AT(a4),d0
+        move.l  d0,d1
+        sub.l   F_AT(a4),d1
+        move.l  d0,F_AT(a4)
+        cmp.l   F_LENGTH(a4),d0
+        bls     1f
+        move.l  d0,F_LENGTH(a4)
+1:      sub.l   d1,d7
+        rts
+
+| Others may have file a4 open too: they see its new length and beginning.
+| changes d0-d1/a0
+tell_others:
+        lea     open_files,a0
+        moveq   #FILES-1,d1
+1:      tst.l   F_OWNER(a0)
+        beq     2f
+        cmpa.l  F_DRIVE(a0),a5
+        bne     2f
+        cmpi.w  #-1,F_FIRST(a0)
+        beq     2f
+        move.l  F_ESECTOR(a0),d0            | and F_EOFFSET
+        cmp.l   F_ESECTOR(a4),d0
+        bne     2f
+        move.w  F_FIRST(a4),F_FIRST(a0)
+        move.l  F_LENGTH(a4),F_LENGTH(a0)
+2:      lea     F_SIZE(a0),a0
+        dbra    d1,1b
+        rts
+
+| Where on the disk is the place F_AT of file a4, and how much of the next d7 bytes
+| follows without a gap?  Adds clusters to the file if `extending` is set.
+| -> d5 = sector, d4 = first byte in it, d6.l = sectors in a row
+|    d0 = 0; 1 if the file has no cluster there; or an error (flags set)
+| changes d1-d3/a0-a1
+locate: | The cluster that F_AT is in, from the one before if possible
+        move.l  F_AT(a4),d0
+        moveq   #9,d1
+        lsr.l   d1,d0
+        divu    D_CLUSTER(a5),d0
+        move.w  d0,d5                       | d5 = which cluster of the file
+        swap    d0
+        move.w  d0,d4                       | d4 = sector in it
+        move.w  F_CLUSTER(a4),d0
+        move.w  F_INDEX(a4),d6
+        tst.w   d0
+        beq     1f
+        cmp.w   d6,d5
+        bhs     3f
+1:      moveq   #0,d6
+        moveq   #0,d0
+        move.w  F_FIRST(a4),d0
+        bne     3f
+        tst.w   extending
+        beq     8f
+        moveq   #0,d1                       | an empty file
+        bsr     allocate
+        bmi     9f
+        beq     8f
+        move.w  d0,F_FIRST(a4)
+3:      cmp.w   d6,d5
+        beq     4f
+        bsr     following
+        bmi     9f
+        beq     8f
+        addq.w  #1,d6
+        bra     3b
+4:      move.w  d0,F_CLUSTER(a4)
+        move.w  d6,F_INDEX(a4)
+        move.w  d0,d3                       | d3 = last cluster looked at
+        bsr     first_sector
+        add.w   d4,d1
+        move.w  d1,d5
+
+        | How many sectors follow without a gap, as far as they are wanted?
+        moveq   #0,d6
+        move.w  D_CLUSTER(a5),d6
+        sub.w   d4,d6
+        move.l  F_AT(a4),d4
+        andi.l  #511,d4
+        move.l  d7,d2
+        add.l   d4,d2
+        addi.l  #511,d2
+        moveq   #9,d1
+        lsr.l   d1,d2                       | sectors wanted
+        move.l  d2,-(sp)
+5:      cmp.l   (sp),d6
+        bhs     6f
+        cmpi.w  #0x7000,d6
+        bhs     6f
+        move.w  d3,d0
+        bsr     following
+        bmi     7f
+        addq.w  #1,d3
+        cmp.w   d0,d3
+        bne     6f
+        moveq   #0,d0
+        move.w  D_CLUSTER(a5),d0
+        add.l   d0,d6
+        bra     5b
+6:      moveq   #0,d0
+7:      addq.l  #4,sp
+        tst.l   d0
+        rts
+8:      moveq   #1,d0
+9:      rts
+
+| The cluster behind d0.w, as next_cluster, but a new one at the end if `extending`
+following:
+        move.w  d0,-(sp)
+        bsr     next_cluster
+        bmi     1f
+        bne     1f
+        tst.w   extending
+        beq     1f
+        move.w  (sp),d1
+        bsr     allocate
+1:      addq.l  #2,sp
+        tst.l   d0
         rts
 
 | Read d7 bytes from file a4 to a3.  -> d0 = bytes read, or an error
@@ -1137,69 +2297,11 @@ file_read:
         bsr     drive                       | is it still the same disk?
         bne     failed
         cmpi.w  #-1,F_FIRST(a4)
-        beq     changed
+        beq     swapped
 
-piece:  | The cluster that F_AT is in, from the one before if possible
-        move.l  F_AT(a4),d0
-        moveq   #9,d1
-        lsr.l   d1,d0
-        divu    D_CLUSTER(a5),d0
-        move.w  d0,d5                       | d5 = which cluster of the file
-        swap    d0
-        move.w  d0,d4                       | d4 = sector in it
-        move.w  F_CLUSTER(a4),d0
-        move.w  F_INDEX(a4),d6
-        tst.w   d0
-        beq     2f
-        cmp.w   d6,d5
-        bhs     3f
-2:      move.w  F_FIRST(a4),d0
-        moveq   #0,d6
-3:      cmp.w   d6,d5
-        beq     4f
-        bsr     next_cluster
+piece:  bsr     locate
         bmi     failed
-        beq     damaged
-        addq.w  #1,d6
-        bra     3b
-4:      tst.w   d0
-        beq     damaged
-        move.w  d0,F_CLUSTER(a4)
-        move.w  d6,F_INDEX(a4)
-        move.w  d0,d3                       | d3 = last cluster looked at
-        bsr     first_sector
-        add.w   d4,d1
-        move.w  d1,d5                       | d5 = sector on the disk
-
-        | How many sectors follow without a gap, as far as they are wanted?
-        moveq   #0,d6
-        move.w  D_CLUSTER(a5),d6
-        sub.w   d4,d6                       | d6 = sectors in a row
-        move.l  F_AT(a4),d4
-        andi.l  #511,d4                     | d4 = first byte in the sector
-        move.l  d7,d2
-        add.l   d4,d2
-        addi.l  #511,d2
-        moveq   #9,d1
-        lsr.l   d1,d2                       | sectors wanted
-        move.l  d2,-(sp)
-5:      cmp.l   (sp),d6
-        bhs     6f
-        cmpi.w  #0x7000,d6
-        bhs     6f
-        move.w  d3,d0
-        bsr     next_cluster
-        bmi     51f
-        addq.w  #1,d3
-        cmp.w   d0,d3
-        bne     6f
-        moveq   #0,d0
-        move.w  D_CLUSTER(a5),d0
-        add.l   d0,d6
-        bra     5b
-51:     addq.l  #4,sp
-        bra     failed
-6:      addq.l  #4,sp
+        bne     damaged
 
         | From the cache, unless it is not there and there is too much of it to
         | be worth keeping.
@@ -1262,7 +2364,7 @@ done:   move.l  (sp)+,d0
 damaged:
         moveq   #EIHNDL,d0
         bra     failed
-changed:
+swapped:
         moveq   #E_CHNG,d0
 failed: addq.l  #4,sp
         tst.l   d0
@@ -1301,3 +2403,8 @@ copy:   move.w  a0,d1
         .lcomm  path,128
         .set    path_end,path+126
         .lcomm  last_raw,2
+        .lcomm  entry_sector,4              | of the entry looked at last, and then its
+        .set    entry_offset,entry_sector+2 |   offset
+        .lcomm  old_entry,ENTRY
+        .lcomm  changed_drive,4             | has sectors in the cache to be written
+        .lcomm  extending,2

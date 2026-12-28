@@ -133,16 +133,20 @@ xbios_calls:
         .long   setpalette          |  6
         .long   setcolor            |  7
         .long   floprd              |  8
-        CALLS   no_xbios,9,11
+        .long   flopwr              |  9
+        CALLS   no_xbios,10,11
         .long   midiws              | 12
         .long   mfpint              | 13
         .long   iorec               | 14
         CALLS   no_xbios,15,15
         .long   keytbl              | 16
         .long   random              | 17
-        CALLS   no_xbios,18,20
+        CALLS   no_xbios,18,18
+        .long   flopver             | 19
+        CALLS   no_xbios,20,20
         .long   cursconf            | 21
-        CALLS   no_xbios,22,23
+        .long   settime             | 22
+        .long   gettime             | 23
         .long   bioskeys            | 24
         .long   ikbdws              | 25
         .long   jdisint             | 26
@@ -183,20 +187,27 @@ gemdos_calls:
         .long   fsetdta             | 0x1A
         CALLS   no_gemdos,0x1B,0x1F
         .long   super               | 0x20
-        CALLS   no_gemdos,0x21,0x2E
+        CALLS   no_gemdos,0x21,0x29
+        .long   tgetdate            | 0x2A
+        .long   tsetdate            | 0x2B
+        .long   tgettime            | 0x2C
+        .long   tsettime            | 0x2D
+        CALLS   no_gemdos,0x2E,0x2E
         .long   fgetdta             | 0x2F
         .long   sversion            | 0x30
         .long   ptermres            | 0x31
         CALLS   no_gemdos,0x32,0x35
         .long   dfree               | 0x36
-        CALLS   no_gemdos,0x37,0x3A
+        CALLS   no_gemdos,0x37,0x38
+        .long   dcreate             | 0x39
+        .long   ddelete             | 0x3A
         .long   dsetpath            | 0x3B
-        CALLS   no_gemdos,0x3C,0x3C
+        .long   fcreate             | 0x3C
         .long   fopen               | 0x3D
         .long   fclose              | 0x3E
         .long   fread               | 0x3F
         .long   fwrite              | 0x40
-        CALLS   no_gemdos,0x41,0x41
+        .long   fdelete             | 0x41
         .long   fseek               | 0x42
         .long   fattrib             | 0x43
         CALLS   no_gemdos,0x44,0x44
@@ -211,7 +222,8 @@ gemdos_calls:
         CALLS   no_gemdos,0x4D,0x4D
         .long   fsfirst             | 0x4E
         .long   fsnext              | 0x4F
-        CALLS   no_gemdos,0x50,0x56
+        CALLS   no_gemdos,0x50,0x55
+        .long   frename             | 0x56
         .long   fdatime             | 0x57
         .equ    GEMDOS_N,(.-gemdos_calls)/4
 

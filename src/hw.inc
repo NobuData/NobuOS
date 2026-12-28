@@ -59,6 +59,7 @@
         .equ    seekrate,   0x440
         .equ    _bootdev,   0x446
         .equ    _timer_ms,  0x442
+        .equ    _fverify,   0x444           | read back what was written to a floppy
         .equ    sshiftmd,   0x44C
         .equ    _v_bas_ad,  0x44E
         .equ    vblsem,     0x452

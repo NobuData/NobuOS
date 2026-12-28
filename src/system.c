@@ -79,6 +79,7 @@ void system_init(void)
     cache_init();                   /* takes its memory from the top */
     mem_init();
     process_init();
+    clock_init();
     files_init();
     vdi_init();
 
