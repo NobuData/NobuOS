@@ -28,7 +28,7 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o cache.o files.o clock.o \
+          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o hard.o cache.o files.o clock.o \
           ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
@@ -92,8 +92,9 @@ $(B)/files-test.o: test/files.c test/child.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The disk the file tests read
-$(B)/test.st: tools/testdisk.py tools/mkdisk.py $(B)/child.prg
+$(B)/test.st: tools/testdisk.py tools/mkdisk.py tools/mkhard.py $(B)/child.prg
 	python3 tools/testdisk.py $@ $(B)/child.prg
+	python3 tools/mkhard.py $@.h0 $@.h1
 
 $(B)/child.o: $(B)/child.prg | $(B)
 	printf '.section .rodata\n.globl child\n.balign 4\nchild: .incbin "$<"\n' | $(CROSS)as -m68000 - -o $@

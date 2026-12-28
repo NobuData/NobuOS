@@ -399,6 +399,7 @@ void run_tests(void)
     set_palette();
     console_init();
     floppy_init();
+    hard_init();
     test_blitter();
     test_vdi();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"

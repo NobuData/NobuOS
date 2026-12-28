@@ -36,6 +36,7 @@ extern void process_init(void);
 extern void vdi_init(void);
 extern void floppy_vectors(void);
 extern void floppy_init(void);
+extern void hard_init(void);
 extern void cache_init(void);
 extern void files_init(void);
 extern void clock_init(void);

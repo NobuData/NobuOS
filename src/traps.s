@@ -163,7 +163,9 @@ xbios_calls:
         .long   supexec             | 38
         CALLS   no_xbios,39,40
         .long   floprate            | 41
-        CALLS   no_xbios,42,63
+        .long   dmaread             | 42
+        .long   dmawrite            | 43
+        CALLS   no_xbios,44,63
         .long   blitmode            | 64
         .equ    XBIOS_N,(.-xbios_calls)/4
 

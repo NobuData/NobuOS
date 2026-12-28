@@ -174,7 +174,7 @@ static int bios(void)
              b[7] == 711 && b[8] == 0;
     u32 a, c;
 
-    ok &= Mediach(0) == 0 && Mediach(5) == -15 && Getbpb(5) == 0;
+    ok &= Mediach(0) == 0 && Mediach(9) == -15 && Getbpb(9) == 0;
     /* the same sectors, the BIOS way and the XBIOS way: 16 to 18 are track 0, side 1 */
     ok &= Rwabs(0, buffer, 3, 15, 0) == 0;
     a = *(u32 *)buffer;
@@ -490,7 +490,7 @@ static int writing_sectors(void)
     ok &= Rwabs(1, buffer, 1, 11, 0) == 0 && Fsfirst("SCATTER.BIN", 0) == -33;
     buffer[32 + 11] = 0x20;
     ok &= Rwabs(1, buffer, 1, 11, 0) == 0 && Fsfirst("SCATTER.BIN", 0) == 0;
-    ok &= Rwabs(1, buffer, 1, 0, 5) == -15 && Flopwr(buffer + 1, 0, 1, 79, 1, 1) == -5;
+    ok &= Rwabs(1, buffer, 1, 0, 9) == -15 && Flopwr(buffer + 1, 0, 1, 79, 1, 1) == -5;
     return ok;
 }
 
@@ -638,11 +638,17 @@ static int pulled_out(void)
     int ok = h >= 6 && Fwrite(h, 10L, "0123456789") == 10;
 
     change_disk();
-    ok &= Fwrite(h, 10L, "0123456789") == -14 && Fclose(h) == 0;
+    ok &= Fwrite(h, 10L, "0123456789") == -14 && Fclose(h) == -14;
     change_disk();
     ok &= (h = Fcreate("LOST.TXT", 0)) >= 6 && Fwrite(h, 10L, "0123456789") == 10;
     change_disk();
     ok &= Fclose(h) == -14 && Fclose(h) == -37;
+    /* or by using another drive so much that the cache needs the room */
+    change_disk();
+    ok &= (h = Fcreate("LOST.TXT", 0)) >= 6 && Fwrite(h, 10L, "0123456789") == 10;
+    change_disk();
+    ok &= make("C:\\LONG.BIN", 60000, 5) && read_all("D:\\FAR.BIN", 5000, 9) && read_all("C:\\LONG.BIN", 60000, 5) &&
+          Fdelete("C:\\LONG.BIN") == 0 && Fclose(h) == -14;
     ok &= Fopen("LOST.TXT", 0) == -33 && (h = Fopen("NEW.TXT", 0)) >= 6 && Fclose(h) == 0;
     return ok;
 }
@@ -674,6 +680,98 @@ static void test_writing(void)
     change_disk();
 }
 
+/* ------------------------------------------------------------- hard disks --- */
+
+/* What tools/mkhard.py made */
+static const struct { u16 bytes, clusters; } parts[] = {
+    { 512, 16300 }, { 1024, 20400 }, { 512, 5070 }, { 512, 4860 }, { 512, 51100 }, { 512, 20360 }
+};
+
+/* Files behind sector 65535 of a partition, and behind 1 GB of a disk */
+static int far_away(u16 drive)
+{
+    const u16 *b = (const u16 *)Getbpb(drive);
+    long space[4], h = Fopen("FAR.BIN", 2), room;
+    int ok;
+
+    if (!b || h < 6)
+        return 0;
+    ok = Mediach(drive) == 0 && b[0] == parts[drive - 2].bytes && b[8] == 1 && Dgetdrv() == drive;
+
+    ok &= b[7] >= parts[drive - 2].clusters && b[7] < parts[drive - 2].clusters + 100;
+    ok &= Dfree(space, 0) == 0 && (u16)space[1] == b[7] && (u32)(u16)space[2] * (u16)space[3] == b[2];
+    room = space[0];
+    ok &= read_all("FAR.BIN", 5000, 9) && read_at_once("FAR.BIN", 5000, 9, 1);
+    ok &= Fseek(100L, h, 0) == 100 && put(h, 100, 3000, 77) && Fseek(99L, h, 0) == 99 &&
+          Fread(h, 2L, buffer) == 2 && buffer[0] == pattern(99, 9) && buffer[1] == pattern(100, 77);
+    ok &= Fseek(100L, h, 0) == 100 && put(h, 100, 3000, 9) && Fclose(h) == 0 && read_all("FAR.BIN", 5000, 9);
+    /* the space that is left is only counted once: it has to stay right */
+    ok &= make("ONE.BIN", 100, 1) && Dfree(space, drive + 1) == 0 && space[0] == room - 1 && Fdelete("ONE.BIN") == 0 &&
+          Dfree(space, 0) == 0 && space[0] == room;
+    return ok;
+}
+
+static int hard_sectors(void)
+{
+    u32 *p = (u32 *)buffer, first;
+    int ok = Dmaread(0L, 1, buffer, 0) == 0 && buffer[0x1C7] == 'G' && buffer[0x1C9] == 'M';
+
+    ok &= Dmaread(0L, 1, buffer, 1) == 0 && buffer[0x1FE] == 0x55 && Dmaread(0L, 1, buffer, 5) != 0 &&
+          Dmaread(0L, 1, buffer, 9) == -15;
+    /* sector 1 of drive D has 1024 bytes: the third of 512 */
+    ok &= Rwabs(0, buffer, 1, 1, 3) == 0 && p[0] == 0xF8FFFFFFUL;
+    first = 16 * 2048L + 2 + 1;
+    ok &= Dmaread(first + 2, 1, buffer + 1024, 0) == 0 && p[256] == 0xF8FFFFFFUL;
+    /* the last sectors of drive G, by their long number, to an odd address and back */
+    ok &= Rwabsl(0, buffer + 1, 2, 819198L, 6) == 0 && Rwabsl(1, buffer + 1, 2, 819198L, 6) == 0;
+    ok &= Rwabsl(0, buffer, 1, 819200L, 6) == -8 && Rwabsl(0, buffer, 3, 819198L, 6) == -8 &&
+          Rwabs(0, buffer, 1, 32767, 4) == -8 && Rwabs(0, buffer, 1, 0, 8) == -15;
+    /* the last sector of the first disk belongs to nobody */
+    for (u16 i = 0; i < 512; i++)
+        buffer[i] = pattern(i, 33);
+    ok &= Dmawrite(68 * 2048L - 1, 1, buffer, 0) == 0;
+    buffer[0] = 0;
+    ok &= Dmaread(68 * 2048L - 1, 1, buffer + 1, 0) == 0 && holds(buffer + 1, 0, 512, 33);
+    return ok;
+}
+
+/* Up to the last cluster, and not one further */
+static int hard_full(void)
+{
+    long space[4], room, h = Fcreate("FULL.BIN", 0), n = 0, got;
+    u8 *p = (u8 *)Malloc(32000L);
+    int ok = Dfree(space, 0) == 0;
+
+    room = space[0];
+    while ((got = Fwrite(h, 32000L, p)) == 32000)
+        n += got;
+    Mfree(p);
+    ok &= n + got == room * 1024 && Dfree(space, 0) == 0 && space[0] == 0 && Fclose(h) == 0;
+    ok &= read_all("FAR.BIN", 5000, 9) && Fdelete("FULL.BIN") == 0 && Dfree(space, 0) == 0 && space[0] == room;
+    return ok;
+}
+
+static void test_hard(void)
+{
+    static u32 rounds;
+
+    check("hard disks found", (Drvmap() & 0xFC) == 0xFC && Drvmap() < 0x100);
+    check("Dmaread, large sectors", hard_sectors());
+    for (u16 d = 2; d < 8; d++) {
+        Dsetdrv(d);
+        check("far away", far_away(d));
+        if (d == 4 || d == 5)
+            check("hard disk full", hard_full());
+        check("many changes, hard disk", many_changes(0x7654321 + d * 8 + rounds));
+    }
+    /* from one drive to another, and nothing gets mixed up */
+    check("two drives", make("D:\\COPY.ONE", 3000, 3) && read_all("F:\\FAR.BIN", 5000, 9) &&
+                        read_all("D:\\COPY.ONE", 3000, 3) && Fdelete("D:\\COPY.ONE") == 0 &&
+                        Frename("C:\\FAR.BIN", "D:\\F.BIN") == -48);
+    Dsetdrv(0);
+    rounds++;
+}
+
 /* Called in user mode. */
 void test_files(void)
 {
@@ -703,4 +801,5 @@ void test_files(void)
     check("Pexec from disk", programs());
     check("disk changed", another_disk());
     test_writing();
+    test_hard();
 }

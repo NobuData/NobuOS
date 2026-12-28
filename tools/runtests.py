@@ -12,9 +12,9 @@ in medium, mono machines in high, and each run draws in all three formats.
 
 Needs hatari and Xvfb.  Exits non-zero if a test fails or a run never ends.
 """
-import os, pathlib, shutil, subprocess, sys, tempfile, time
+import mmap, os, pathlib, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
-from checkdisk import check
+from checkdisk import check, partitions
 root = pathlib.Path(__file__).resolve().parent.parent
 rom, elf = root / "build/test/nobuos.img", root / "build/test/nobuos.elf"
 RUNS = {
@@ -33,7 +33,13 @@ symbols = {l.split()[-1]: int(l.split()[0], 16) for l in nm.splitlines()}
 log, swap = symbols["test_log"], symbols["test_disk"]
 # What the tests ask for in each resolution, by counting `test_disk` up: the number of
 # the disk, and whether it is write protected.  3 is a fresh one in each resolution.
-SWAPS = [(2, 0), (1, 0), (3, 0), (3, 1), (3, 0), (2, 0), (3, 0), (2, 0), (1, 0)]
+SWAPS = [(2, 0), (1, 0), (3, 0), (3, 1), (3, 0), (2, 0), (3, 0), (2, 0), (3, 0), (2, 0), (1, 0)]
+
+
+def as_named(name, content):
+    """LEFT in test/files.c: the name of a file says its length and pattern"""
+    n, seed = int(name[2:9], 16), int(name[11:13], 16)
+    return content == bytes((i * 7 + (i >> 8) * 13 + seed) & 255 for i in range(n))
 
 
 def damage(d, rounds):
@@ -46,10 +52,7 @@ def damage(d, rounds):
     for r in range(rounds):
         files, folders, bad = check((d / f"disk3-{r}.st").read_bytes())
         left = [f for f in files if f.startswith("/L0")]
-        for f in left:                      # LEFT in test/files.c: length and pattern
-            n, seed = int(f[2:9], 16), int(f[11:13], 16)
-            if files[f] != bytes((i * 7 + (i >> 8) * 13 + seed) & 255 for i in range(n)):
-                bad.append(f"{f} has wrong contents")
+        bad += [f"{f} has wrong contents" for f in left if not as_named(f, files[f])]
         if not left:
             bad.append("no files are left")
         if files.get("/CHILD.OUT") != b"written by another program":
@@ -58,6 +61,23 @@ def damage(d, rounds):
         if sorted(folders) != ["/NEW", "/OLD"]:
             bad.append("the folders are not as they should be")
         out += [f"FAIL written disk {r}: {b}" for b in bad]
+    for i in 0, 1:
+        with open(f"{disk}.h{i}", "rb") as a, open(d / f"hard{i}", "rb") as b:
+            old = mmap.mmap(a.fileno(), 0, access=mmap.ACCESS_READ)
+            new = mmap.mmap(b.fileno(), 0, access=mmap.ACCESS_READ)
+            places = partitions(old)
+            bad = [] if len(places) == 4 - 2 * i and partitions(new) == places else ["the partitions are gone"]
+            for p in places:
+                before, (files, folders, wrong) = check(old, p)[0], check(new, p)
+                left = [f for f in files if f not in before]
+                wrong += [f"{f} was damaged" for f in before if files.get(f) != before[f]]
+                wrong += [f"{f} has wrong contents" for f in left if not as_named(f, files[f])]
+                if not left or folders:
+                    wrong.append("not the files that should be left")
+                if new[p - 512:p] != old[p - 512:p]:
+                    wrong.append("the sector before it was written to")
+                bad += [f"partition at {p // 512}: {w}" for w in wrong]
+            out += [f"FAIL hard disk {i}: {b}" for b in bad]
     return out
 
 
@@ -71,6 +91,8 @@ def run(item):
     rounds = 1 if "mono" in name else 2
     shutil.copy(disk, d / "disk1.st")
     shutil.copy(f"{disk}.2.st", d / "disk2.st")
+    for i in 0, 1:
+        subprocess.run(["cp", "--sparse=always", f"{disk}.h{i}", d / f"hard{i}"], check=True)
     breaks = f"b (${log:x}).l = $54455354 :once :trace :file {act}\n"
     for n in range(rounds * len(SWAPS)):
         r, (number, protect) = n // len(SWAPS), SWAPS[n % len(SWAPS)]
@@ -81,9 +103,10 @@ def run(item):
                                     f"setopt --disk-a {image}\n")
         breaks += f"b (${swap:x}).l = {n + 1} :once :trace :file {d}/swap{n}\n"
     cmd.write_text(breaks)
-    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", d / "disk1.st", "--patch-tos", "off", "--fast-boot", "off",
+    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", d / "disk1.st",
+                          "--acsi", f"0={d}/hard0", "--acsi", f"1={d}/hard1", "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
-                          "--run-vbls", "400000", "--parse", cmd], env=env,
+                          "--run-vbls", "600000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x200A):
         time.sleep(0.2)
