@@ -163,7 +163,8 @@ void screen_copy(u16 *room, short x, short y, short w, short h, int back)
     draw(109, 4, 1);
 }
 
-static short length_of(const char *s)
+/* short text_length(...) */
+short text_length(const char *s)
 {
     short n = 0;
 
@@ -173,7 +174,7 @@ static short length_of(const char *s)
 }
 
 /* Letters of the system font; an opaque text gets a white background. */
-static void letters(short x, short y, const char *s, short n, u16 pen, u16 how)
+void draw_letters(short x, short y, const char *s, short n, u16 pen, u16 how)
 {
     if (n > 128)
         n = 128;
@@ -256,7 +257,7 @@ static void text_object(const struct text_info *t, short x, short y, short w, sh
         n = merge(t, merged, sizeof merged);
         s = merged;
     } else {
-        n = length_of(s);
+        n = text_length(s);
     }
     wide = n * size;
     if (thick < 0)
@@ -271,12 +272,12 @@ static void text_object(const struct text_info *t, short x, short y, short w, sh
     if (t->font == 5)
         small_letters(x, y, s, n, pen, how);
     else
-        letters(x, y, s, n, pen, how);
+        draw_letters(x, y, s, n, pen, how);
 }
 
 static void icon_text(const struct icon_block *i, short x, short y, u16 ink, u16 paper)
 {
-    short n = i->text ? length_of(i->text) : 0;
+    short n = i->text ? text_length(i->text) : 0;
     char letter = i->letter;
 
     if (n && i->text_w) {
@@ -433,17 +434,17 @@ static void object(struct object *tree, short number, short x, short y)
     case G_BOXCHAR:
         letter = spec >> 24;
         if (letter)
-            letters(x + ((w - 8) >> 1), y + ((h - high) >> 1), &letter, 1, colors >> 8 & 15, OVER);
+            draw_letters(x + ((w - 8) >> 1), y + ((h - high) >> 1), &letter, 1, colors >> 8 & 15, OVER);
         break;
     case G_BUTTON: {
-        short n = length_of((const char *)spec);
+        short n = text_length((const char *)spec);
 
-        letters(x + ((w - n * 8) >> 1), y + ((h - high) >> 1), (const char *)spec, n, ink, OVER);
+        draw_letters(x + ((w - n * 8) >> 1), y + ((h - high) >> 1), (const char *)spec, n, ink, OVER);
         break;
     }
     case G_STRING:
     case G_TITLE:
-        letters(x, y + ((h - high) >> 1), (const char *)spec, length_of((const char *)spec), ink, OVER);
+        draw_letters(x, y + ((h - high) >> 1), (const char *)spec, text_length((const char *)spec), ink, OVER);
         break;
     case G_IMAGE: {
         const struct bit_block *b = (const struct bit_block *)spec;
@@ -734,7 +735,7 @@ static void cursor(const struct object *tree, short number, short at)
     const struct object *o = &tree[number];
     const struct text_info *t = (const struct text_info *)(o->flags & INDIRECT ? *(long *)o->spec : o->spec);
     short x, y, size = t->font == 5 ? small_size() : 8, high = t->font == 5 ? small_size() : line_height();
-    short n = length_of(t->template), thick = (o->type & 0xFF) == G_FBOXTEXT && (signed char)t->thickness > 0 ? t->thickness : 0;
+    short n = text_length(t->template), thick = (o->type & 0xFF) == G_FBOXTEXT && (signed char)t->thickness > 0 ? t->thickness : 0;
 
     objc_offset(tree, number, &x, &y);
     if (t->justify == 0)
@@ -768,7 +769,7 @@ short objc_edit(struct object *tree, short number, u16 key, short *at, short kin
         room += t->template[n] == '_';
     if (room > t->text_length - 1)
         room = t->text_length - 1;
-    n = length_of(s);
+    n = text_length(s);
     if (kind == 1) {
         *at = n;
         cursor(tree, number, n);
@@ -798,7 +799,7 @@ short objc_edit(struct object *tree, short number, u16 key, short *at, short kin
         if (was < n)
             ++*at;
     } else if ((u8)letter >= 32) {
-        short kinds = length_of(t->valid);
+        short kinds = text_length(t->valid);
         char what = t->valid[was < kinds ? was : kinds - 1];
 
         if (was < room && allowed(what, &letter)) {
@@ -813,7 +814,7 @@ short objc_edit(struct object *tree, short number, u16 key, short *at, short kin
             /* a letter of the template, such as the dot of a file name: go on behind it */
             short p = place_of(t, was), rest = 0;
 
-            while (t->template[p] && t->template[p] != key)
+            while (t->template[p] && t->template[p] != letter)
                 rest += t->template[p++] == '_';
             if (t->template[p] && was + rest <= room && was == n) {
                 while (rest--)

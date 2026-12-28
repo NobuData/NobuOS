@@ -41,8 +41,8 @@ static struct { const char *text; short id; } names[NAMES];
 /* The first menu: a box, "About", a line, and the names */
 static struct object own[3 + NAMES];
 
-/* What lies under a menu: a quarter of the screen, as in GEM */
-static u16 under[4000];
+/* What lies under a menu */
+u16 screen_room[SCREEN_ROOM / 2];
 
 /* The menu that is open */
 static struct {
@@ -277,7 +277,7 @@ static void drop(short title)
     if (open.y + open.h > height())
         open.h = height() - open.y;
     size = (u32)(u16)(open.w >> (REG8(0x44C) == 2 ? 3 : REG8(0x44C) ? 2 : 1)) * (u16)open.h;
-    open.saved = size <= sizeof under ? under : (u16 *)Malloc((long)size);
+    open.saved = size <= SCREEN_ROOM ? screen_room : (u16 *)Malloc((long)size);
     if (!open.saved)
         return;                             /* no room: only the title */
     open.tree = tree;
@@ -321,7 +321,7 @@ static void put_back(void)
     aes_hide();
     screen_copy(open.saved, open.x, open.y, open.w, open.h, 1);
     aes_show(1);
-    if (open.saved != under)
+    if (open.saved != screen_room)
         Mfree(open.saved);
     open.box = -1;
 }

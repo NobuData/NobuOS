@@ -17,7 +17,7 @@ struct dta {
     char name[14];
 };
 
-static u8 buffer[2048];
+u8 buffer[2048] __attribute__((aligned(4)));     /* the tests of programs use it too */
 static struct dta dta;
 
 /* Byte i of a test file */
@@ -191,7 +191,8 @@ static int bios(void)
 
 /* Programs from the disk, told what to do like those in programs.c */
 static volatile struct answer answer;
-static long run_child(char what, u16 mode, const char *path)
+/* long run_child(...): start one of them.  -> what Pexec says */
+long run_child(char what, u16 mode, const char *path)
 {
     static char command[16];
     u32 at = (u32)&answer;

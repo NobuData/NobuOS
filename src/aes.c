@@ -10,12 +10,12 @@
  * Written from the published AES documentation.
  */
 #include "boot.h"
+#include "../test/trap.h"
 #include "../programs/page.h"
 #include "../programs/objects.h"
 #include "aes.h"
 
 enum { PROCESSES = 8, PIPE = 256 };
-enum { KEY = 1, BUTTON = 2, MOUSE1 = 4, MOUSE2 = 8, MESSAGE = 0x10, TIMER = 0x20 };
 
 extern const struct page *run;              /* the program GEMDOS works for */
 extern const short pointers[8][37];
@@ -27,19 +27,10 @@ static struct process processes[PROCESSES], *now;
 static u16 station;                         /* the AES's own workstation */
 u16 seen;
 static u16 double_click;                    /* speed, 0 to 4 */
+static struct process *asked;               /* the one the AES asks something for */
+static u16 asks;                            /* how deep: a disk error in the file selector */
+static u16 alone;                           /* nobody else may run */
 static u16 idle;                            /* programs in a row that had nothing to do */
-
-/* What a program waits for */
-struct wait {
-    u16 what;
-    u16 clicks, mask, state;
-    struct { u16 leave; short x, y, w, h; } area[2];
-    u32 until;
-    void *message;
-    /* answers */
-    u16 key, clicked, state_then;
-    short x, y;
-};
 
 static u32 clock_now_200(void)
 {
@@ -58,7 +49,10 @@ void aes_init(void)
     double_click = 3;
     seen = idle = 0;
     buttons_in = buttons_out = 0;
+    asked = 0;
+    asks = alone = 0;
     menu_init();
+    forms_forget(0);
 }
 
 static struct process *process_of(const struct page *page)
@@ -90,6 +84,8 @@ static struct process *front(void)
 {
     struct process *found = 0;
 
+    if (asked)
+        return asked;
     for (struct process *p = processes; p < processes + PROCESSES; p++)
         if (p->page && (!found || !p->accessory))
             found = p;
@@ -140,6 +136,11 @@ void aes_end(const struct page *page)
         return;
     p->page = 0;
     menu_forget(number_of(p));
+    forms_forget(page);
+    if (p == asked) {
+        asked = 0;
+        asks = alone = 0;
+    }
     if (p == now)
         now = 0;
     if (!p->accessory) {
@@ -159,7 +160,7 @@ void aes_yield(void)
     struct process *p = now, *next = now;
     u16 others = 0;
 
-    if (!p) {
+    if (!p || alone) {
         aes_rest();
         return;
     }
@@ -245,7 +246,8 @@ static short appl_read(short id, u16 n, u8 *to)
         return 0;
     while (!take(to, n)) {
         if (now == front())
-            menu_watch(now, 0);
+            if (!asks)
+                menu_watch(now, 0);
         aes_yield();
     }
     return 1;
@@ -288,9 +290,13 @@ static short appl_write(short id, u16 n, const u8 *from)
 
 /* ------------------------------------------------------------------ events --- */
 
+/* From the BIOS while a disk has a problem: GEMDOS is in the middle of something */
 static u16 key_waits(void)
 {
     register long d0 __asm__("d0");
+
+    if (alone)
+        return T_ww(13, 1, 2);
 
     __asm__ volatile("move.w #11,-(sp)\n\ttrap #1\n\taddq.l #2,sp" : "=d"(d0) : : "d1", "d2", "a0", "a1", "a2", "cc", "memory");
     return d0;
@@ -300,15 +306,28 @@ static u16 key(void)
 {
     register long d0 __asm__("d0");
 
+    if (alone) {
+        d0 = T_ww(13, 2, 2);
+        return (u16)(d0 >> 8 & 0xFF00) | (u8)d0;
+    }
     __asm__ volatile("move.w #7,-(sp)\n\ttrap #1\n\taddq.l #2,sp" : "=d"(d0) : : "d1", "d2", "a0", "a1", "a2", "cc", "memory");
     return (u16)(d0 >> 8 & 0xFF00) | (u8)d0;
 }
 
-static u16 shift_keys(void)
+/* u16 shift_keys(void): 1 right, 2 left, 4 Control, 8 Alternate */
+u16 shift_keys(void)
 {
     extern u8 shifts[2];
 
     return shifts[0] & 15;
+}
+
+/* u16 click_time(void): how long a second click may take, in 5 ms */
+u16 click_time(void)
+{
+    static const u8 patience[] = { 90, 70, 55, 45, 35 };
+
+    return patience[double_click];
 }
 
 /*
@@ -318,7 +337,6 @@ static u16 shift_keys(void)
  */
 static int button_ready(struct wait *w)
 {
-    static const u8 patience[] = { 90, 70, 55, 45, 35 };    /* in 5 ms */
     u16 want = w->clicks & 0xFF, other = w->clicks & 0x100, target = w->state & w->mask;
     u16 at = buttons_out, end = buttons_in, state = seen, count = 0, keep = at;
     u32 limit = 0;
@@ -339,7 +357,7 @@ static int button_ready(struct wait *w)
         if (count && e->time >= limit)
             break;
         /* it may have come since menu_watch looked, or behind other clicks */
-        if (e->state && !state && menu_owns(now, e->y)) {
+        if (e->state && !state && !asks && menu_owns(now, e->y)) {
             end = at;
             break;
         }
@@ -348,7 +366,7 @@ static int button_ready(struct wait *w)
         if (!FITS(state) || before)
             continue;
         if (!count++) {
-            limit = e->time + patience[double_click];
+            limit = e->time + click_time();
             w->x = e->x;
             w->y = e->y;
         }
@@ -378,14 +396,38 @@ static int area_ready(const struct wait *w, u16 i)
     return inside != (w->area[i].leave != 0);
 }
 
-/* Wait until at least one of the things happens.  -> which ones did */
-static u16 wait_for(struct wait *w)
+/* void ask_begin(void): from now on keys and clicks are for this program alone. */
+void ask_begin(void)
+{
+    asked = now;
+    asks++;
+}
+
+/* void ask_end(void): as it was */
+void ask_end(void)
+{
+    if (asks && !--asks)
+        asked = 0;
+}
+
+/* int ask_alone(...): may only this program run?  -> 0 if it does not use the AES */
+int ask_alone(int on)
+{
+    if (!now || now->page != run || !station)
+        return 0;
+    alone = on;
+    return 1;
+}
+
+/* u16 wait_for(...): wait until at least one of the things happens.  -> which ones did */
+u16 wait_for(struct wait *w)
 {
     for (;;) {
         u16 came = 0;
 
         if (now == front()) {
-            menu_watch(now, w->what & BUTTON);
+            if (!asks)
+                menu_watch(now, w->what & BUTTON);
             if (w->what & KEY && key_waits()) {
                 w->key = key();
                 came |= KEY;
@@ -555,6 +597,52 @@ void aes_call(const struct aes_block *b)
         if (in[1] && (u16)in[0] < 5)
             double_click = in[0];
         out[0] = double_click;
+        break;
+    case 50:
+        out[0] = form_do(b->from[0], in[0]);
+        break;
+    case 51:                                /* form_dial */
+        form_dial(in[0], in + 5, run);
+        out[0] = 1;
+        break;
+    case 52:
+        out[0] = form_alert(in[0], b->from[0]);
+        break;
+    case 53:
+        out[0] = form_error(in[0]);
+        break;
+    case 54:
+        form_center(b->from[0], out + 1);
+        out[0] = 1;
+        break;
+    case 55: {                              /* form_keybd */
+        u16 letter;
+
+        set_clip(0, 0, 640, 400);
+        out[0] = form_keybd(b->from[0], in[0], in[1], &out[1], &letter);
+        out[2] = letter;
+        break;
+    }
+    case 56:                                /* form_button */
+        set_clip(0, 0, 640, 400);
+        out[0] = form_button(b->from[0], in[0], in[1], &out[1]);
+        break;
+    case 73:                                /* graf_growbox, graf_shrinkbox: no boxes, no waiting */
+    case 74:
+        out[0] = 1;
+        break;
+    case 75:
+        set_clip(0, 0, 640, 400);
+        out[0] = graf_watchbox(b->from[0], in[1], in[2], in[3]);
+        break;
+    case 76:
+        out[0] = graf_slidebox(b->from[0], in[0], in[1], in[2]);
+        break;
+    case 90:
+        out[0] = fsel_input(b->from[0], b->from[1], 0, &out[1]);
+        break;
+    case 91:
+        out[0] = fsel_input(b->from[0], b->from[1], b->from[2], &out[1]);
         break;
     case 78:
         out[0] = graf_mouse(in[0], b->from[0]);

@@ -52,10 +52,17 @@ process_init:
         lea     give_up(pc),a1
         move.l  a1,etv_critic.w
 return: rts
-        | Critical errors: 4(sp) = the error.  0x10000 would try again.
+        | Critical errors: 4(sp) = the error, 6(sp) = the drive.  0x10000 tries again.
+        | An alert asks if the program uses the AES; otherwise the program has to say it.
 give_up:
         move.w  4(sp),d0
+        move.w  6(sp),d1
         ext.l   d0
+        ext.l   d1
+        move.l  d1,-(sp)
+        move.l  d0,-(sp)
+        jsr     aes_critical
+        addq.l  #8,sp
         rts
 no_strings:
         .word   0

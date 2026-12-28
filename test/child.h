@@ -13,4 +13,7 @@ struct answer {
     long (*load)(const void *image, const char *command, const char *environment);
 };
 
+/* Starts CHILD.PRG or another file with a letter for what to do; see files.c. */
+long run_child(char what, unsigned short mode, const char *path);
+
 #endif

@@ -26,6 +26,9 @@ extern u16 accent_pen(void);
 /* A picture with one plane, from pixel sx, sy of it on */
 extern void one_color(short x, short y, short w, short h, const u16 *data, short words, short sx, short sy, u16 pen);
 extern void set_clip(short x, short y, short w, short h);
+extern short text_length(const char *s);
+/* Letters of the system font */
+extern void draw_letters(short x, short y, const char *s, short n, u16 pen, u16 how);
 extern void screen_copy(u16 *room, short x, short y, short w, short h, int back);
 extern void objc_offset(const struct object *tree, short number, short *x, short *y);
 extern void objc_draw(struct object *tree, short start, short depth);
@@ -81,6 +84,63 @@ extern void menu_tnormal(struct object *tree, short title, short normal, int sho
 extern void menu_text(struct object *tree, short item, const char *text);
 extern short menu_click(short click, short set);
 extern short menu_register(short id, const char *name);
+
+/* aes.c: waiting */
+enum { KEY = 1, BUTTON = 2, MOUSE1 = 4, MOUSE2 = 8, MESSAGE = 0x10, TIMER = 0x20 };
+struct wait {
+    u16 what;
+    u16 clicks, mask, state;
+    struct { u16 leave; short x, y, w, h; } area[2];
+    u32 until;
+    void *message;
+    /* answers */
+    u16 key, clicked, state_then;
+    short x, y;
+};
+extern u16 wait_for(struct wait *w);
+extern u16 shift_keys(void);
+extern u16 click_time(void);                /* for a second click, in 5 ms */
+/* The AES asks something: keys and clicks are for this program, and menus stay closed */
+extern void ask_begin(void);
+extern void ask_end(void);
+/* Nobody else may run (1), or they may again (0).  -> 0 if no program with the AES runs */
+extern int ask_alone(int on);
+
+/* menu.c: room for what lies under a menu or an alert: more than a third of the screen, so
+   that the alerts of disk errors fit, which cannot ask for memory */
+enum { SCREEN_ROOM = 12000 };
+extern u16 screen_room[SCREEN_ROOM / 2];
+
+extern const u8 keys_plain[128];            /* letters by scan code */
+
+/* A product divided by a word; the result has to fit one.  There is no libgcc. */
+static inline u16 divide(u32 a, u16 b)
+{
+    __asm__("divu.w %1,%0" : "+d"(a) : "d"(b) : "cc");
+    return a;
+}
+
+/* forms.c */
+struct below { short x, y, w, h; u16 *saved; short given; };
+extern int below_save(struct below *b, const short area[4], u16 *room, u32 size, int ask);
+extern void below_back(struct below *b);
+extern int mouse_held(short *x, short *y);
+extern void mouse_up(void);
+extern int second_click(void);
+extern short graf_watchbox(struct object *tree, short number, u16 in, u16 out);
+extern short graf_slidebox(const struct object *tree, short parent, short number, short vertical);
+extern short form_keybd(struct object *tree, short field, u16 key, short *next, u16 *letter);
+extern short form_button(struct object *tree, short number, short clicks, short *next);
+extern short form_do(struct object *tree, short field);
+extern void form_center(struct object *tree, short to[4]);
+extern void form_dial(short what, const short area[4], const struct page *page);
+extern void forms_forget(const struct page *page);
+extern short form_alert(short standard, const char *text);
+extern short form_error(short error);
+extern long aes_critical(short error, short drive);
+
+/* selector.c */
+extern short fsel_input(char *path, char *file, const char *title, short *button);
 
 /* resources.c */
 extern short rsrc_load(const char *name, short *global);

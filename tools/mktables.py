@@ -136,4 +136,11 @@ for line in (root / "tools/logo.txt").read_text().splitlines():
 assert len(rows["small"]) == 9 and len(rows["tall"]) == 16, "logo.txt"
 for name, r in rows.items():
     pointer += [f".globl logo_{name}", f"logo_{name}:"] + [words([[c in keep for c in line] for line in r]) for keep in ("BW", "W")]
+# The pictures in alerts: the shape, then the sign in it
+rows = [l for l in (root / "tools/alerts.txt").read_text().splitlines() if len(l) == 32 and not set(l) - set("#W.")]
+assert len(rows) == 5 * 32, "alerts.txt"
+def longs(lines, keep):
+    return "        .long   " + ",".join(f"0x{sum(0x80000000 >> x for x in range(32) if l[x] in keep):08X}" for l in lines)
+pointer += [".globl alert_pictures", "alert_pictures:"]
+pointer += [longs(rows[i:i + 32], keep) for i in range(0, 160, 32) for keep in ("#W", "W")]
 (root / "build/patterns.inc").write_text("\n".join(out3 + pointer) + "\n")

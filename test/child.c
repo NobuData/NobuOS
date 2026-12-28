@@ -140,6 +140,14 @@ long main(const struct page *page)
         return Fopen("NAME01.DAT", 0) < 6;
     case 'g':                               /* go to another folder */
         return Dsetpath("A:\\FOLDER") != 0 || Fopen("NAME01.DAT", 0) < 6;
+    case 'a':                               /* end with a dialog on the screen */
+        aes(10);
+        aes_in[0] = 0;
+        for (short i = 1; i < 9; i++)
+            aes_in[i] = 16 * (to->runs & 7) + 16;    /* never the same place */
+        aes(51);
+        to->block = aes_out[0];
+        return 13;
     case 'v':                               /* leave a vector pointing here */
         Setexc(0x102, (long)read_sr);
         Setexc(0x101, (long)read_sr);
