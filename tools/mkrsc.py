@@ -219,10 +219,31 @@ def menus():
     return r, number
 
 
+def dialogs():
+    """What programs/dialogs.c loads; it knows the numbers of the objects"""
+    r = Resource()
+    number = r.menu([("Desk", ["About this program..."]),
+                     ("File", ["Open...", "Settings...", None, "Quit"]),
+                     ("Alerts", ["Attention", "Question", "Stop", "Information", "Disk"])])
+    r.tree(BOX, 0, 0, 34, 14, 0x00011100, 0, OUTLINED)
+    r.add(0, BOXTEXT, 0, 0, 34, 1, r.info("Settings", color=colors(4, 0, 0, 7, 4), justify=2), dh=3)
+    r.add(0, STRING, 2, 2, 6, 1, ("s", r.string("Speed:")), dy=4)
+    group = r.add(0, IBOX, 9, 2, 23, 1, 0, dy=2, dh=4)
+    for i, s in enumerate(("Slow", "Normal", "Fast")):
+        r.add(group, BUTTON, i * 8, 0, 7, 1, ("s", r.string(s)), SELECTABLE | RBUTTON, SELECTED if i == 1 else 0, dh=4)
+    r.add(0, FTEXT, 2, 5, 28, 1, r.info("", "Name:  ____________________", "X", 20, color=colors(1, 1, 1)), EDITABLE)
+    r.add(0, FTEXT, 2, 7, 28, 1, r.info("", "Date:  __/__/____", "9", 8, color=colors(1, 1, 1)), EDITABLE)
+    r.add(0, BUTTON, 2, 9, 12, 1, ("s", r.string("Clicks")), SELECTABLE, SELECTED, dh=4)
+    r.add(0, BUTTON, 16, 9, 12, 1, ("s", r.string("Music")), SELECTABLE, dh=4)
+    r.add(0, BUTTON, 12, 11, 9, 1, ("s", r.string("Cancel")), SELECTABLE | EXIT, dh=4, dy=5)
+    r.add(0, BUTTON, 23, 11, 9, 1, ("s", r.string("OK")), SELECTABLE | EXIT | DEFAULT | LASTOB, dh=4, dy=5)
+    return r, number
+
+
 if __name__ == "__main__":
     out = pathlib.Path(sys.argv[1])
-    if out.stem == "menus":
-        r, number = menus()
+    if out.stem in ("menus", "dialogs"):
+        r, number = menus() if out.stem == "menus" else dialogs()
         for name, n in number.items():
             print(f"{n:3} {name}")
     else:

@@ -683,7 +683,7 @@ static int typing(char *text, const char *form, char *valid, short length, const
     if (same())                             /* a cursor can be seen */
         return 0;
     for (; *keys; keys++)
-        at = edit(*keys == '<' ? 0x4B00 : *keys == '>' ? 0x4D00 : *keys == '#' ? 127 : *keys, at, 2);
+        at = edit(*keys == '<' ? 0x4B00 : *keys == '>' ? 0x4D00 : *keys == '#' ? 0x537F : 0x3400 | *keys, at, 2);     /* with a scan code, like real keys */
     if (!is(text, result) || at != end)
         return 0;
     /* the cursor stands before letter `at` */

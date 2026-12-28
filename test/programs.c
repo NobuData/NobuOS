@@ -100,10 +100,12 @@ static int workload(u32 most)
     return ok && Malloc(-1L) == (long)most;
 }
 
+extern u8 buffer[2048];                     /* of files.c; one test at a time */
+
 /* Take small blocks until no more can be had; the list must survive. */
 static int run_out(u32 most)
 {
-    static u32 blocks[300];
+    u32 *blocks = (u32 *)buffer;
     u16 n = 0, i;
     int ok = 1;
 
@@ -233,7 +235,7 @@ void test_programs(void)
 {
     static const char strings[] = "PATH=A:\\\0TEMP=B:\\\0";
     static const u16 broken[16] = { 0x601B };
-    static u8 patched[2048];
+    u8 *patched = buffer;
     u32 most = Malloc(-1L), root = Supexec(checked_header), old_critic, old_term;
     long page, r;
 
@@ -307,7 +309,7 @@ void test_programs(void)
     check("Crawcin gives it", start('w', 0) == 3 && answer.block == 0x002E0003);
 
     check("bad program", load(broken, 0, 0) == -66 && Malloc(-1L) == (long)most);
-    for (u16 i = 0; i < sizeof patched; i++)
+    for (u16 i = 0; i < sizeof buffer; i++)
         patched[i] = child[i];
     *(u32 *)(patched + 10) = 0x01000000;    /* 16 MB of bss */
     check("too large", load(patched, 0, 0) == -39 && Malloc(-1L) == (long)most);
@@ -336,7 +338,7 @@ void test_programs(void)
         u32 base;
         int ok = 1;
 
-        for (u16 i = 0; i < sizeof patched; i++)
+        for (u16 i = 0; i < sizeof buffer; i++)
             patched[i] = 0;
         *(u16 *)patched = 0x601A;
         *(u32 *)(patched + 2) = 1200;

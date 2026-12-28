@@ -140,7 +140,7 @@ a program hides the pointer before it draws where the pointer may be.
 ## AES
 
 Trap 2 with d0 = 200 and the parameter block in d1. The AES has events,
-objects and menus, but no dialogs or windows yet. Calls that are missing return 0.
+objects, menus and dialogs, but no windows yet. Calls that are missing return 0.
 
 | Number | Call | Notes |
 |---|---|---|
@@ -159,9 +159,17 @@ objects and menus, but no dialogs or windows yet. Calls that are missing return 
 | 42, 43 | objc_draw, objc_find | |
 | 44, 47 | objc_offset, objc_change | |
 | 46 | objc_edit | typing puts letters in; Delete, Backspace, Esc and the arrows work |
+| 50 | form_do | |
+| 51 | form_dial | keeps what is under the dialog; see below |
+| 52, 53 | form_alert, form_error | |
+| 54 | form_center | |
+| 55, 56 | form_keybd, form_button | |
+| 73, 74 | graf_growbox, graf_shrinkbox | draw nothing: they only took time |
+| 75, 76 | graf_watchbox, graf_slidebox | |
 | 77 | graf_handle | |
 | 78 | graf_mouse | eight shapes, drawn for NobuOS, or the program's own |
 | 79 | graf_mkstate | |
+| 90, 91 | fsel_input, fsel_exinput | 91 has a title |
 | 110, 111 | rsrc_load, rsrc_free | the memory belongs to the program |
 | 112, 113 | rsrc_gaddr, rsrc_saddr | |
 | 114 | rsrc_obfix | |
@@ -222,7 +230,7 @@ programs, until the next start.
 - An entry that is disabled and begins with `-` is drawn as a line.
 - A menu that would reach over the right edge is moved to the left.
 - Everything else waits while a menu is open, accessories and timers too.
-- What is under a menu is kept in 8000 bytes of the system. A larger menu takes memory
+- What is under a menu is kept in 12000 bytes of the system. A larger menu takes memory
   for as long as it is open, and does not open if there is none.
 - Clicks on the bar never go to the program.
 - When a program ends, the one that started it gets its bar back.
@@ -234,6 +242,73 @@ Time on an 8 MHz STE in Hatari, for the menu of `programs/menus.c`:
 | draw the bar, four titles | 9.5 ms | 8.6 ms |
 | open and close File, six entries | 24 ms | 19 ms |
 | move the light to another entry | 5.2 ms | 4.7 ms |
+
+### Dialogs
+
+GEM waited after every click to see whether it would become a double click. NobuOS does so
+only for objects where it makes a difference (TOUCHEXIT); other buttons react at once.
+
+| Key | In a dialog |
+|---|---|
+| Return | the default button |
+| Undo; Esc if there is no field | the button called Cancel, Abort or No; if there is none, the only one that is not the default |
+| Tab, arrow down | the next field |
+| Shift and Tab, arrow up | the field before |
+| Esc | empties the field |
+| Alternate and a letter | the next button that begins with it |
+
+form_dial(0) keeps what is under the dialog, and form_dial(3) puts it back, so the program
+has nothing to redraw and gets no message to do so. The memory for it belongs to the
+program. If there is not enough, or more than four are open, nothing is kept.
+
+### Alerts
+
+`[picture][line|line][answer|answer]`. Up to 5 lines of 40 letters, and 3 answers of 20.
+`]]` stands for one `]`.
+
+| Picture | |
+|---|---|
+| 0 | none |
+| 1 | attention |
+| 2 | question |
+| 3 | stop |
+| 4 | information |
+| 5 | disk |
+
+F1 to F3 choose an answer, and so do the keys of dialogs. The high byte of the default
+answer may say which one Undo and Esc choose. Clicks from before the alert do not count.
+An alert needs no memory if it covers less than 12000 bytes of the screen. If there is
+none for a larger one, the program's picture is lost there. Answers are 12 pixels
+apart, or 6 when three long ones would not fit in low resolution.
+
+When a disk cannot be read or is protected, programs that use the AES get an alert:
+Cancel gives them the error, Again repeats the access. Nobody else runs meanwhile. A
+program that takes over the vector at $404 still decides for itself, and a program
+without the AES gets the error at once.
+
+### File selector
+
+Folders come first, and names are sorted. Every drive has a button. Files are listed with
+their sizes, up to 1000 in a folder, fewer if there is little memory.
+
+| Key | In the file selector |
+|---|---|
+| up, down | go through the list; with Shift a page |
+| Home | the first entry |
+| Return | open the folder, or take the file |
+| Backspace, if no name is typed | the folder above |
+| Alternate and a letter | that drive |
+| Undo, Esc | cancel |
+
+A name with `*` or `?` changes which files are listed. A path without a drive or a
+folder begins where the program is. Cancel leaves the path and the name as they were.
+
+Time to open and close, on an 8 MHz STE in Hatari:
+
+| | Low | High |
+|---|---|---|
+| alert, one picture, two lines, three answers | 50 ms | 32 ms |
+| file selector, 43 entries, disk in the cache | 160 ms | 130 ms |
 
 ### Resource files
 

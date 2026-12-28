@@ -18,7 +18,7 @@ typedef unsigned long u32;
 #endif
 
 /* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[5120]; };
+struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[3072]; };
 struct log test_log;
 
 /* Medium resolution gets the same tests, marked in the log. */
@@ -42,7 +42,7 @@ void check(const char *name, int ok)
     put("\r\n");
     test_log.text[test_log.length] = 0;
     Cconws(test_log.text + from);
-    if (ok && from > 4096)
+    if (ok && from > 2048)
         test_log.length = from;
     if (ok)
         test_log.passed++;
@@ -73,7 +73,7 @@ static long get_sr(void)
  */
 extern long trash(void);
 __asm__(".text\n"
-        "trash: moveq #-1,d3\n\tmove.l d3,d4\n\tmove.l d3,d5\n\tmove.l d3,d6\n\t"
+        ".globl trash\ntrash: moveq #-1,d3\n\tmove.l d3,d4\n\tmove.l d3,d5\n\tmove.l d3,d6\n\t"
         "move.l d3,d7\n\tmove.l d3,a3\n\tmove.l d3,a4\n\tmove.l d3,a5\n\tmove.l d3,a6\n\t"
         "move.l #0x12345678,d0\n\trts\n");
 
@@ -109,7 +109,7 @@ extern void on_illegal(void);
 extern void on_timer_tick(void);
 extern volatile u16 timer_a_count, illegal_count, etv_count;
 __asm__(".text\n"
-        "timer_a: addq.w #1,timer_a_count\n\tmove.b #0xDF,0xfffffa0f.w\n\trte\n"
+        ".globl timer_a, on_illegal, on_timer_tick\ntimer_a: addq.w #1,timer_a_count\n\tmove.b #0xDF,0xfffffa0f.w\n\trte\n"
         "on_illegal: addq.w #1,illegal_count\n\taddq.l #2,2(sp)\n\trte\n"
         "on_timer_tick: addq.w #1,etv_count\n\tmove.l old_etv,-(sp)\n\trts\n"
         ".comm timer_a_count,2\n.comm illegal_count,2\n.comm etv_count,2\n.comm old_etv,4\n");
@@ -357,6 +357,7 @@ static void test_all(void)
     test_aes();
     test_resources();
     test_menus();
+    test_asking();
     test_files();
 #endif
 }

@@ -11,6 +11,7 @@
         .text
         .globl  keyboard_init,keyboard_byte,keyboard_tick
         .globl  con_stat,con_in,midi_stat,midi_in,ikbd_out,midi_out
+        .globl  keys_plain
         .globl  iorec,keytbl,bioskeys,kbshift,kbrate,kbdvbase,ikbdws,midiws
 
 | Offsets in an Iorec record
