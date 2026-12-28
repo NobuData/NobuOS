@@ -3,6 +3,8 @@
 # Copyright 2026 The NobuOS Authors
 """Boot the TESTS=1 ROM headless in several machines and report the results.
 
+The tests also write to a floppy.  Each disk is looked at afterwards, from outside.
+
 Every resolution is covered: color machines run the system call tests in low and
 in medium, mono machines in high, and each run draws in all three formats.
 
@@ -10,8 +12,9 @@ in medium, mono machines in high, and each run draws in all three formats.
 
 Needs hatari and Xvfb.  Exits non-zero if a test fails or a run never ends.
 """
-import os, pathlib, subprocess, sys, tempfile, time
+import os, pathlib, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+from checkdisk import check
 root = pathlib.Path(__file__).resolve().parent.parent
 rom, elf = root / "build/test/nobuos.img", root / "build/test/nobuos.elf"
 RUNS = {
@@ -28,6 +31,34 @@ nm = subprocess.run(["m68k-linux-gnu-nm", elf], check=True, capture_output=True,
 disk = root / "build/test/test.st"
 symbols = {l.split()[-1]: int(l.split()[0], 16) for l in nm.splitlines()}
 log, swap = symbols["test_log"], symbols["test_disk"]
+# What the tests ask for in each resolution, by counting `test_disk` up: the number of
+# the disk, and whether it is write protected.  3 is a fresh one in each resolution.
+SWAPS = [(2, 0), (1, 0), (3, 0), (3, 1), (3, 0), (2, 0), (3, 0), (2, 0), (1, 0)]
+
+
+def damage(d, rounds):
+    """What is wrong with the disks in folder d after the tests?"""
+    out = []
+    for name, original in ("1", disk), ("2", f"{disk}.2.st"):
+        if (d / f"disk{name}.st").read_bytes() != pathlib.Path(original).read_bytes():
+            out.append(f"FAIL disk {name} was written to")
+    before = check(pathlib.Path(f"{disk}.3.st").read_bytes())[0]
+    for r in range(rounds):
+        files, folders, bad = check((d / f"disk3-{r}.st").read_bytes())
+        left = [f for f in files if f.startswith("/L0")]
+        for f in left:                      # LEFT in test/files.c: length and pattern
+            n, seed = int(f[2:9], 16), int(f[11:13], 16)
+            if files[f] != bytes((i * 7 + (i >> 8) * 13 + seed) & 255 for i in range(n)):
+                bad.append(f"{f} has wrong contents")
+        if not left:
+            bad.append("no files are left")
+        if files.get("/CHILD.OUT") != b"written by another program":
+            bad.append("/CHILD.OUT has wrong contents")
+        bad += [f"{f} was damaged" for f in before if files.get(f) != before[f]]
+        if sorted(folders) != ["/NEW", "/OLD"]:
+            bad.append("the folders are not as they should be")
+        out += [f"FAIL written disk {r}: {b}" for b in bad]
+    return out
 
 
 def run(item):
@@ -37,14 +68,22 @@ def run(item):
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
     dump, act, cmd, midi = (d / f for f in ("dump", "act", "cmd", "midi"))
     act.write_text(f"savebin {dump} ${log:x} $200a\n")
-    # the test asks for the other disk, then for the first one, in each resolution
-    (d / "disk1").write_text(f"setopt --disk-a {disk}.2.st\n")
-    (d / "disk0").write_text(f"setopt --disk-a {disk}\n")
-    cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n" + "".join(
-        f"b (${swap:x}).l = {i} :once :trace :file {d}/disk{i % 2}\n" for i in range(1, 5)))
-    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", disk, "--patch-tos", "off", "--fast-boot", "off",
+    rounds = 1 if "mono" in name else 2
+    shutil.copy(disk, d / "disk1.st")
+    shutil.copy(f"{disk}.2.st", d / "disk2.st")
+    breaks = f"b (${log:x}).l = $54455354 :once :trace :file {act}\n"
+    for n in range(rounds * len(SWAPS)):
+        r, (number, protect) = n // len(SWAPS), SWAPS[n % len(SWAPS)]
+        image = d / (f"disk{number}.st" if number < 3 else f"disk3-{r}.st")
+        if not image.exists():
+            shutil.copy(f"{disk}.3.st", image)
+        (d / f"swap{n}").write_text(f"setopt --protect-floppy {'on' if protect else 'off'}\n"
+                                    f"setopt --disk-a {image}\n")
+        breaks += f"b (${swap:x}).l = {n + 1} :once :trace :file {d}/swap{n}\n"
+    cmd.write_text(breaks)
+    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", d / "disk1.st", "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
-                          "--run-vbls", "200000", "--parse", cmd], env=env,
+                          "--run-vbls", "400000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x200A):
         time.sleep(0.2)
@@ -61,9 +100,12 @@ def run(item):
     lines = [l for l in raw[10:10 + n].decode().split("\r\n")
              if l.startswith("FAIL") or l and "-v" in sys.argv]
     sent = midi.read_bytes() if midi.exists() else b""
-    if sent != b"NobuOS!" * (1 if "mono" in name else 2):   # once in each resolution
+    if sent != b"NobuOS!" * rounds:   # once in each resolution
         failed += 1
         lines.append(f"FAIL MIDI port sent {sent!r}")
+    wrong = damage(d, rounds)
+    failed += len(wrong)
+    lines += wrong
     return "\n    ".join([f"{name:14} {ok} passed, {failed} failed", *lines]), failed
 
 

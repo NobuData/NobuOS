@@ -67,6 +67,17 @@
 #define Fgetdta()             T_w(1, 0x2F)
 #define Dfree(p, d)           T_wlw(1, 0x36, p, d)
 #define Dsetpath(p)           T_wl(1, 0x3B, p)
+#define Tgetdate()            ((unsigned short)T_w(1, 0x2A))
+#define Tsetdate(d)           ((short)T_ww(1, 0x2B, d))
+#define Tgettime()            ((unsigned short)T_w(1, 0x2C))
+#define Tsettime(t)           ((short)T_ww(1, 0x2D, t))
+#define Settime(t)            T_wl(14, 22, t)
+#define Gettime()             T_w(14, 23)
+#define Dcreate(p)            T_wl(1, 0x39, p)
+#define Ddelete(p)            T_wl(1, 0x3A, p)
+#define Fcreate(p, a)         T_wlw(1, 0x3C, p, a)
+#define Fdelete(p)            T_wl(1, 0x41, p)
+#define Frename(o, n)         TRAP(1, L(4) L(3) W(2) W(1), 12, IW(0x56), IW(0), IL(o), IL(n))
 #define Fopen(p, m)           T_wlw(1, 0x3D, p, m)
 #define Fclose(h)             T_ww(1, 0x3E, h)
 #define Fread(h, n, p)        TRAP(1, L(4) L(3) W(2) W(1), 12, IW(0x3F), IW(h), IL(n), IL(p))
@@ -84,6 +95,10 @@
 #define Mediach(d)            T_ww(13, 9, d)
 #define Floprd(p, d, s, t, h, n) \
     TRAP(14, W(7) W(6) W(5) W(4) W(3) "clr.l -(sp)\n\t" L(2) W(1), 20, IW(8), IL(p), IW(d), IW(s), IW(t), IW(h), IW(n))
+#define Flopwr(p, d, s, t, h, n) \
+    TRAP(14, W(7) W(6) W(5) W(4) W(3) "clr.l -(sp)\n\t" L(2) W(1), 20, IW(9), IL(p), IW(d), IW(s), IW(t), IW(h), IW(n))
+#define Flopver(p, d, s, t, h, n) \
+    TRAP(14, W(7) W(6) W(5) W(4) W(3) "clr.l -(sp)\n\t" L(2) W(1), 20, IW(19), IL(p), IW(d), IW(s), IW(t), IW(h), IW(n))
 #define Floprate(d, r)        ((short)T_www(14, 41, d, r))
 #define Malloc(n)             T_wl(1, 0x48, n)
 #define Mfree(p)              T_wl(1, 0x49, p)

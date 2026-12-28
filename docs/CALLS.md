@@ -20,16 +20,20 @@ return with nothing done.
 | | 0x20 | Super | 0 enters, 1 asks, an old stack goes back |
 | | 0x30 | Sversion | reports 0.32, the TOS 2.06 level |
 | | 0x31 | Ptermres | |
+| | 0x2A, 0x2B, 0x2C, 0x2D | Tgetdate, Tsetdate, Tgettime, Tsettime | the clock starts on the day the ROM was made |
 | | 0x36, 0x3B, 0x47 | Dfree, Dsetpath, Dgetpath | |
+| | 0x39, 0x3A | Dcreate, Ddelete | a folder that a running program is in cannot be deleted |
+| | 0x3C, 0x41 | Fcreate, Fdelete | not a file that is open |
 | | 0x3D, 0x3E, 0x3F, 0x42 | Fopen, Fclose, Fread, Fseek | up to 40 open files; CON: AUX: PRN: too |
-| | 0x40 | Fwrite | to the console only: disks cannot be written yet |
-| | 0x43, 0x57 | Fattrib, Fdatime | asking only |
+| | 0x40 | Fwrite | fewer bytes than asked for if the disk is full; -36 (EACCDN) if the file was opened for reading |
+| | 0x43, 0x57 | Fattrib, Fdatime | |
+| | 0x56 | Frename | files also into another folder; folders stay where they are |
 | | 0x45, 0x46 | Fdup, Fforce | |
 | | 0x4E, 0x4F | Fsfirst, Fsnext | |
 | | 0x48, 0x49, 0x4A | Malloc, Mfree, Mshrink | up to 256 blocks |
 | | 0x4B | Pexec | modes 0, 3, 4, 5, 6 and 7 |
 | BIOS (13) | 1, 2, 3, 8 | Bconstat, Bconin, Bconout, Bcostat | console, MIDI, keyboard controller, raw console; no printer or serial port yet |
-| | 4, 7, 9 | Rwabs, Getbpb, Mediach | reading only; through the hdv_ vectors |
+| | 4, 7, 9 | Rwabs, Getbpb, Mediach | through the hdv_ vectors |
 | | 5 | Setexc | includes the etv_ vectors at 0x100 |
 | | 6 | Tickcal | 20 ms |
 | | 10 | Drvmap | |
@@ -37,7 +41,7 @@ return with nothing done.
 | XBIOS (14) | 2, 3, 4 | Physbase, Logbase, Getrez | |
 | | 5 | Setscreen | a new resolution clears the screen and resets the console |
 | | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
-| | 8, 41 | Floprd, Floprate | |
+| | 8, 9, 19, 41 | Floprd, Flopwr, Flopver, Floprate | |
 | | 12, 25 | Midiws, Ikbdws | |
 | | 13 | Mfpint | |
 | | 14 | Iorec | keyboard and MIDI only |
@@ -155,15 +159,13 @@ clear, and the largest free block. If its main routine just returns, it ends wit
 
 ## Disks
 
-Floppies with 512-byte sectors and a FAT of 12 or 16 bits. For now they can only be
-read. A track is read in one turn of the disk with the controller's multiple-sector
+Floppies with 512-byte sectors and a FAT of 12 or 16 bits. A track is read in one turn of the disk with the controller's multiple-sector
 command, which gives about 25 KB a second.
 
 The cache holds pieces of nine sectors, so reading one sector brings in the rest of its
 track. Its size is settled at boot: 18 KB below 1 MB of RAM, otherwise a sixteenth of the
 RAM, up to 252 KB. The piece that was not used for the longest time makes room. Whole
-sectors of a file that is larger than half the cache go straight to the program. Writes
-will go straight to the disk.
+sectors of a file that is larger than half the cache go straight to the program.
 
 | 4 MB, in Hatari | First time | Again |
 |---|---|---|
@@ -172,6 +174,33 @@ will go straight to the disk.
 
 The first figure for the large file includes about 1.2 seconds for the motor to start;
 for the small one the motor was already running.
+
+### Writing
+
+A program that writes a lot at once writes straight to the disk. Short writes gather in
+the cache until they fill a track. What is left of a file, the FAT and its folder follow
+when the file is closed, or when the program ends. Every other call that changes the disk
+has written everything when it returns. So once no file is open for writing, nothing is
+waiting, and the disk can be taken out.
+
+The controller says of each sector whether it went well only if it is given one at a
+time. The gap between two sectors is long enough to start the next, so a track still
+takes one turn. A second turn reads the track back and compares it. As on TOS, a program
+can turn that off by clearing `_fverify` (0x444).
+
+| 4 MB, in Hatari | Checked | Not checked |
+|---|---|---|
+| 60,000 bytes at once | 5.5 s | 2.7 s |
+| the same in 60 parts, with Fcreate and Fclose | 8.0 s | 3.4 s |
+| a small file, with Fcreate and Fclose | 1.6 s | 0.8 s |
+
+A file stays in one piece where it can: the next cluster is tried first. Both FATs are
+kept the same.
+
+If the disk cannot be written, the call returns the error and the ROM goes back to what
+is on the disk. A file that was being written then cannot be used any more. If another
+disk is in the drive when a file is written or closed, the call returns -14 (E_CHNG)
+and that disk is not touched; what was not written yet is lost.
 
 A changed disk is noticed by its write protection sensor, as on TOS: sliding a disk
 in or out covers it. Then the start of the disk is compared with what was there before.

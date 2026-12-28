@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright 2026 The NobuOS Authors */
 /*
- * NobuOS tests - reading floppy disks, from user mode.  The disk in drive A is made
- * by tools/testdisk.py.
+ * NobuOS tests - floppy disks, from user mode.  The disks are made by
+ * tools/testdisk.py.  Those that were written are looked at once more from outside by
+ * tools/runtests.py: they must be free of damage and hold what LEFT below says.
  */
 #include "../src/boot.h"
 #include "trap.h"
@@ -232,7 +233,7 @@ static int programs(void)
     return ok;
 }
 
-/* tools/runtests.py watches this count and changes the disk: odd = the other one */
+/* tools/runtests.py watches this count and changes the disk; see SWAPS there */
 volatile u32 test_disk;
 
 static void change_disk(void)
@@ -265,6 +266,414 @@ static int another_disk(void)
     return h >= 6 && Fread(h, 5L, buffer) == 5 && buffer[0] == 'H' && Fclose(h) == 0 && ok;
 }
 
+/* ---------------------------------------------------------------- writing --- */
+
+/* Write n bytes of a pattern from place `from` on, in pieces of changing size. */
+static int put(long h, u32 from, u32 n, u8 seed)
+{
+    static const u16 sizes[] = { 700, 1, 512, 1024, 333, 2000, 512, 5 };
+    u16 k = from;
+
+    while (n) {
+        u16 now = sizes[k & 7], odd = k >> 2 & 1;
+
+        k++;
+        if (now > n)
+            now = n;
+        for (u16 i = 0; i < now; i++)
+            buffer[odd + i] = pattern(from + i, seed);
+        if (Fwrite(h, (long)now, buffer + odd) != now)
+            return 0;
+        from += now;
+        n -= now;
+    }
+    return 1;
+}
+
+static int make(const char *path, u32 n, u8 seed)
+{
+    long h = Fcreate(path, 0);
+
+    return h >= 6 && put(h, 0, n, seed) && Fclose(h) == 0;
+}
+
+static long free_clusters(void)
+{
+    long space[4];
+
+    return Dfree(space, 1) == 0 ? space[0] : -1;
+}
+
+static int writing_files(void)
+{
+    long h, h2, room = free_clusters();
+    u8 *p = (u8 *)Malloc(70001L);
+    int ok = make("A:\\SHORT.TXT", 5, 1) && read_all("SHORT.TXT", 5, 1);
+
+    ok &= Fsfirst("SHORT.TXT", 0) == 0 && dta.attributes == 0x20 && length() == 5;
+    ok &= make("\\PIECES.BIN", 40000, 2) && read_all("PIECES.BIN", 40000, 2);
+    /* at once, from an even and from an odd address */
+    for (u16 odd = 0; odd < 2; odd++) {
+        for (u32 i = 0; i < 70000; i++)
+            p[odd + i] = pattern(i, 3 + odd);
+        h = Fcreate("ONCE.BIN", 0);         /* the second time over the first */
+        ok &= h >= 6 && Fwrite(h, 70000L, p + odd) == 70000 && Fseek(0L, h, 1) == 70000 && Fclose(h) == 0 &&
+              read_all("ONCE.BIN", 70000, 3 + odd);
+    }
+    Mfree(p);
+    ok &= room - free_clusters() == 1 + 40 + 69;
+    /* in the middle, over the end, and behind it */
+    h = Fopen("PIECES.BIN", 2);
+    ok &= Fseek(3000L, h, 0) == 3000 && put(h, 3000, 9000, 5) && Fseek(39990L, h, 0) == 39990 &&
+          put(h, 39990, 2000, 5) && Fseek(0L, h, 1) == 41990 && Fseek(0L, h, 0) == 0;
+    ok &= Fread(h, 2000L, buffer) == 2000 && holds(buffer, 0, 2000, 2) && Fseek(2999L, h, 0) == 2999 &&
+          Fread(h, 2L, buffer) == 2 && buffer[0] == pattern(2999, 2) && buffer[1] == pattern(3000, 5);
+    ok &= Fseek(11999L, h, 0) == 11999 && Fread(h, 2L, buffer) == 2 && buffer[0] == pattern(11999, 5) &&
+          buffer[1] == pattern(12000, 2) && Fseek(-1L, h, 2) == 41989 && Fread(h, 2L, buffer) == 1 &&
+          buffer[0] == pattern(41989, 5);
+    /* the same file through a second handle */
+    h2 = Fopen("PIECES.BIN", 0);
+    ok &= Fseek(0L, h2, 2) == 41990 && Fseek(0L, h, 2) == 41990 && put(h, 41990, 10, 5) &&
+          Fread(h2, 100L, buffer) == 10 && holds(buffer, 41990, 10, 5) && Fwrite(h2, 1L, buffer) == -36;
+    ok &= Fdelete("PIECES.BIN") == -36 && Fcreate("PIECES.BIN", 0) == -36;
+    ok &= Fclose(h2) == 0 && Fclose(h) == 0;
+    ok &= Fsfirst("PIECES.BIN", 0) == 0 && length() == 42000;
+    /* an empty one, one of exactly a cluster, and nothing written */
+    ok &= make("EMPTY.NEW", 0, 0) && make("EXACT.NEW", 1024, 7) && read_all("EXACT.NEW", 1024, 7);
+    h = Fopen("EXACT.NEW", 1);
+    ok &= Fwrite(h, 0L, buffer) == 0 && Fclose(h) == 0;
+    ok &= Fdelete("EMPTY.NEW") == 0 && Fdelete("EXACT.NEW") == 0 && Fdelete("ONCE.BIN") == 0 &&
+          Fdelete("PIECES.BIN") == 0 && Fopen("ONCE.BIN", 0) == -33 && free_clusters() == room - 1;
+    return ok;
+}
+
+static int refused(void)
+{
+    long room = free_clusters();
+    int ok = Fcreate("\\NOWHERE\\X.TXT", 0) == -34 && Fcreate("*.TXT", 0) == -36 && Fcreate("", 0) == -36 &&
+             Fcreate("\\OLD\\", 0) == -36 && Fcreate("OLD", 0) == -36 && Fcreate("LOCKED.TXT", 0) == -36;
+
+    ok &= Fdelete("LOCKED.TXT") == -36 && Fdelete("NOTHERE.TXT") == -33 && Fdelete("OLD") == -33 &&
+          Fdelete("*.*") == -33;
+    ok &= Dcreate("OLD") == -36 && Dcreate("\\NOWHERE\\X") == -34 && Dcreate("..") == -36 && Dcreate("\\OLD\\") == -36;
+    ok &= Ddelete("OLD") == -36 && Ddelete("NOTHERE") == -34 && Ddelete("LOCKED.TXT") == -34;
+    ok &= Frename("LOCKED.TXT", "FREE.TXT") == -36 && Frename("NOTHERE.TXT", "X.TXT") == -33 &&
+          Frename("SCATTER.BIN", "LOCKED.TXT") == -36 && Frename("SCATTER.BIN", "\\NOWHERE\\X") == -34 &&
+          Frename("SCATTER.BIN", "OLD") == -36 && Frename("OLD", "OLD\\OLDER") == -36;
+    return ok && free_clusters() == room;
+}
+
+/* A folder that has to grow, and holes in it */
+static int writing_folders(void)
+{
+    char name[] __attribute__((aligned(4))) = "FILE00.X";
+    long room = free_clusters();
+    int ok = Dcreate("\\NEW") == 0 && Dcreate("A:\\NEW\\INNER") == 0 && Dsetpath("\\NEW\\INNER") == 0;
+    char path[40];
+
+    ok &= Dgetpath(path, 0) == 0 && equal(path, "\\NEW\\INNER") && Ddelete("\\NEW\\INNER") == -36 &&
+          Ddelete("\\NEW") == -36 && Dsetpath("..") == 0;
+    ok &= room - free_clusters() == 2;
+    for (u16 i = 0; i < 40; i++) {
+        name[4] = '0' + i / 10, name[5] = '0' + i % 10;
+        ok &= make(name, i * 3, i);
+    }
+    ok &= count("*.*", 0) == 40 && room - free_clusters() == 3 + 39;
+    for (u16 i = 0; i < 40; i++) {
+        name[4] = '0' + i / 10, name[5] = '0' + i % 10;
+        ok &= i == 7 || i == 38 ? read_all(name, i * 3, i) : Fdelete(name) == 0;
+    }
+    ok &= count("\\NEW\\*.*", 0x10) == 5 && make("REUSED.X", 100, 9) && room - free_clusters() == 3 + 3;
+    ok &= Ddelete("INNER") == 0 && Dsetpath("INNER") == -34 && Dsetpath("\\") == 0;
+    return ok;
+}
+
+static int renaming(void)
+{
+    int ok = make("FIRST.TXT", 3000, 11) && Frename("FIRST.TXT", "second.txt") == 0 &&
+             Fopen("FIRST.TXT", 0) == -33 && read_all("SECOND.TXT", 3000, 11);
+    long room = free_clusters(), h;
+
+    ok &= Frename("SECOND.TXT", "\\NEW\\MOVED.TXT") == 0 && Fopen("SECOND.TXT", 0) == -33 &&
+          read_all("\\NEW\\MOVED.TXT", 3000, 11) && free_clusters() == room;
+    ok &= Frename("\\NEW\\MOVED.TXT", "\\NEW\\MOVED.TXT") == 0 && Frename("\\NEW", "\\NEWER") == 0 &&
+          read_all("\\NEWER\\MOVED.TXT", 3000, 11) && Frename("\\NEWER", "\\NEW") == 0;
+    /* a file keeps its new name when it is closed */
+    h = Fcreate("OPEN.TXT", 0);
+    ok &= put(h, 0, 600, 12) && Frename("OPEN.TXT", "NEW\\OPEN.TXT") == -36 && Frename("OPEN.TXT", "NAMED.TXT") == 0 &&
+          Fclose(h) == 0 && read_all("NAMED.TXT", 600, 12) && Fdelete("NAMED.TXT") == 0;
+    return ok;
+}
+
+static int attributes_and_times(void)
+{
+    static const u16 midnight = 23 << 11 | 59 << 5 | 29, leap = (2028 - 1980) << 9 | 2 << 5 | 28;
+    u16 when[2] = { 10 << 11 | 20 << 5 | 15, (1999 - 1980) << 9 | 12 << 5 | 31 };
+    int ok = Tsetdate(leap) == 0 && Tsettime(midnight) == 0 && Tgetdate() == leap && Tgettime() == midnight;
+    long h;
+
+    for (u16 i = 0; i < 180; i++)
+        Vsync();
+    ok &= Tgetdate() == leap + 1 && Tgettime() <= 2;
+    ok &= Tsetdate((2027 - 1980) << 9 | 2 << 5 | 29) == -1 && Tsetdate(13 << 5 | 1) == -1 && Tsetdate(1 << 5) == -1 &&
+          Tsettime(24 << 11) == -1 && Tsettime(60 << 5) == -1 && Tsettime(30) == -1;
+    Settime((u32)((2026 - 1980) << 9 | 12 << 5 | 31) << 16 | midnight);
+    ok &= Gettime() == (long)((u32)((2026 - 1980) << 9 | 12 << 5 | 31) << 16 | midnight);
+    for (u16 i = 0; i < 180; i++)
+        Vsync();
+    ok &= Tgetdate() == ((2027 - 1980) << 9 | 1 << 5 | 1);
+
+    ok &= make("DATED.TXT", 10, 13) && Fsfirst("DATED.TXT", 0) == 0 && dta.date == ((2027 - 1980) << 9 | 1 << 5 | 1) &&
+          dta.time <= 1 << 5;
+    h = Fopen("DATED.TXT", 0);
+    ok &= Fdatime(when, h, 1) == 0 && Fclose(h) == 0 && Fsfirst("DATED.TXT", 0) == 0 && dta.time == when[0] &&
+          dta.date == when[1] && length() == 10;
+    ok &= Fattrib("DATED.TXT", 1, 1) == 1 && Fopen("DATED.TXT", 2) == -36 && Fattrib("DATED.TXT", 0, 0) == 1 &&
+          Fdelete("DATED.TXT") == -36 && Fattrib("DATED.TXT", 1, 2) == 2 && Fsfirst("DATED.TXT", 0) == -33 &&
+          Fattrib("OLD", 1, 1) == -36 && read_all("DATED.TXT", 10, 13) && Fdelete("DATED.TXT") == 0;
+    h = Fcreate("THE DISK.NEW", 8);         /* a label: the old one is replaced */
+    ok &= h >= 6 && Fclose(h) == 0 && Fsfirst("\\*.*", 8) == 0 && equal(dta.name, "THE DISK.NEW") && Fsnext() == -49;
+    return ok;
+}
+
+static int full(void)
+{
+    char name[] __attribute__((aligned(4))) = "R000";
+    long room = free_clusters(), h = Fcreate("HUGE.BIN", 0), n = 0, got;
+    u8 *p = (u8 *)Malloc(32000L);
+    u16 i, made;
+    int ok;
+
+    while ((got = Fwrite(h, 32000L, p)) == 32000)
+        n += got;
+    ok = got >= 0 && n + got == room * 1024 && Fwrite(h, 100L, p) == 0 && free_clusters() == 0;
+    ok &= Dcreate("NOROOM") == -36 && Fcreate("NOBYTE.TXT", 0) >= 6;
+    ok &= Fclose(h) == 0 && Fsfirst("HUGE.BIN", 0) == 0 && length() == (u32)room * 1024;
+    ok &= Fdelete("HUGE.BIN") == 0 && free_clusters() == room;
+    Mfree(p);
+    Fclose(h + 1);
+    ok &= Fdelete("NOBYTE.TXT") == 0;
+    /* the root folder cannot grow */
+    for (made = 0; made < 120; made++) {
+        name[1] = '0' + made / 100, name[2] = '0' + made / 10 % 10, name[3] = '0' + made % 10;
+        h = Fcreate(name, 0);
+        if (h < 6)
+            break;
+        ok &= Fclose(h) == 0;
+    }
+    ok &= h == -36 && made > 90 && made < 112 && Dcreate("NOROOM") == -36 && count("\\R???", 0) == made;
+    for (i = 0; i < made; i++) {
+        name[1] = '0' + i / 100, name[2] = '0' + i / 10 % 10, name[3] = '0' + i % 10;
+        ok &= Fdelete(name) == 0;
+    }
+    return ok && free_clusters() == room;
+}
+
+/* Sectors, past the files: in clusters that are free */
+static int writing_sectors(void)
+{
+    int ok = 1;
+
+    for (u16 i = 0; i < 2048; i++)
+        buffer[i] = pattern(i, 21);
+    ok &= Rwabs(1, buffer + 1, 3, 1437, 0) == 0 && Flopver(buffer + 1600, 0, 1, 79, 1, 9) == 0 &&
+          *(u16 *)(buffer + 1600) == 0;
+    for (u16 i = 0; i < 1600; i++)
+        buffer[i] = 0;
+    ok &= Floprd(buffer, 0, 7, 79, 1, 3) == 0 && holds(buffer, 1, 1536, 21);
+    ok &= Flopwr(buffer, 0, 2, 79, 1, 2) == 0 && Rwabs(0, buffer, 2, 1432, 0) == 0 && holds(buffer, 1, 1024, 21);
+    ok &= Flopver(buffer, 0, 8, 79, 1, 4) == 0 && ((u16 *)buffer)[0] == 10 && ((u16 *)buffer)[1] == 11 &&
+          ((u16 *)buffer)[2] == 0;
+    /* files see it at once: hide the second entry of the root folder */
+    ok &= Fsfirst("SCATTER.BIN", 0) == 0 && Rwabs(0, buffer, 1, 11, 0) == 0 && buffer[32] == 'S';
+    buffer[32 + 11] = 0x22;
+    ok &= Rwabs(1, buffer, 1, 11, 0) == 0 && Fsfirst("SCATTER.BIN", 0) == -33;
+    buffer[32 + 11] = 0x20;
+    ok &= Rwabs(1, buffer, 1, 11, 0) == 0 && Fsfirst("SCATTER.BIN", 0) == 0;
+    ok &= Rwabs(1, buffer, 1, 0, 5) == -15 && Flopwr(buffer + 1, 0, 1, 79, 1, 1) == -5;
+    return ok;
+}
+
+/* Many changes in no order, against a record of what should be there.  Every file is
+   a pattern with a part that was overwritten with another one. */
+enum { MANY = 10 };
+static struct { u32 length, from, to; u8 there, seed, inside, folder; } model[MANY];
+static u32 dice;
+
+static u32 roll(u16 most)
+{
+    dice ^= dice << 13;
+    dice ^= dice >> 17;
+    dice ^= dice << 5;
+    return (u16)(dice >> 8) % most;
+}
+
+static const char *path_of(u16 i)
+{
+    static char path[16];
+    const char *from = "\\MANY\\M0.BIN";
+
+    for (u16 k = 0; k < 13; k++)
+        path[k] = from[k];
+    path[7] = '0' + i;
+    return model[i].folder ? path : path + 5;
+}
+
+static int matches(u16 i)
+{
+    long h = Fopen(path_of(i), 0), got;
+    u32 at = 0;
+
+    if (!model[i].there)
+        return h == -33;
+    if (h < 6)
+        return 0;
+    while ((got = Fread(h, 2048L, buffer)) > 0)
+        for (u16 k = 0; k < got; k++, at++)
+            if (buffer[k] != pattern(at, at >= model[i].from && at < model[i].to ? model[i].inside : model[i].seed))
+                return 0;
+    return at == model[i].length && Fclose(h) == 0;
+}
+
+static int many_changes(u32 start)
+{
+    int ok = Dcreate("\\MANY") == 0;
+
+    dice = start;
+    for (u16 i = 0; i < MANY; i++)
+        model[i].there = model[i].folder = 0;
+    for (u16 n = 0; n < 120 && ok; n++) {
+        u16 i = roll(MANY), what = roll(10);
+        long h;
+
+        if (!model[i].there || what == 0) {
+            model[i].length = roll(5) ? roll(9000) : roll(60000);
+            model[i].from = model[i].to = 0;
+            model[i].there = 1;
+            model[i].seed = n;
+            ok &= make(path_of(i), model[i].length, n);
+        } else if (what < 4) {              /* longer; what is inside is written back first */
+            u32 more = roll(3) ? roll(1500) : roll(20000);
+
+            h = Fopen(path_of(i), 2);
+            ok &= h >= 6 && Fseek(model[i].from, h, 0) >= 0 &&
+                  put(h, model[i].from, model[i].to - model[i].from, model[i].seed) && Fseek(0L, h, 2) >= 0 &&
+                  put(h, model[i].length, more, model[i].seed) && Fclose(h) == 0;
+            model[i].to = model[i].from = 0;
+            model[i].length += more;
+        } else if (what < 6 && model[i].length) {
+            h = Fopen(path_of(i), 2);
+            ok &= h >= 6 && put(h, 0, model[i].to, model[i].seed);
+            model[i].from = roll(model[i].length > 60000 ? 60000 : model[i].length);
+            model[i].to = model[i].from + roll(4000);
+            model[i].inside = n + 128;
+            ok &= Fseek(model[i].from, h, 0) >= 0 &&
+                  put(h, model[i].from, model[i].to - model[i].from, model[i].inside) && Fclose(h) == 0;
+            if (model[i].to > model[i].length)
+                model[i].length = model[i].to;
+        } else if (what < 8) {
+            ok &= Fdelete(path_of(i)) == 0;
+            model[i].there = 0;
+        } else if (what == 8) {
+            char old[16];
+            const char *p = path_of(i);
+            u16 k = 0;
+
+            while ((old[k] = p[k]))
+                k++;
+            model[i].folder ^= 1;
+            ok &= Frename(old, path_of(i)) == 0;
+        } else {
+            ok &= matches(roll(MANY));
+        }
+    }
+    for (u16 i = 0; i < MANY; i++)
+        ok &= matches(i);
+    /* LEFT: the name says what tools/runtests.py has to find inside */
+    for (u16 i = 0; i < MANY && ok; i++)
+        if (model[i].there) {
+            char name[] __attribute__((aligned(4))) = "\\L0000000.000";
+            u32 v = model[i].length;
+            long h = Fopen(path_of(i), 1);
+
+            ok &= Fseek(model[i].from, h, 0) >= 0 &&
+                  put(h, model[i].from, model[i].to - model[i].from, model[i].seed) && Fclose(h) == 0;
+            for (u16 k = 8; k > 1; k--, v >>= 4)
+                name[k] = "0123456789ABCDEF"[v & 15];
+            name[10] = '0' + i;
+            name[11] = "0123456789ABCDEF"[model[i].seed >> 4];
+            name[12] = "0123456789ABCDEF"[model[i].seed & 15];
+            ok &= Frename(path_of(i), name) == 0;
+        }
+    return ok && Ddelete("\\MANY") == 0;
+}
+
+static int protected_disk(void)
+{
+    long space = free_clusters();
+    u16 before = count("\\*.*", 0x16);
+    int ok = Fcreate("NOT.TXT", 0) == -13 && Dcreate("NOT") == -13 && Fdelete("SHORT.TXT") == -13 &&
+             Frename("SHORT.TXT", "LONG.TXT") == -13 && Rwabs(1, buffer, 1, 1439, 0) == -13;
+    long h = Fopen("SHORT.TXT", 2);
+
+    /* it is only found out when the file is closed */
+    ok &= h >= 6 && Fwrite(h, 3L, "abc") == 3 && Fclose(h) == -13;
+    return ok && count("\\*.*", 0x16) == before && free_clusters() == space && read_all("SHORT.TXT", 5, 1) &&
+           Fopen("NOT.TXT", 0) == -33;
+}
+
+/* The disk went out and came back, so nothing is lost, though it has changed since it was
+   first looked at. */
+static int same_disk(long h)
+{
+    return Fread(h, 2L, buffer) == 2 && holds(buffer, 0, 2, 1) && Fclose(h) == 0;
+}
+
+/* Take the disk out while a file is being written: the other disk must not get it,
+   neither by writing on nor by closing the file.  tools/runtests.py makes sure that
+   disk is as it was. */
+static int pulled_out(void)
+{
+    long h = Fcreate("LOST.TXT", 0);
+    int ok = h >= 6 && Fwrite(h, 10L, "0123456789") == 10;
+
+    change_disk();
+    ok &= Fwrite(h, 10L, "0123456789") == -14 && Fclose(h) == 0;
+    change_disk();
+    ok &= (h = Fcreate("LOST.TXT", 0)) >= 6 && Fwrite(h, 10L, "0123456789") == 10;
+    change_disk();
+    ok &= Fclose(h) == -14 && Fclose(h) == -37;
+    ok &= Fopen("LOST.TXT", 0) == -33 && (h = Fopen("NEW.TXT", 0)) >= 6 && Fclose(h) == 0;
+    return ok;
+}
+
+static void test_writing(void)
+{
+    u16 today = Tgetdate();
+    static u32 rounds;
+    long h;
+
+    change_disk();
+    check("disk for writing", Fsfirst("A:\\SCATTER.BIN", 0) == 0 && Dsetpath("\\") == 0);
+    check("Fcreate Fwrite Fdelete", writing_files());
+    check("changes refused", refused());
+    check("Dcreate Ddelete", writing_folders());
+    check("Frename", renaming());
+    check("Fattrib Fdatime, clock", attributes_and_times());
+    Tsetdate(today);
+    check("disk full", full());
+    check("write sectors", writing_sectors());
+    check("written by a child", run_child('k', 0, "CHILD.PRG") == 0 && Fsfirst("CHILD.OUT", 0) == 0 && length() == 26);
+    check("many changes", many_changes(0x1234567 + rounds++));
+    h = Fopen("SHORT.TXT", 0);
+    change_disk();
+    check("same disk again", same_disk(h));
+    check("write protected", protected_disk());
+    change_disk();
+    check("disk taken out", pulled_out());
+    change_disk();
+}
+
 /* Called in user mode. */
 void test_files(void)
 {
@@ -293,4 +702,5 @@ void test_files(void)
     check("Rwabs Getbpb Floprd", bios());
     check("Pexec from disk", programs());
     check("disk changed", another_disk());
+    test_writing();
 }

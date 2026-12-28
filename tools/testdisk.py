@@ -3,7 +3,7 @@
 # Copyright 2026 The NobuOS Authors
 """Make the disks that test/files.c reads:  testdisk.py OUT.st CHILD.PRG
 
-OUT.st.2.st is a second one, for changing disks.
+OUT.st.2.st is a second one, for changing disks, and OUT.st.3.st one to write to.
 
 Everything a used disk has: files in many pieces, folders over several clusters,
 deleted entries, long names, a label, and a damaged program.
@@ -54,3 +54,17 @@ d = Disk(serial=0x654321)
 d.file(d.root, "SMALL.TXT", b"Other one")
 d.file(d.root, "NEW.TXT", b"new")
 pathlib.Path(sys.argv[1] + ".2.st").write_bytes(d.image())
+
+# Files and gaps all over it, so that new files are scattered too
+d = Disk(serial=0x777777)
+d.root.append(entry(b"OLD LABEL  ", 0x08))
+d.file(d.root, "SCATTER.BIN", pattern(100000, 1), step=3)
+d.file(d.root, "LOCKED.TXT", b"protected", 0x01)
+d.file(d.root, "CHILD.PRG", child, step=2)
+inside, c = d.folder(d.root, "OLD", entries=32)
+d.file(inside, "INSIDE.TXT", b"inside")
+# What was never used in a folder may hold anything behind the first 0
+image = bytearray(d.image())
+at = (11 + 7) * 512 - 32 * (112 - len(d.root) - 1)
+image[at:18 * 512] = b"\x55" * (18 * 512 - at)
+pathlib.Path(sys.argv[1] + ".3.st").write_bytes(image)
