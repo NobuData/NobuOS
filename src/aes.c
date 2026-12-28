@@ -11,7 +11,8 @@
  */
 #include "boot.h"
 #include "../programs/page.h"
-#include "../programs/vdi.h"
+#include "../programs/objects.h"
+#include "aes.h"
 
 /* A program that has called appl_init.  gem.s knows the first two. */
 struct process {
@@ -44,9 +45,6 @@ extern const short pointers[8][37];
 extern void aes_switch(struct process *from, struct process *to);
 extern u32 aes_first_stack(u32 *top, const struct page *page);
 extern void aes_rest(void);
-extern void aes_pointer(const short *form);
-extern void aes_hide(void);
-extern void aes_show(int count);
 
 static struct process processes[PROCESSES], *now;
 static u16 station;                         /* the AES's own workstation */
@@ -207,7 +205,7 @@ static short appl_init(short *global)
             extern struct page root_page;
 
             run = &root_page;               /* it belongs to the ROM */
-            station = open_vdi(100);
+            station = open_station();
             run = user;
         }
         p = enter(run, 0);
@@ -467,7 +465,7 @@ void aes_call(const struct aes_block *b)
         return;
     }
     if (call == 77) {                       /* asked before appl_init, too */
-        u16 line = v_mono ? 16 : 8;
+        u16 line = line_height();
 
         if (!station)
             appl_init(b->global);
@@ -560,6 +558,53 @@ void aes_call(const struct aes_block *b)
         w.y = mouse_x[1];
         w.state_then = buttons;
         goto mouse;
+    case 40:
+        out[0] = objc_add(b->from[0], in[0], in[1]);
+        break;
+    case 41:
+        out[0] = objc_delete(b->from[0], in[0]);
+        break;
+    case 42:
+        set_clip(in[2], in[3], in[4], in[5]);
+        objc_draw(b->from[0], in[0], in[1]);
+        out[0] = 1;
+        break;
+    case 43:
+        out[0] = objc_find(b->from[0], in[0], in[1], in[2], in[3]);
+        break;
+    case 44:
+        objc_offset(b->from[0], in[0], &out[1], &out[2]);
+        out[0] = 1;
+        break;
+    case 45:
+        out[0] = objc_order(b->from[0], in[0], in[1]);
+        break;
+    case 46:                                /* objc_edit */
+        set_clip(0, 0, 640, 400);
+        out[1] = in[2];
+        out[0] = objc_edit(b->from[0], in[0], in[1], &out[1], in[3]);
+        break;
+    case 47:                                /* objc_change */
+        set_clip(in[2], in[3], in[4], in[5]);
+        objc_change(b->from[0], in[0], in[6], in[7]);
+        out[0] = 1;
+        break;
+    case 110:
+        out[0] = rsrc_load(b->from[0], b->global);
+        break;
+    case 111:
+        out[0] = rsrc_free(b->global);
+        break;
+    case 112:
+        out[0] = rsrc_gaddr(b->global, in[0], in[1], &b->to[0]);
+        break;
+    case 113:
+        out[0] = rsrc_saddr(b->global, in[0], in[1], b->from[0]);
+        break;
+    case 114:
+        rsrc_obfix(b->from[0], in[0]);
+        out[0] = 1;
+        break;
     default:
         out[0] = 0;
         note_call(call);

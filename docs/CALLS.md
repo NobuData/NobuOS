@@ -139,8 +139,8 @@ a program hides the pointer before it draws where the pointer may be.
 
 ## AES
 
-Trap 2 with d0 = 200 and the parameter block in d1. The AES is only beginning: there are
-no objects, menus, dialogs or windows yet. Calls that are missing return 0.
+Trap 2 with d0 = 200 and the parameter block in d1. The AES has events and
+objects, but no menus, dialogs or windows yet. Calls that are missing return 0.
 
 | Number | Call | Notes |
 |---|---|---|
@@ -149,9 +149,16 @@ no objects, menus, dialogs or windows yet. Calls that are missing return 0.
 | 13 | appl_find | by the name of the program file |
 | 20 to 25 | evnt_keybd, evnt_button, evnt_mouse, evnt_mesag, evnt_timer, evnt_multi | |
 | 26 | evnt_dclick | 175 to 450 milliseconds |
+| 40, 41, 45 | objc_add, objc_delete, objc_order | |
+| 42, 43 | objc_draw, objc_find | |
+| 44, 47 | objc_offset, objc_change | |
+| 46 | objc_edit | typing puts letters in; Delete, Backspace, Esc and the arrows work |
 | 77 | graf_handle | |
 | 78 | graf_mouse | eight shapes, drawn for NobuOS, or the program's own |
 | 79 | graf_mkstate | |
+| 110, 111 | rsrc_load, rsrc_free | the memory belongs to the program |
+| 112, 113 | rsrc_gaddr, rsrc_saddr | |
+| 114 | rsrc_obfix | |
 
 Up to eight programs share the machine and take turns while they wait. When nobody has
 anything to do, the processor stops until the next interrupt, 5 milliseconds at most.
@@ -163,6 +170,40 @@ once. If it waits for two, a single click is reported after the time for a doubl
 As on TOS, a button that is still held counts again: wait until it is let go.
 
 d0 = 201 lets the other programs go on without waiting for anything.
+
+### Objects
+
+Every type from G_BOX (20) to G_CICON (33) is drawn, with all six states. Rectangles
+and text that is all visible go straight to the Blitter routines; the VDI does the rest,
+called without a trap. Places, sizes, colors and borders are as published. The
+look differs from TOS where that leaves room:
+
+- A selected button, string or title is filled with one color: blue in low resolution,
+  black in the others. Its text is white. Other selected objects are inverted.
+- A checked object has a tick at its left edge.
+- A disabled object loses every second pixel.
+- Small text (font 5) is 6 x 6 pixels, and 8 x 8 in high resolution.
+
+Color icons use the picture made for the number of planes on the screen. If there is none,
+the black and white one is drawn. A selected icon uses its own selected picture if it has
+one, otherwise every second pixel turns black.
+
+Time to draw, on an 8 MHz STE in Hatari:
+
+| `programs/show.c` | Low | High |
+|---|---|---|
+| panel, 288 pixels wide, 22 objects | 53 ms | 44 ms |
+| dock with two icons | 7.3 ms | 5.9 ms |
+
+An object that is drawn by the program (G_USERDEF) runs its code in supervisor mode, inside
+the call.
+
+### Resource files
+
+The published format, and its extension for color icons. Coordinates in letters become
+pixels when the file is loaded, and the pictures of color icons are put into the order of
+the screen. Files whose tables point outside the file are refused. `tools/mkrsc.py` makes
+such files. Files made by other resource editors have not been tried yet.
 
 ## Memory and programs
 

@@ -10,7 +10,7 @@ See NOTICE for where the glyphs come from.
 import pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
 out = []
-for name, height in (("font8x8", 8), ("font8x16", 16)):
+for name, height in (("font6x6", 6), ("font8x8", 8), ("font8x16", 16)):
     out.append(f"{name}:")
     for line in (root / f"tools/{name}.txt").read_text().splitlines():
         row = line.split("|")[0].split()

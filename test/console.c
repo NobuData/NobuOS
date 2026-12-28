@@ -280,7 +280,7 @@ static void flush(void)
 
 extern void on_packet(void);
 extern const u8 *last_packet;
-__asm__(".text\non_packet: move.l a0,last_packet\n\taddq.w #1,packets_seen\n\trts\n"
+__asm__(".text\n.globl on_packet\non_packet: move.l a0,last_packet\n\taddq.w #1,packets_seen\n\trts\n"
         ".comm last_packet,4\n.comm packets_seen,2\n");
 extern volatile u16 packets_seen;
 

@@ -135,7 +135,7 @@ static int finding(void)
     ok &= Fsnext() == -49;
     ok &= count("\\*.*", 0) == 10 && count("*.TXT", 0) == 2 && count("*.TXT", 2) == 3;
     ok &= count("\\*.*", 0x16) == 12 && count("\\FOLDER\\NAME?5.DAT", 0) == 4;
-    ok &= count("\\FOLDER\\*.*", 0) == 40 && count("\\FOLDER\\*.*", 0x10) == 43;
+    ok &= count("\\FOLDER\\*.*", 0) == 41 && count("\\FOLDER\\*.*", 0x10) == 44;
     ok &= Fsfirst("\\*.*", 8) == 0 && equal(dta.name, "NOBUOS T.EST") && Fsnext() == -49;
     ok &= Fsfirst("\\GONE.TXT", 0x17) == -33 && Fsfirst("\\FOLDER\\X\\*.*", 0) == -34 && Fsfirst("Q:\\*.*", 0) == -46;
     return ok;

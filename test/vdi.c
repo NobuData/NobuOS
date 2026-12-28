@@ -13,13 +13,13 @@
 
 extern u16 unimplemented[3];
 
-static u16 rez, planes;
-static short clip[4];                   /* what is allowed to change */
+u16 rez, planes;
+short clip[4];                   /* what is allowed to change */
 static const u8 pen16[] = { 0, 15, 1, 2, 4, 6, 3, 5, 7, 8, 9, 10, 12, 14, 11, 13 };
 static const u8 pen4[] = { 0, 3, 1, 2 };
 
 /* The hardware color of a pen; pens there are not act as 1. */
-static u16 color_of(u16 pen)
+u16 color_of(u16 pen)
 {
     if (rez == 0)
         return pen16[pen < 16 ? pen : 1];
@@ -37,7 +37,7 @@ static u16 *word_at(u32 base, u16 x, u16 y)
 }
 
 /* What the writing modes mean, one pixel at a time. */
-static void pixel(short x, short y, int on, u16 mode, u16 color, u16 back)
+void pixel(short x, short y, int on, u16 mode, u16 color, u16 back)
 {
     u16 *w, bit = 0x8000 >> (x & 15);
 
@@ -177,7 +177,7 @@ static int texts(u16 cases)
  * The pixels nearest to the line, worked out from its left or upper end, and
  * drawn starting with dash `at`.  Returns the dash after it.
  */
-static u16 slow_line(const short *p, u16 dashes, u16 at, u16 mode, u16 color, int open)
+u16 slow_line(const short *p, u16 dashes, u16 at, u16 mode, u16 color, int open)
 {
     long dx = (long)p[2] - p[0], dy = (long)p[3] - p[1];
     u16 across = dx < 0 ? -dx : dx, down = dy < 0 ? -dy : dy, steep = down > across;
@@ -358,7 +358,7 @@ static int pointer(void)
 /* The three vectors.  The motion one sends the pointer to column 40. */
 extern void button_hook(void), motion_hook(void), cursor_hook(void);
 extern volatile u16 hook_buttons, hook_x, hook_y, hook_draws;
-__asm__(".text\nbutton_hook: move.w d0,hook_buttons\n\trts\n"
+__asm__(".text\n.globl button_hook,motion_hook,cursor_hook\nbutton_hook: move.w d0,hook_buttons\n\trts\n"
         "motion_hook: move.w d0,hook_x\n\tmoveq #40,d0\n\trts\n"
         "cursor_hook: move.w d1,hook_y\n\taddq.w #1,hook_draws\n\trts\n"
         ".comm hook_buttons,2\n.comm hook_x,2\n.comm hook_y,2\n.comm hook_draws,2\n");

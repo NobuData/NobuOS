@@ -9,12 +9,31 @@ Everything a used disk has: files in many pieces, folders over several clusters,
 deleted entries, long names, a label, and a damaged program.
 """
 import pathlib, sys
+import mkrsc
 from mkdisk import Disk, entry
 
 
 def pattern(n, seed):
     """The same bytes as pattern() in test/files.c"""
     return bytes((i * 7 + (i >> 8) * 13 + seed) & 255 for i in range(n))
+
+
+def resource():
+    """A resource file with everything one can hold, for test/trees.c"""
+    r = mkrsc.Resource()
+    drawn = lambda test, other: ["".join("K" if test(x, y) else other(x, y) for x in range(32)) for y in range(16)]
+    r.tree(mkrsc.BOX, 2, 1, 80, 10, 0x00011100)
+    r.add(0, mkrsc.FBOXTEXT, 1, 2, 10, 1, r.info("12", "No. ____", "9", 4), mkrsc.EDITABLE, dx=3, dy=-4, dh=1)
+    r.add(0, mkrsc.BUTTON, 0, 0, 1, 1, ("s", r.string("A button")), dw=-1)
+    r.add(0, mkrsc.ICON, 1, 1, 4, 3, r.icon(drawn(lambda x, y: x == y, lambda x, y: "W" if x > y else "."), "OLD"))
+    r.add(0, mkrsc.IMAGE, 6, 1, 4, 2, r.image(drawn(lambda x, y: x + y == 20, lambda x, y: ".")), mkrsc.LASTOB)
+    # pixel x, y has the value x + y
+    light = [[(x + y) & 15 for x in range(32)] for y in range(16)]
+    dark = [[15 - v for v in row] for row in light]
+    r.tree(mkrsc.CICON, 0, 0, 4, 2, r.color_icon(light, "TEST", (0, 16, 32, 8), dark), mkrsc.LASTOB)
+    r.free = [r.string("A free string"), r.string("The second")]
+    r.free_images = [0]
+    return r.file()
 
 
 d = Disk()
@@ -48,6 +67,7 @@ large = (b"\x60\x1a" + (20000).to_bytes(4, "big") + bytes(4) + (1000).to_bytes(4
          b"".join(i.to_bytes(4, "big") for i in range(5000)) + places[0].to_bytes(4, "big") + gaps + b"\0")
 d.file(r, "LARGE.PRG", large, step=2)
 d.file(r, "NOPRG.PRG", b"This is only text, much longer than a header.")
+d.file(inside, "TEST.RSC", resource())
 pathlib.Path(sys.argv[1]).write_bytes(d.image())
 
 d = Disk(serial=0x654321)

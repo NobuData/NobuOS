@@ -23,6 +23,8 @@ static u32 noise;
 /* The next 16 random bits */
 u16 rnd(void)
 {
+    if (!noise)
+        noise = 0x1D872B41;                 /* 0 would stay 0 */
     noise ^= noise << 13;
     noise ^= noise >> 17;
     noise ^= noise << 5;

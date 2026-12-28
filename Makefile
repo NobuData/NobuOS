@@ -28,8 +28,8 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o hard.o cache.o files.o clock.o gem.o aes.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o hard.o cache.o files.o clock.o gem.o aes.o objects.o resources.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf $(if $(TESTS),$(B)/test.st)
@@ -48,6 +48,10 @@ $(B)/nobuos.elf: $(OBJS) src/rom.ld
 	$(CC) $(CFLAGS) -save-temps=obj -nostdlib -static -Wl,--build-id=none,-z,noexecstack -T src/rom.ld -o $@ $(OBJS)
 	@ls $@.ltrans*.s >/dev/null && ! grep -nE $(ODD) $@.ltrans*.s || \
 	    { rm -f $@; echo "word access at an odd address, or no compiler output to check"; exit 1; }
+	@# A static C function with the name of an assembly routine would silently take its calls.
+	@$(CROSS)nm -g --defined-only $(filter $(patsubst src/%.s,$(B)/%.o,$(wildcard src/*.s)),$(OBJS)) | awk '$$2 ~ /[TtBbCc]/ {print $$3}' | sort -u > $@.names
+	@! sed -nE 's/^([A-Za-z_][A-Za-z_0-9]*):.*/\1/p' $@.ltrans*.s | sort -u | comm -12 - $@.names | grep . || \
+	    { rm -f $@; echo "the names above exist twice, in C and in assembly"; exit 1; }
 
 $(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
 	$(CC) $(AFLAGS) $(ADEFS) -c $< -o $@
@@ -88,6 +92,9 @@ $(B)/programs-test.o: test/programs.c test/trap.h src/boot.h | $(B)
 $(B)/vdi-test.o: test/vdi.c test/draw.h programs/vdi.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(B)/trees-test.o: test/trees.c test/draw.h programs/objects.h programs/aes.h test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(B)/events-test.o: test/events.c programs/aes.h programs/page.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -95,7 +102,7 @@ $(B)/files-test.o: test/files.c test/child.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The disk the file tests read
-$(B)/test.st: tools/testdisk.py tools/mkdisk.py tools/mkhard.py $(B)/child.prg
+$(B)/test.st: tools/testdisk.py tools/mkrsc.py tools/icons.txt tools/mkdisk.py tools/mkhard.py $(B)/child.prg
 	python3 tools/testdisk.py $@ $(B)/child.prg
 	python3 tools/mkhard.py $@.h0 $@.h1
 
@@ -107,15 +114,19 @@ PROGRAM ?= welcome
 $(B)/programs.o: $(B)/$(PROGRAM).prg | $(B)
 	printf '.section .rodata\n.globl welcome\n.balign 4\nwelcome: .incbin "$<"\n' | $(CROSS)as -m68000 - -o $@
 
+# What programs/show.c loads
+$(B)/%.rsc: tools/mkrsc.py tools/icons.txt | $(B)
+	python3 tools/mkrsc.py $@
+
 vpath %.c programs test
-$(B)/%.prg: %.c programs/start.s programs/vdi.h programs/aes.h programs/page.h test/trap.h tools/mkprg.py | $(B)
+$(B)/%.prg: %.c programs/start.s programs/vdi.h programs/aes.h programs/objects.h programs/page.h test/trap.h tools/mkprg.py | $(B)
 	$(CC) $(AFLAGS) -c programs/start.s -o $(B)/start-prg.o
 	$(CC) $(filter-out -flto,$(CFLAGS)) -fno-reorder-functions -S $< -o $(B)/$*-prg.s
 	@! grep -nE $(ODD) $(B)/$*-prg.s || { echo "$<: word access at an odd address"; exit 1; }
 	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*-prg.s -o $(B)/$*-prg.o
 	python3 tools/mkprg.py $(CROSS) $@ $(B)/start-prg.o $(B)/$*-prg.o
 
-build/tables.inc: tools/mktables.py tools/mouse.txt tools/font8x8.txt tools/font8x16.txt
+build/tables.inc: tools/mktables.py tools/mouse.txt tools/font6x6.txt tools/font8x8.txt tools/font8x16.txt
 	python3 $<
 
 $(B):
