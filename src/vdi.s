@@ -84,11 +84,11 @@ vdi_keep:
         rts
 
 | ------------------------------------------------------------------ entry ---
-| Trap 2.  d0 = 115 and d1 = parameter block for the VDI.  The AES and the
-| questions about GDOS come here too: d0 stays as it is for those, which is how
-| a program learns that there is none.
+| Trap 2.  d0 = 115 and d1 = parameter block for the VDI; 200 for the AES, see gem.s.
+| Questions about GDOS come here too: d0 stays as it is for those, which is how a
+| program learns that there is none.
 gem:    cmpi.w  #115,d0
-        bne     no_aes
+        bne     no_vdi_call
         movem.l d1-d7/a0-a6,-(sp)
         move.l  d1,a0
         movem.l (a0),a2-a6
@@ -126,7 +126,12 @@ no_vdi: move.w  (a2),d0
 missing:
         moveq   #2,d1
         bra     note
-no_aes: movem.l d0-d1/a0,-(sp)
+no_vdi_call:
+        cmpi.w  #200,d0
+        beq     aes_trap
+        cmpi.w  #201,d0
+        beq     aes_trap
+        movem.l d0-d1/a0,-(sp)
         moveq   #2,d1
         bsr     note
         movem.l (sp)+,d0-d1/a0

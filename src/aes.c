@@ -1,0 +1,573 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The NobuOS Authors */
+/*
+ * NobuOS - AES: programs, messages and events.
+ *
+ * A program that waits asks again and again whether something came for it, and lets the
+ * others do the same in between.  When nobody has anything to do, the processor stops
+ * until the next interrupt.
+ *
+ * Written from the published AES documentation.
+ */
+#include "boot.h"
+#include "../programs/page.h"
+#include "../programs/vdi.h"
+
+/* A program that has called appl_init.  gem.s knows the first two. */
+struct process {
+    u32 stack;
+    const struct page *page;                /* 0: free */
+    u16 accessory;
+    char name[8];
+    u16 first, waiting;                     /* bytes in the pipe */
+    u8 pipe[256];
+};
+
+/* Written by the mouse interrupt; see aes_button in gem.s. */
+struct button_event {
+    u16 state;
+    short x, y;
+    u16 unused;
+    u32 time;
+};
+
+enum { PROCESSES = 8, PIPE = 256, EVENTS = 32 };
+enum { KEY = 1, BUTTON = 2, MOUSE1 = 4, MOUSE2 = 8, MESSAGE = 0x10, TIMER = 0x20 };
+
+extern const struct page *run;              /* the program GEMDOS works for */
+extern u16 buttons;
+extern short mouse_x[2];                    /* and y */
+extern volatile struct button_event button_events[EVENTS];
+extern volatile u16 buttons_in, buttons_out; /* in bytes */
+extern const short pointers[8][37];
+
+extern void aes_switch(struct process *from, struct process *to);
+extern u32 aes_first_stack(u32 *top, const struct page *page);
+extern void aes_rest(void);
+extern void aes_pointer(const short *form);
+extern void aes_hide(void);
+extern void aes_show(int count);
+
+static struct process processes[PROCESSES], *now;
+static u16 station;                         /* the AES's own workstation */
+static u16 seen;                            /* buttons, as far as programs were told */
+static u16 double_click;                    /* speed, 0 to 4 */
+static u16 idle;                            /* programs in a row that had nothing to do */
+
+/* What a program waits for */
+struct wait {
+    u16 what;
+    u16 clicks, mask, state;
+    struct { u16 leave; short x, y, w, h; } area[2];
+    u32 until;
+    void *message;
+    /* answers */
+    u16 key, clicked, state_then;
+    short x, y;
+};
+
+static u32 clock_now_200(void)
+{
+    return REG32(0x4BA);
+}
+
+/* ---------------------------------------------------------------- programs --- */
+
+/* void aes_init(void): nobody is there yet. */
+void aes_init(void)
+{
+    for (u16 i = 0; i < PROCESSES; i++)
+        processes[i].page = 0;
+    now = 0;
+    station = 0;
+    double_click = 3;
+    seen = idle = 0;
+    buttons_in = buttons_out = 0;
+}
+
+static struct process *process_of(const struct page *page)
+{
+    for (struct process *p = processes; p < processes + PROCESSES; p++)
+        if (p->page == page)
+            return p;
+    return 0;
+}
+
+static short number_of(const struct process *p)
+{
+    short n = 0;
+
+    while (p != &processes[n])
+        n++;
+    return n;
+}
+
+static struct process *by_number(short n)
+{
+    return n >= 0 && n < PROCESSES && processes[n].page ? &processes[n] : 0;
+}
+
+/* The one that gets keys and clicks: the last that is no accessory */
+static struct process *front(void)
+{
+    struct process *found = 0;
+
+    for (struct process *p = processes; p < processes + PROCESSES; p++)
+        if (p->page && (!found || !p->accessory))
+            found = p;
+    return found;
+}
+
+static struct process *enter(const struct page *page, u16 accessory)
+{
+    struct process *p = process_of(0);
+
+    if (!p)
+        return 0;
+    p->page = page;
+    p->accessory = accessory;
+    p->first = p->waiting = 0;
+    for (u16 i = 0; i < 8; i++)
+        p->name[i] = page->more[0x30 + i] ? page->more[0x30 + i] : ' ';
+    return p;
+}
+
+static void to_front(void)
+{
+    seen = buttons;
+    buttons_out = buttons_in;
+    aes_pointer(pointers[0]);
+    aes_show(0);
+}
+
+/* Start a loaded program beside the one that runs now; it gets its first turn when that
+   one waits.  `top` is the end of at least 2 KB for its supervisor stack.  -> its number */
+short aes_start(const struct page *page, u32 *top)
+{
+    struct process *p = enter(page, 1);
+
+    if (!p)
+        return -1;
+    p->stack = aes_first_stack(top, page);
+    return number_of(p);
+}
+
+/* A program ends, or has called appl_exit. */
+void aes_end(const struct page *page)
+{
+    struct process *p = process_of(page);
+
+    if (!p || !page)
+        return;
+    p->page = 0;
+    if (p == now)
+        now = 0;
+    if (!p->accessory) {
+        if (front() && !front()->accessory)
+            to_front();
+        else
+            aes_hide();
+    }
+}
+
+/* Let the others go on.  Comes back when it is this program's turn again. */
+void aes_yield(void)
+{
+    struct process *p = now, *next = now;
+    u16 others = 0;
+
+    if (!p) {
+        aes_rest();
+        return;
+    }
+    for (struct process *q = processes; q < processes + PROCESSES; q++)
+        others += q->page != 0;
+    if (++idle >= others) {
+        idle = 0;
+        aes_rest();
+    }
+    do {
+        if (++next == processes + PROCESSES)
+            next = processes;
+        /* a program that waits for a program it has started cannot go on */
+    } while (!next->page || (next != p && !next->accessory && next != front()));
+    if (next != p) {
+        now = next;
+        aes_switch(p, next);
+    }
+}
+
+static short appl_init(short *global)
+{
+    struct process *p = process_of(run);
+
+    if (!p) {
+        if (!station) {
+            const struct page *user = run;
+            extern struct page root_page;
+
+            run = &root_page;               /* it belongs to the ROM */
+            station = open_vdi(100);
+            run = user;
+        }
+        p = enter(run, 0);
+        if (!p)
+            return -1;
+        to_front();
+    }
+    now = p;
+    global[0] = 0x0320;                     /* the AES whose calls these are */
+    global[1] = PROCESSES;
+    global[2] = number_of(p);
+    return global[2];
+}
+
+static short appl_find(const char *name)
+{
+    for (u16 n = 0; n < PROCESSES; n++) {
+        u16 i = 0;
+
+        if (!processes[n].page)
+            continue;
+        while (i < 8 && (name[i] ? name[i] : ' ') == processes[n].name[i] && name[i])
+            i++;
+        while (i < 8 && !name[i] && processes[n].name[i] == ' ')
+            return n;
+        if (i == 8)
+            return n;
+    }
+    return -1;
+}
+
+/* ---------------------------------------------------------------- messages --- */
+
+/* Take n bytes out of this program's pipe if they are all there. */
+static int take(u8 *to, u16 n)
+{
+    struct process *p = now;
+
+    if (p->waiting < n)
+        return 0;
+    p->waiting -= n;
+    while (n--) {
+        *to++ = p->pipe[p->first];
+        p->first = (p->first + 1) & (PIPE - 1);
+    }
+    return 1;
+}
+
+static short appl_read(short id, u16 n, u8 *to)
+{
+    if (by_number(id) != now || n > PIPE)
+        return 0;
+    while (!take(to, n))
+        aes_yield();
+    return 1;
+}
+
+/* Waits if the other has not read enough yet.  -> 0 if there is no such program */
+static short appl_write(short id, u16 n, const u8 *from)
+{
+    struct process *p = by_number(id);
+
+    if (!p || n > PIPE)
+        return 0;
+    while (PIPE - p->waiting < n) {
+        if (p == now)
+            return 0;                       /* nobody would ever make room */
+        aes_yield();
+        if (p != by_number(id))
+            return 0;
+    }
+    for (u16 at = p->first + p->waiting; n--; at++, p->waiting++)
+        p->pipe[at & (PIPE - 1)] = *from++;
+    idle = 0;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ events --- */
+
+static u16 key_waits(void)
+{
+    register long d0 __asm__("d0");
+
+    __asm__ volatile("move.w #11,-(sp)\n\ttrap #1\n\taddq.l #2,sp" : "=d"(d0) : : "d1", "d2", "a0", "a1", "a2", "cc", "memory");
+    return d0;
+}
+
+static u16 key(void)
+{
+    register long d0 __asm__("d0");
+
+    __asm__ volatile("move.w #7,-(sp)\n\ttrap #1\n\taddq.l #2,sp" : "=d"(d0) : : "d1", "d2", "a0", "a1", "a2", "cc", "memory");
+    return (u16)(d0 >> 8 & 0xFF00) | (u8)d0;
+}
+
+static u16 shift_keys(void)
+{
+    extern u8 shifts[2];
+
+    return shifts[0] & 15;
+}
+
+/*
+ * Did the button do what the program waits for?  Clicks are looked at in the order they
+ * happened, however late the program asks.  For a double click it takes a moment to be
+ * sure that there is no second one.
+ */
+static int button_ready(struct wait *w)
+{
+    static const u8 patience[] = { 90, 70, 55, 45, 35 };    /* in 5 ms */
+    u16 want = w->clicks & 0xFF, other = w->clicks & 0x100, target = w->state & w->mask;
+    u16 at = buttons_out, end = buttons_in, state = seen, count = 0, keep = at;
+    u32 limit = 0;
+
+#define FITS(s) ((((s) & w->mask) == target) != (other != 0))
+#define NEXT(i) ((i) + sizeof(struct button_event) == sizeof button_events ? 0 : (i) + sizeof(struct button_event))
+#define EVENT_AT(i) ((volatile struct button_event *)((volatile u8 *)button_events + (i)))
+    w->x = mouse_x[0];
+    w->y = mouse_x[1];
+    /* it is so already; but a button seen down may have been let go since */
+    if (FITS(state) && (at == end || (!target && !other))) {
+        w->clicked = 1;
+        w->state_then = state;
+        return 1;
+    }
+    for (; at != end; at = NEXT(at)) {
+        const volatile struct button_event *e = EVENT_AT(at);
+        int before = FITS(state);
+
+        if (count && e->time >= limit)
+            break;
+        state = e->state;
+        keep = NEXT(at);
+        if (!FITS(state) || before)
+            continue;
+        if (!count++) {
+            limit = e->time + patience[double_click];
+            w->x = e->x;
+            w->y = e->y;
+        }
+        if (count >= want || !target || other)
+            goto done;
+    }
+    if (!count) {
+        buttons_out = keep;                 /* nothing in it for anybody */
+        seen = state;
+        return 0;
+    }
+    if (at == end && clock_now_200() < limit)
+        return 0;                           /* there may be more to come */
+done:
+    buttons_out = keep;
+    seen = state;
+    w->clicked = count;
+    w->state_then = state;
+    return 1;
+}
+
+static int area_ready(const struct wait *w, u16 i)
+{
+    short x = mouse_x[0] - w->area[i].x, y = mouse_x[1] - w->area[i].y;
+    int inside = x >= 0 && x < w->area[i].w && y >= 0 && y < w->area[i].h;
+
+    return inside != (w->area[i].leave != 0);
+}
+
+/* Wait until at least one of the things happens.  -> which ones did */
+static u16 wait_for(struct wait *w)
+{
+    for (;;) {
+        u16 came = 0;
+
+        if (now == front()) {
+            if (w->what & KEY && key_waits()) {
+                w->key = key();
+                came |= KEY;
+            }
+            if (w->what & BUTTON && button_ready(w))
+                came |= BUTTON;
+        }
+        if (w->what & MOUSE1 && area_ready(w, 0))
+            came |= MOUSE1;
+        if (w->what & MOUSE2 && area_ready(w, 1))
+            came |= MOUSE2;
+        if (w->what & MESSAGE && take(w->message, 16))
+            came |= MESSAGE;
+        if (w->what & TIMER && (long)(clock_now_200() - w->until) >= 0)
+            came |= TIMER;
+        if (came || !w->what) {
+            if (!(came & BUTTON)) {
+                w->x = mouse_x[0];
+                w->y = mouse_x[1];
+                w->state_then = buttons;
+                w->clicked = 0;
+            }
+            idle = 0;
+            return came;
+        }
+        aes_yield();
+    }
+}
+
+/* Milliseconds from now on, as a time of the 200 Hz clock */
+static u32 after(u16 low, u16 high)
+{
+    u32 rest;
+    u16 above = high / 5;
+
+    rest = (u32)(u16)(high - above * 5) << 16 | low;
+    /* no 32-bit division without libgcc: the quotient of this one fits a word */
+    __asm__("divu.w #5,%0" : "+d"(rest) : : "cc");
+    return clock_now_200() + ((u32)above << 16 | (u16)rest) + ((rest >> 16) != 0);
+}
+
+static void set_area(struct wait *w, u16 i, const short *in)
+{
+    w->area[i].leave = in[0];
+    w->area[i].x = in[1];
+    w->area[i].y = in[2];
+    w->area[i].w = in[3];
+    w->area[i].h = in[4];
+}
+
+/* ------------------------------------------------------------------- mouse --- */
+
+static short graf_mouse(u16 shape, const short *form)
+{
+    if (shape < 8)
+        aes_pointer(pointers[shape]);
+    else if (shape == 255)
+        aes_pointer(form);
+    else if (shape == 256)
+        aes_hide();
+    else if (shape == 257)
+        aes_show(1);
+    else
+        return 0;
+    return 1;
+}
+
+/* ------------------------------------------------------------------- calls --- */
+
+struct aes_block {
+    short *control, *global, *in, *out;
+    void **from, **to;
+};
+
+/* From trap 2: control[0] says which call.  The answers go to out. */
+void aes_call(const struct aes_block *b)
+{
+    short *in = b->in, *out = b->out;
+    u16 call = b->control[0];
+    struct wait w;
+
+    if (call == 10) {
+        out[0] = appl_init(b->global);
+        return;
+    }
+    if (call == 77) {                       /* asked before appl_init, too */
+        u16 line = v_mono ? 16 : 8;
+
+        if (!station)
+            appl_init(b->global);
+        out[0] = station;
+        out[1] = 8;
+        out[2] = line;
+        out[3] = out[4] = line + 3;
+        return;
+    }
+    if (!now || now->page != run)
+        now = process_of(run);
+    if (!now) {                             /* without appl_init there is nobody to wait */
+        out[0] = 0;
+        return;
+    }
+    w.what = 0;
+    switch (call) {
+    case 11:
+        out[0] = appl_read(in[0], in[1], b->from[0]);
+        break;
+    case 12:
+        out[0] = appl_write(in[0], in[1], b->from[0]);
+        break;
+    case 13:
+        out[0] = appl_find(b->from[0]);
+        break;
+    case 19:
+        aes_end(run);
+        out[0] = 1;
+        break;
+    case 20:                                /* evnt_keybd */
+        w.what = KEY;
+        wait_for(&w);
+        out[0] = w.key;
+        break;
+    case 21:                                /* evnt_button */
+        w.what = BUTTON;
+        w.clicks = in[0];
+        w.mask = in[1];
+        w.state = in[2];
+        wait_for(&w);
+        out[0] = w.clicked;
+        goto mouse;
+    case 22:                                /* evnt_mouse */
+        w.what = MOUSE1;
+        set_area(&w, 0, in);
+        wait_for(&w);
+        out[0] = 1;
+        goto mouse;
+    case 23:                                /* evnt_mesag */
+        w.what = MESSAGE;
+        w.message = b->from[0];
+        wait_for(&w);
+        out[0] = 1;
+        break;
+    case 24:                                /* evnt_timer */
+        w.what = TIMER;
+        w.until = after(in[0], in[1]);
+        aes_yield();                        /* even if there is nothing to wait for */
+        wait_for(&w);
+        out[0] = 1;
+        break;
+    case 25:                                /* evnt_multi */
+        w.what = in[0] & 0x3F;
+        w.clicks = in[1];
+        w.mask = in[2];
+        w.state = in[3];
+        set_area(&w, 0, in + 4);
+        set_area(&w, 1, in + 9);
+        w.message = b->from[0];
+        w.until = after(in[14], in[15]);
+        w.key = 0;
+        if (w.what & TIMER && !in[14] && !in[15])
+            aes_yield();
+        out[0] = wait_for(&w);
+        out[5] = w.key;
+        out[6] = w.clicked;
+        goto mouse;
+    case 26:                                /* evnt_dclick */
+        if (in[1] && (u16)in[0] < 5)
+            double_click = in[0];
+        out[0] = double_click;
+        break;
+    case 78:
+        out[0] = graf_mouse(in[0], b->from[0]);
+        break;
+    case 79:                                /* graf_mkstate */
+        out[0] = 1;
+        w.x = mouse_x[0];
+        w.y = mouse_x[1];
+        w.state_then = buttons;
+        goto mouse;
+    default:
+        out[0] = 0;
+        note_call(call);
+    }
+    return;
+mouse:
+    out[1] = w.x;
+    out[2] = w.y;
+    out[3] = w.state_then;
+    out[4] = shift_keys();
+}

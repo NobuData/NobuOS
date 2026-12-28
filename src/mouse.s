@@ -11,6 +11,7 @@
         .include "src/hw.inc"
         .text
         .globl  mouse_open,mouse_close,mouse_tick,mouse_release
+        .globl  mouse_x,buttons
         .globl  v_show_c,v_hide_c,vq_mouse,vsc_form,vex_butv,vex_motv,vex_curv,vex_timv,vq_key_s
 
 | void mouse_open(void)                     the first workstation opens
@@ -89,6 +90,7 @@ packet: movem.l d3-d4/a4,-(sp)
         move.l  on_button,a1
         jsr     (a1)                        | may change what is seen
         move.w  d0,buttons
+        bsr     aes_button
 1:      move.b  (a4)+,d3
         ext.w   d3
         move.b  (a4),d4

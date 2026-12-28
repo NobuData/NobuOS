@@ -27,6 +27,7 @@
         .equ    P_STDFH,    0x30            | 6 bytes: where the standard handles lead
         .equ    P_CURDRV,   0x37
         .equ    P_FOLDERS,  0x40            | 16 words, one for each drive
+        .equ    P_NAME,     0x60            | reserved area: 8 letters of the file name
         .equ    P_SAVED,    0x7C            | reserved area: the parent's stack
         .equ    P_CMDLIN,   0x80
         .equ    PAGE,       0x100
@@ -176,6 +177,9 @@ finish: lea     root_page,a0
         move.l  run,a3
         move.l  a3,d0
         bsr     files_end
+        move.l  a3,-(sp)
+        jsr     aes_end
+        addq.l  #4,sp
         move.l  a3,d0
         bsr     mem_release
         move.l  a3,d0
@@ -400,6 +404,8 @@ load_file:
         tst.l   d0
         bmi     8f
         move.l  d0,a4                       | a4 = base page
+        move.l  pattern,P_NAME(a4)          | what file_open looked for
+        move.l  pattern+4,P_NAME+4(a4)
         lea     header,a3
         bsr     layout
         bmi     8f

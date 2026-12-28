@@ -82,6 +82,7 @@ void system_init(void)
     clock_init();
     files_init();
     vdi_init();
+    aes_init();
 
     n = cookie(n, 0x5F435055, cpu);                             /* _CPU */
     n = cookie(n, 0x5F56444F, ste ? 0x10000 : 0);               /* _VDO */

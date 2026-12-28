@@ -19,6 +19,9 @@ enum { C_BG, C_TEXT, C_DIM, C_PCB, C_CHIP, C_PASS, C_FAIL, C_PIN, C_WRITE, C_MAR
 extern u32 v_bank[2];
 extern u8 v_warm, v_conf, v_mono;
 
+struct page;
+struct aes_block;
+
 /* Assembly */
 extern int probe_byte(volatile u8 *address);
 extern int cpu_type(void);
@@ -34,6 +37,12 @@ extern void console_init(void);
 extern void mem_init(void);
 extern void process_init(void);
 extern void vdi_init(void);
+extern void aes_init(void);
+extern void aes_call(const struct aes_block *b);
+extern void aes_yield(void);
+extern void aes_end(const struct page *page);
+extern short aes_start(const struct page *page, u32 *top);
+extern void note_call(int call);
 extern void floppy_vectors(void);
 extern void floppy_init(void);
 extern void hard_init(void);
@@ -82,6 +91,7 @@ extern void test_memory(void);
 extern void test_programs(void);
 extern void test_vdi(void);
 extern void test_files(void);
+extern void test_aes(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

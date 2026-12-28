@@ -7,6 +7,7 @@
 #include "trap.h"
 #include "child.h"
 #include "../programs/vdi.h"
+#include "../programs/aes.h"
 
 static const char *const words[] = { "relocated", "pointers" };     /* need fixing up */
 static long nothing[400];
@@ -115,6 +116,14 @@ long main(const struct page *page)
     case 'k':                               /* write, and forget to close it */
         to->block = Fcreate("A:\\CHILD.OUT", 0);
         return Fwrite(to->block, 26L, "written by another program") != 26;
+    case 'e': {                             /* a GEM program that never says it ends */
+        short id = aes(10);
+
+        aes_from[0] = "CHILD";
+        to->block = id;
+        aes_in[0] = 5;
+        return id < 0 || aes(13) != id || aes(24) != 1;
+    }
     case 'j':                               /* start where the parent is */
         return Fopen("NAME01.DAT", 0) < 6;
     case 'g':                               /* go to another folder */

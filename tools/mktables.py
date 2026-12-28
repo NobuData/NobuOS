@@ -105,5 +105,21 @@ mask = [[any(data[j][i] for j in range(max(0, y - 1), min(16, y + 2)) for i in r
          for x in range(16)] for y in range(16)]
 def words(rows):
     return "        .word   " + ",".join(f"0x{sum(0x8000 >> x for x in range(16) if r[x]):04X}" for r in rows)
-pointer = [".globl arrow", "arrow:  .word   1,1,1,0,1", words(mask), words(data)]
+pointer = [".globl arrow,pointers", "pointers:", "arrow:  .word   1,1,1,0,1", words(mask), words(data)]
+rows, spot = [], None
+for line in (root / "tools/mouse.txt").read_text().splitlines():
+    if line.startswith("# "):
+        continue
+    if set(line) - set(".#o"):
+        name, *spot = line.split()
+        continue
+    rows.append(line)
+    if len(rows) == 16:
+        assert all(len(r) == 16 for r in rows), name
+        near = lambda x, y: any(rows[j][i] == "#" for j in range(max(0, y - 1), min(16, y + 2))
+                                for i in range(max(0, x - 1), min(16, x + 2)))
+        pointer += [f"        .word   {spot[0]},{spot[1]},1,0,1        | {name}",
+                    words([[r != "." or near(x, y) for x, r in enumerate(row)] for y, row in enumerate(rows)]),
+                    words([[r == "#" for r in row] for row in rows])]
+        rows = []
 (root / "build/patterns.inc").write_text("\n".join(out3 + pointer) + "\n")
