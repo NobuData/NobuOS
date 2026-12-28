@@ -18,7 +18,7 @@ typedef unsigned long u32;
 #endif
 
 /* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[8192]; };
+struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[5120]; };
 struct log test_log;
 
 /* Medium resolution gets the same tests, marked in the log. */
@@ -30,7 +30,7 @@ static void put(const char *s)
         test_log.text[test_log.length++] = *s++;
 }
 
-/* Record one result, and show it. */
+/* Record one result, and show it.  When the log gets long, only failures are kept. */
 void check(const char *name, int ok)
 {
     u16 from = test_log.length;
@@ -42,6 +42,8 @@ void check(const char *name, int ok)
     put("\r\n");
     test_log.text[test_log.length] = 0;
     Cconws(test_log.text + from);
+    if (ok && from > 4096)
+        test_log.length = from;
     if (ok)
         test_log.passed++;
     else
@@ -354,6 +356,7 @@ static void test_all(void)
     test_programs();
     test_aes();
     test_resources();
+    test_menus();
     test_files();
 #endif
 }

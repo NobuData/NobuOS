@@ -17,6 +17,9 @@ accessories, marked with an N until the system has a logo. Every program has it.
 
 - The N menu holds the program's "About" line and then all accessories. The AES draws the
   list itself, so there can be more than the six that TOS has room for.
+- Menus open with a click. In GEM they opened when the mouse touched a title, which got in
+  the way of windows near the top. "Menu behavior" in the System Preferences chooses
+  between click and hover, for the whole system.
 - It takes the place of the first title of a program's menu, the one called "Desk" by
   convention. The program's other titles stay where they are.
 
@@ -38,6 +41,11 @@ contents, not as an outline, because the Blitter is fast enough.
 **Colors.** Low resolution uses the 16 colors NobuOS has now. Medium has only four; they
 become white, blue, light gray and black, instead of white, red, green and black. A
 program that sets its own colors is not affected.
+
+**Settings** come from a file on the boot drive. If there is none, they come from the
+battery-backed memory, which Falcon and TT have but STE and Mega STE do not. Otherwise the
+defaults apply. "Save to disk" and "Save to RAM" are separate choices, and neither changes
+the other. The battery-backed memory is small, so window positions are only in the file.
 
 ## How it is built
 
@@ -61,7 +69,7 @@ program that sets its own colors is not affected.
 | Objects | objc_draw, objc_find, objc_offset, objc_add, objc_delete, objc_order, objc_edit, objc_change |
 | Resources | rsrc_load, rsrc_free, rsrc_gaddr, rsrc_saddr, rsrc_obfix |
 | Mouse | graf_mouse, graf_mkstate, graf_handle, graf_rubberbox, graf_dragbox, graf_movebox, graf_growbox, graf_shrinkbox, graf_watchbox, graf_slidebox |
-| Menus | menu_bar, menu_icheck, menu_ienable, menu_tnormal, menu_text, menu_register |
+| Menus | menu_bar, menu_icheck, menu_ienable, menu_tnormal, menu_text, menu_register, menu_click |
 | Dialogs | form_do, form_dial, form_alert, form_error, form_center, form_keybd, form_button, fsel_input, fsel_exinput |
 | Windows | wind_create, wind_open, wind_close, wind_delete, wind_get, wind_set, wind_find, wind_update, wind_calc, wind_new |
 | Shell | shel_read, shel_write, shel_get, shel_put, shel_find, shel_envrn, scrp_read, scrp_write |

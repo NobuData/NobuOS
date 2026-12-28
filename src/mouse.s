@@ -12,6 +12,7 @@
         .text
         .globl  mouse_open,mouse_close,mouse_tick,mouse_release
         .globl  mouse_x,buttons
+        .globl  pointer_borrow,pointer_return
         .globl  v_show_c,v_hide_c,vq_mouse,vsc_form,vex_butv,vex_motv,vex_curv,vex_timv,vq_key_s
 
 | void mouse_open(void)                     the first workstation opens
@@ -61,6 +62,46 @@ mouse_release:
         clr.l   timer_before
 2:      bsr.s   usual
 1:      rts
+
+| void pointer_borrow(u16 room[43])
+| Show the arrow, whatever a program did to the pointer.  It gets it back afterwards.
+pointer_borrow:
+        move.l  4(sp),a0
+        movem.l d2-d7/a2-a6,-(sp)
+        addq.w  #1,busy
+        lea     hot_x,a1
+        moveq   #POINTER/2-1,d0
+1:      move.w  (a1)+,(a0)+
+        dbra    d0,1b
+        move.w  hidden,(a0)
+        tst.w   drawn
+        beq.s   2f
+        bsr     undraw
+2:      lea     arrow,a3
+        bsr     set_form
+        clr.w   hidden
+        bra.s   3f
+
+| void pointer_return(const u16 room[43])
+pointer_return:
+        move.l  4(sp),a0
+        movem.l d2-d7/a2-a6,-(sp)
+        addq.w  #1,busy
+        lea     hot_x,a1
+        moveq   #POINTER/2-1,d0
+1:      move.w  (a0)+,(a1)+
+        dbra    d0,1b
+        move.w  (a0),d3
+        tst.w   drawn
+        beq.s   2f
+        bsr     undraw
+2:      move.w  #-1,shifted_by
+        move.w  d3,hidden
+        bne.s   4f
+3:      bsr     draw
+4:      subq.w  #1,busy
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
 
 | -> d0 d1 = last column and line           uses a1
 screen_limits:
@@ -447,10 +488,11 @@ undraw: move.w  d3,-(sp)
         .lcomm  on_cursor,4
         .lcomm  vector_owner,4              | the program that changed them
         .lcomm  timer_before,4
-        .lcomm  hot_x,2
-        .lcomm  hot_y,2
-        .lcomm  inks,16                     | for each plane: mask, change by data
-        .lcomm  form,64                     | covered, data
+        .equ    POINTER,4+16+64
+        .lcomm  hot_x,POINTER               | all about its shape: hot spot x and y,
+        .set    hot_y,hot_x+2
+        .set    inks,hot_x+4                | for each plane: mask, change by data,
+        .set    form,inks+16                | 16 lines of covered, data
         .lcomm  shifted_by,2
         .lcomm  shape,128                   | both columns, ready to draw
         .lcomm  under_at,8

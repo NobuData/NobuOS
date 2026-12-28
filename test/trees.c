@@ -14,16 +14,24 @@
 #include "../programs/objects.h"
 
 enum { MOST = 14 };
-static struct object tree[MOST];
+/* The trees are large, and nobody has this memory while they are drawn: it is behind what
+   test/draw.h uses. */
+#define FREE 0x38000UL
+#define PLACE(type, name, at) static __typeof__(type) *const name = (__typeof__(type) *)(FREE + (at))
 
-static struct { struct text_info t; char text[14], form[14]; } texts[MOST];
-static struct bit_block bits[MOST];
-static struct { struct icon_block i; char text[8]; } icons[MOST];
-static struct { struct color_icon_block b; struct color_icon c[2]; } colored[MOST];
+PLACE(struct object, tree, 0);
+
+struct a_text { struct text_info t; char text[14], form[14]; };
+PLACE(struct a_text, texts, 0x400);
+PLACE(struct bit_block, bits, 0x800);
+struct an_icon { struct icon_block i; char text[8]; };
+PLACE(struct an_icon, icons, 0xA00);
+struct a_color_icon { struct color_icon_block b; struct color_icon c[2]; };
+PLACE(struct a_color_icon, colored, 0xE00);
 static struct user_block user;
 static char strings[MOST][12];
-static u16 noise_bits[400];
-static u16 icon_bits[2][24 * 3 * 4];        /* for color icons: empty where noise_bits + 50 or + 90 are */
+PLACE(u16, noise_bits, 0x1400);
+PLACE(u16[24 * 3 * 4], icon_bits, 0x1800);        /* for color icons: empty where noise_bits + 50 or + 90 are */
 static long pointers[MOST];
 
 /* ------------------------------------------------------------------- model --- */
@@ -735,6 +743,64 @@ static int states(void)
     return same();
 }
 
+/* The menu bar with titles in any state.  The first one is replaced by the logo. */
+static int bar(void)
+{
+    extern const u16 logo_small[2][9], logo_tall[2][16];
+    static const char *const words[] = { " Desk ", " File ", " View it " };
+    const u16 *logo = rez == 2 ? logo_tall[0] : logo_small[0];
+    short lines = rez == 2 ? 16 : 9, w = screen_w[rez], h = high();
+    int ok = 1;
+
+    for (u16 k = 0; k < 12; k++) {
+        short x = 16;
+
+        for (short i = 0; i < 7; i++) {
+            tree[i].next = tree[i].head = tree[i].tail = -1;
+            tree[i].type = i < 3 ? G_IBOX : G_TITLE;
+            tree[i].flags = tree[i].state = 0;
+            tree[i].spec = i < 3 ? 0 : (long)words[i - 3];
+            tree[i].x = i == 2 ? 16 : 0;
+            tree[i].y = 0;
+            tree[i].w = w;
+            tree[i].h = h + 3;
+        }
+        for (short i = 3; i < 6; i++) {
+            tree[i].x = x - 16;
+            tree[i].w = count(words[i - 3]) * 8;
+            tree[i].state = rnd() & (i == 3 ? SELECTED : SELECTED | DISABLED);
+            x += tree[i].w;
+        }
+        aes_from[0] = tree;
+        for (short i = 1; i < 7; i++) {     /* 0: bar 1, screen 6; 1: titles 2 */
+            aes_in[0] = i == 1 || i == 6 ? 0 : i == 2 ? 1 : 2;
+            aes_in[1] = i;
+            aes(40);
+        }
+        start_from_noise();
+        clip[0] = clip[1] = 0;
+        clip[2] = w - 1;
+        clip[3] = h + 2;
+        m_box(0, 0, w, h + 2, 0, 7, 1);
+        m_box(0, h + 2, w, 1, 1, 7, 1);
+        clip[3] = h + 1;
+        x = 16 + 24 - 8;
+        if (tree[3].state)
+            m_box(16, 0, 48, h + 2, rez ? 1 : 4, 7, 1);
+        else
+            m_bits(x, 1, 16, lines, logo, 1, 0, 0, rez ? 1 : 4);
+        m_bits(x, 1, 16, lines, logo + lines, 1, 0, 0, 0);
+        m_object(&tree[4], 16 + tree[4].x, 0);
+        m_object(&tree[5], 16 + tree[5].x, 0);
+        aes_in[0] = 1;
+        aes_from[0] = tree;
+        ok &= aes(30) == 1 && same();
+    }
+    aes_in[0] = 0;
+    aes(30);
+    return ok;
+}
+
 static void prepare(void)
 {
     for (u16 i = 0; i < 400; i++)
@@ -765,7 +831,7 @@ void test_objects(void)
 {
     u32 screen = REG32(0x44E);
     u8 shift = REG8(0x44C);
-    u16 passed[5] = { 0 };
+    u16 passed[6] = { 0 };
     static u16 drawn[14];
     static const char *const names[14] = {
         "G_BOX", "G_TEXT", "G_BOXTEXT", "G_IMAGE", "G_USERDEF", "G_IBOX", "G_BUTTON", "G_BOXCHAR",
@@ -783,6 +849,7 @@ void test_objects(void)
             drawn[i] += alone(G_BOX + i, 20);
         passed[0] += drawing(80);
         passed[4] += edges();
+        passed[5] += bar();
         passed[1] += family();
         field = G_FTEXT;                    /* nothing but the cursor itself removes it */
         passed[2] += editing();
@@ -811,6 +878,7 @@ void test_objects(void)
         check(names[i], drawn[i] == 3);
     check("objc_draw objc_find", passed[0] == 3);
     check("outermost lines", passed[4] == 3);
+    check("menu_bar, all pixels", passed[5] == 3);
     check("objc_add _delete _order", passed[1] == 3);
     check("objc_edit", passed[2] == 6);
     check("objc_change", passed[3] == 3);
@@ -864,6 +932,7 @@ static int colors_right(const struct color_icon *c, u16 now, int selected)
 void test_resources(void)
 {
     static const char name[] = "A:\\FOLDER\\TEST.RSC";
+    static struct object other[2];
     long before = Malloc(-1L);
     u16 now = Getrez(), high = now == 2 ? 16 : 8;
     struct object *o, *t;
@@ -918,13 +987,13 @@ void test_resources(void)
         ok &= aes(113) == 1 && address(5, 1) == other && *(char **)address(15, 1) == other;
         check("rsrc_saddr, free strings", ok && address(17, 0) == 0);
     }
-    tree[1].x = 0xFE03;
-    tree[1].y = 0x0102;
-    tree[1].w = 80;
-    tree[1].h = 25;
+    other[1].x = 0xFE03;
+    other[1].y = 0x0102;
+    other[1].w = 80;
+    other[1].h = 25;
     aes_in[0] = 1;
-    aes_from[0] = tree;
-    check("rsrc_obfix", aes(114) == 1 && placed(tree + 1, 22, 2 * high + 1, 640 >> !now, 25 * high));
+    aes_from[0] = other;
+    check("rsrc_obfix", aes(114) == 1 && placed(other + 1, 22, 2 * high + 1, 640 >> !now, 25 * high));
     ok = aes(111) == 1 && Malloc(-1L) == before && address(0, 0) == 0 && aes(111) == 0;
     check("rsrc_free", ok);
     aes(19);

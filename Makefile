@@ -28,8 +28,8 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o hard.o cache.o files.o clock.o gem.o aes.o objects.o resources.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o floppy.o hard.o cache.o files.o clock.o gem.o aes.o objects.o resources.o menu.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf $(if $(TESTS),$(B)/test.st)
@@ -95,7 +95,10 @@ $(B)/vdi-test.o: test/vdi.c test/draw.h programs/vdi.h test/trap.h src/boot.h | 
 $(B)/trees-test.o: test/trees.c test/draw.h programs/objects.h programs/aes.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(B)/events-test.o: test/events.c programs/aes.h programs/page.h test/trap.h src/boot.h | $(B)
+$(B)/menus-test.o: test/menus.c programs/objects.h programs/aes.h programs/page.h test/script.h test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/events-test.o: test/events.c test/script.h programs/aes.h programs/page.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/files-test.o: test/files.c test/child.h test/trap.h src/boot.h | $(B)
@@ -126,7 +129,7 @@ $(B)/%.prg: %.c programs/start.s programs/vdi.h programs/aes.h programs/objects.
 	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*-prg.s -o $(B)/$*-prg.o
 	python3 tools/mkprg.py $(CROSS) $@ $(B)/start-prg.o $(B)/$*-prg.o
 
-build/tables.inc: tools/mktables.py tools/mouse.txt tools/font6x6.txt tools/font8x8.txt tools/font8x16.txt
+build/tables.inc: tools/mktables.py tools/mouse.txt tools/logo.txt tools/font6x6.txt tools/font8x8.txt tools/font8x16.txt
 	python3 $<
 
 $(B):
