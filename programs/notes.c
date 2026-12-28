@@ -85,6 +85,7 @@ static short save(void)
     return result ? result : n;
 }
 
+/* Show the notes and ask for a line, until an empty one ends the program. */
 long main(struct page *page)
 {
     (void)page;
