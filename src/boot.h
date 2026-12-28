@@ -92,6 +92,8 @@ extern void test_programs(void);
 extern void test_vdi(void);
 extern void test_files(void);
 extern void test_aes(void);
+extern void test_objects(void);
+extern void test_resources(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

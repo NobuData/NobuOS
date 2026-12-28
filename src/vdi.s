@@ -13,7 +13,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  vdi_init,vdi_release,vdi_keep,gem,patterns,hatches,pen
+        .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
 
         .equ    STATIONS,   32
         .equ    PENS,       16
@@ -84,6 +84,38 @@ vdi_keep:
         rts
 
 | ------------------------------------------------------------------ entry ---
+        | a0 = parameter block: find the call and the workstation, and do it.
+        .macro  DO_CALL
+        movem.l (a0),a2-a6
+        clr.w   4(a2)               | points and words in the answer
+        clr.w   8(a2)
+        move.w  (a2),d0
+        cmpi.w  #LAST,d0
+        bhi     .Ld2\@
+        add.w   d0,d0
+        lea     calls(pc),a0
+        adda.w  (a0,d0.w),a0
+        move.w  12(a2),d1           | handles count from 1
+        subq.w  #1,d1
+        cmpi.w  #STATIONS,d1
+        bhs     .Ld1\@
+        lsl.w   #W_SHIFT,d1
+        lea     stations,a1
+        adda.w  d1,a1
+        tst.l   (a1)
+        beq     .Ld1\@
+.Ld0\@: jsr     (a0)
+        bra.s   .Ld9\@
+.Ld1\@: cmpi.w  #1*2,d0             | no such workstation: only good to open one
+        beq     .Ld0\@
+        cmpi.w  #100*2,d0
+        beq     .Ld0\@
+        bra.s   .Ld9\@
+.Ld2\@: move.w  (a2),d0
+        bsr     missing
+.Ld9\@:
+        .endm
+
 | Trap 2.  d0 = 115 and d1 = parameter block for the VDI; 200 for the AES, see gem.s.
 | Questions about GDOS come here too: d0 stays as it is for those, which is how a
 | program learns that there is none.
@@ -91,37 +123,16 @@ gem:    cmpi.w  #115,d0
         bne     no_vdi_call
         movem.l d1-d7/a0-a6,-(sp)
         move.l  d1,a0
-        movem.l (a0),a2-a6
-        clr.w   4(a2)               | points and words in the answer
-        clr.w   8(a2)
-        move.w  (a2),d0
-        cmpi.w  #LAST,d0
-        bhi     9f
-        add.w   d0,d0
-        lea     calls(pc),a0
-        adda.w  (a0,d0.w),a0
-        move.w  12(a2),d1           | handles count from 1
-        subq.w  #1,d1
-        cmpi.w  #STATIONS,d1
-        bhs     2f
-        lsl.w   #W_SHIFT,d1
-        lea     stations,a1
-        adda.w  d1,a1
-        tst.l   (a1)
-        beq     2f
-1:      jsr     (a0)
+        DO_CALL
         movem.l (sp)+,d1-d7/a0-a6
         rte
-2:      cmpi.w  #1*2,d0             | no such workstation: only good to open one
-        beq     1b
-        cmpi.w  #100*2,d0
-        beq     1b
-        movem.l (sp)+,d1-d7/a0-a6
-        rte
-9:      move.w  (a2),d0
-        bsr     missing
-        movem.l (sp)+,d1-d7/a0-a6
-        rte
+| void vdi_direct(void *const block[5])     the same for the AES, without a trap
+vdi_direct:
+        move.l  4(sp),a0
+        movem.l d2-d7/a2-a6,-(sp)
+        DO_CALL
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
 no_vdi: move.w  (a2),d0
 missing:
         moveq   #2,d1

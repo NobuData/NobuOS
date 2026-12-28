@@ -14,4 +14,11 @@ extern u16 below(u16 n);                /* 0 to n-1 */
 extern void start_from_noise(void);     /* fills DRAWN and EXPECTED */
 extern int same(void);                  /* compares them */
 
+/* vdi.c: a slow model of the VDI, drawing into EXPECTED */
+extern u16 rez, planes;                 /* the format that is tested */
+extern short clip[4];                   /* corners of what may change */
+extern u16 color_of(u16 pen);
+extern void pixel(short x, short y, int on, u16 mode, u16 color, u16 back);
+extern u16 slow_line(const short *p, u16 dashes, u16 at, u16 mode, u16 color, int open);
+
 #endif

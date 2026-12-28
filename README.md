@@ -11,11 +11,12 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 13.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 89 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+**Status: milestone 14.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 102 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
 them, those in the AUTO folder first. The AES has begun: programs get events and
-messages, but there are no menus, dialogs or windows yet. See
+messages, load resource files and draw objects, but there are no menus, dialogs or
+windows yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -67,7 +68,7 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the program built into the ROM, a benchmark, a notes program, and one that shows events |
+| `programs/` | the program built into the ROM, a benchmark, a notes program, one that shows events, and one that shows objects |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
@@ -75,12 +76,15 @@ screen turns a solid color:
 | `src/hard.s` | hard disks on the ACSI port, and their partitions |
 | `src/cache.s` | disk cache |
 | `src/gem.s`, `src/aes.c` | AES: programs, messages and events |
+| `src/objects.c`, `src/resources.c` | AES: objects and resource files |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
 | `src/ramtest.c` | layout, test sequence, keyboard |
+| `tools/icons.txt`, `tools/font*.txt`, `tools/mouse.txt` | icons, letters and mouse shapes, drawn in text |
+| `tools/mkrsc.py` | makes resource files |
 | `tools/shot.sh` | headless Hatari screenshot |
 
 Rule of thumb: assembly where every byte, call or interrupt passes through; C
@@ -146,6 +150,8 @@ every file. Everything is tested in low, medium and high resolution.
 
     python3 tools/mkdisk.py disk.st PROGRAM.PRG   # a floppy image with your files
     python3 tools/checkdisk.py disk.st            # what is on it, and is it damaged?
+
+    make build/show.prg build/show.rsc            # a program that shows the objects
 
     make tos-test                         # build/calltest.prg
 

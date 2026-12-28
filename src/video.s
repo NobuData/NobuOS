@@ -14,7 +14,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  font8x8,font8x16
+        .globl  font6x6,font8x8,font8x16
         .globl  video_init,fill,puts,putc,puthex,putdec
 
 | Palette entries are written 0x0RGB with 0-15 levels; the STE keeps each

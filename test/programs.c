@@ -172,7 +172,7 @@ static volatile u16 ended_with, endings;   /* changed behind the compiler's back
 __attribute__((used)) void note_end(u32 result) { ended_with = result; endings++; }
 /* etv_term: finds the result, a word, at 4(sp) */
 extern void on_end(void);
-__asm__(".text\non_end:\tmoveq #0,d0\n\tmove.w 4(sp),d0\n\tmove.l d0,-(sp)\n\t"
+__asm__(".text\n.globl on_end\non_end:\tmoveq #0,d0\n\tmove.w 4(sp),d0\n\tmove.l d0,-(sp)\n\t"
         "jsr note_end\n\taddq.l #4,sp\n\trts\n");
 
 /* Pexec must give back every register but d0-d2/a0-a2. */

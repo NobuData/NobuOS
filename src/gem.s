@@ -10,7 +10,8 @@
 
         .include "src/hw.inc"
         .text
-        .globl  aes_trap,aes_switch,aes_first_stack,aes_button,aes_rest,aes_pointer,aes_hide,aes_show
+        .globl  aes_trap,aes_switch,aes_first_stack,aes_button,aes_rest,aes_pointer,aes_hide,aes_show,call_user
+        .globl  aes_rect,pen_colors,small_build
 
 | Trap 2 with d0 = 200 and d1 = the parameter block, from gem in vdi.s.  Keeps every
 | register but d0.  With d0 = 201 a program only lets the others go on.
@@ -135,6 +136,145 @@ aes_show:
 1:      movem.l (sp)+,d2-d7/a2-a6
         rts
 
+| long call_user(long (*code)(struct draw_block *), struct draw_block *block)
+| A program draws an object itself.  Its compiler may treat registers differently.
+call_user:
+        move.l  4(sp),a0
+        move.l  8(sp),d0
+        movem.l d2-d7/a2-a6,-(sp)
+        move.l  d0,-(sp)
+        jsr     (a0)
+        addq.l  #4,sp
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+| void aes_rect(short x, short y, short w, short h, u16 pen, u16 style, u16 how)
+| A rectangle in one of eight shades, 0 for none to 7 for solid, cut to aes_clip.  Most of
+| a dialog is made of these, so they do not take the way through the VDI's attributes.
+| About 560 cycles before the Blitter routine begins.
+aes_rect:
+        movem.l d2-d7,-(sp)
+        movem.l 28(sp),d0-d6        | x y w h pen style mode, in the low words
+        tst.w   d2
+        ble     9f
+        tst.w   d3
+        ble     9f
+        add.w   d0,d2
+        subq.w  #1,d2
+        add.w   d1,d3
+        subq.w  #1,d3
+        lea     aes_clip,a0
+        move.w  (a0)+,d7
+        cmp.w   d7,d0
+        bge.s   1f
+        move.w  d7,d0
+1:      move.w  (a0)+,d7
+        cmp.w   d7,d1
+        bge.s   1f
+        move.w  d7,d1
+1:      move.w  (a0)+,d7
+        cmp.w   d7,d2
+        ble.s   1f
+        move.w  d7,d2
+1:      move.w  (a0),d7
+        cmp.w   d7,d3
+        ble.s   1f
+        move.w  d7,d3
+1:      cmp.w   d0,d2
+        blt.s   9f
+        cmp.w   d1,d3
+        blt.s   9f
+
+        suba.l  a1,a1               | solid
+        tst.w   d5
+        bne.s   1f
+        moveq   #0,d4               | no shade: white
+        bra.s   2f
+1:      moveq   #0,d7
+        move.b  sshiftmd.w,d7
+        lsl.w   #4,d7
+        andi.w  #15,d4
+        add.w   d4,d7
+        lea     pen_colors(pc),a0
+        move.b  (a0,d7.w),d4
+        cmpi.w  #7,d5
+        beq.s   2f
+        lsl.w   #5,d5
+        lea     patterns-32,a1
+        add.w   d5,a1
+2:      move.l  a1,-(sp)
+        move.w  d6,-(sp)
+        move.w  d4,-(sp)
+        movem.w d0-d3,-(sp)
+        pea     (sp)
+        jsr     blit_fill
+        lea     20(sp),sp
+9:      movem.l (sp)+,d2-d7
+        rts
+
+| void small_build(u16 *room, const char *s, short n, const u8 *font, u16 size)
+| Put n letters of size x size pixels side by side in `size` lines of 32 words.  Letters
+| outside 32-127 stay empty.  About 640 cycles for a letter of 6 x 6.
+small_build:
+        movem.l d2-d7/a2-a4,-(sp)
+        movem.l 40(sp),a0-a1        | room, string
+        move.w  50(sp),d1           | n
+        move.l  52(sp),a2           | font
+        move.w  58(sp),d2           | size
+        moveq   #0,d0
+        move.l  a0,a3
+        move.w  d2,d3
+        lsl.w   #1,d3
+        subq.w  #1,d3
+1:      .rept   8
+        move.l  d0,(a3)+
+        .endr
+        dbra    d3,1b
+        moveq   #0,d4               | column
+        moveq   #64,d6
+        move.w  d2,d7
+        subq.w  #1,d7
+        bra.s   5f
+
+2:      moveq   #0,d0
+        move.b  (a1)+,d0
+        subi.w  #32,d0
+        cmpi.w  #96,d0
+        bhs.s   4f
+        lsl.w   #1,d0               | 6 or 8 bytes a letter
+        move.w  d0,d3
+        lsl.w   #2,d0
+        cmpi.w  #8,d2
+        beq.s   1f
+        sub.w   d3,d0
+1:      lea     (a2,d0.w),a3
+        move.w  d4,d3
+        lsr.w   #4,d3
+        add.w   d3,d3
+        lea     (a0,d3.w),a4
+        moveq   #15,d3
+        and.w   d4,d3
+        move.w  d7,d5
+3:      moveq   #0,d0
+        move.b  (a3)+,d0
+        ror.l   #8,d0
+        lsr.l   d3,d0
+        or.l    d0,(a4)
+        add.l   d6,a4
+        dbra    d5,3b
+4:      add.w   d2,d4
+5:      dbra    d1,2b
+        movem.l (sp)+,d2-d7/a2-a4
+        rts
+
+| The hardware color of each pen, for each value of sshiftmd
+pen_colors:
+        .byte   0,15,1,2,4,6,3,5,7,8,9,10,12,14,11,13
+        .byte   0,3,1,2,3,3,3,3,3,3,3,3,3,3,3,3
+        .byte   0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+        .even
+
+        .comm   aes_clip,8
         .comm   button_events,EVENTS*EVENT
         .comm   buttons_in,2
         .comm   buttons_out,2

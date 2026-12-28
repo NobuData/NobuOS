@@ -353,6 +353,7 @@ static void test_all(void)
     test_memory();
     test_programs();
     test_aes();
+    test_resources();
     test_files();
 #endif
 }
@@ -403,6 +404,7 @@ void run_tests(void)
     hard_init();
     test_blitter();
     test_vdi();
+    test_objects();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"
                      : : "a"(&stack[512]), "g"(test_main) : "d0", CLOBBER);
     for (;;)
