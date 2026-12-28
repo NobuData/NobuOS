@@ -116,6 +116,7 @@ for line in (root / "tools/mouse.txt").read_text().splitlines():
     rows.append(line)
     if len(rows) == 16:
         assert all(len(r) == 16 for r in rows), name
+        assert "#" not in rows[0] + rows[15] + "".join(r[0] + r[15] for r in rows), f"{name}: no room for its edge"
         near = lambda x, y: any(rows[j][i] == "#" for j in range(max(0, y - 1), min(16, y + 2))
                                 for i in range(max(0, x - 1), min(16, x + 2)))
         pointer += [f"        .word   {spot[0]},{spot[1]},1,0,1        | {name}",

@@ -90,7 +90,7 @@ static void paint(short i, short color)
 /* Wait for something, say what it was, until Esc is pressed. */
 long main(struct page *page)
 {
-    static const char *const names[] = { "arrow", "text", "busy", "finger", "hand", "thin cross", "thick cross", "outline" };
+    static const char *const names[] = { "arrow", "text", "bee", "finger", "hand", "thin cross", "thick cross", "outline" };
     static char text[60];
     short in = -1;
 
