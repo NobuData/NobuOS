@@ -1,0 +1,25 @@
+# NobuOS in a browser
+
+    web/build.sh
+
+makes `build/web/nobuos.html`, one page with everything inside that can be opened without a
+web server, and `build/web/site/`, the same for a web server. The first run takes a few
+minutes, because it builds the emulator.
+
+The workflow in `.github/workflows/web.yml` builds the page for every pull request, and
+publishes it to GitHub Pages when something is merged into `main`. For that, "Source" under
+Settings, Pages has to be "GitHub Actions".
+
+| File | Contents |
+|---|---|
+| `index.html` | the page |
+| `mkpage.py` | puts the page together |
+| `hatari.js` | what the emulator is started with |
+| `hatari.patch` | changes to Hatari, so that it builds for this page |
+
+## License
+
+The emulator is [Hatari](https://www.hatari-emu.org/), a separate program under the GNU
+General Public License, version 2 or later. Its source is not in this repository:
+`build.sh` fetches the exact version it names, and applies `hatari.patch`, which is under
+the same license. Everything else here is part of NobuOS and under Apache 2.0.

@@ -1,0 +1,54 @@
+Changes to Hatari (https://www.hatari-emu.org/) for the page in this folder, made by the
+NobuOS Authors in December 2026.  Like Hatari itself, they are under the GNU General Public
+License, version 2 or later, not under the license of NobuOS.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b5a60d9..8898ba8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -337,7 +337,7 @@ if(WARN_VARIABLE_LENGTH_ARRAY_AVAILABLE)
+ endif(WARN_VARIABLE_LENGTH_ARRAY_AVAILABLE)
+ 
+ if(EMSCRIPTEN)
+-	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-rtti -fno-exceptions -O3 -s USE_SDL=2 -s USE_ZLIB=1")
++	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-rtti -fno-exceptions -O3 -s USE_SDL=2")
+ 	set(CMAKE_EXECUTABLE_SUFFIX ".html")
+ endif()
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a7d3d93..485455c 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -301,14 +301,13 @@ elseif(EMSCRIPTEN)
+ 		${APP_NAME}
+ 		PROPERTIES
+ 		LINK_FLAGS
+-		"-O3 \
++		"-O3 -s MINIFY_HTML=0 \
+ -fno-exceptions \
+--s USE_SDL=2 -s USE_ZLIB=1 -s INITIAL_MEMORY=262144000 -s STACK_SIZE=1048576 -s ASYNCIFY -s ASSERTIONS=0 \
++-s USE_SDL=2 -s INITIAL_MEMORY=262144000 -s TOTAL_STACK=1048576 -s ASYNCIFY -s ASSERTIONS=0 \
+ -s EXPORTED_RUNTIME_METHODS='[\"ccall\",\"cwrap\"]' \
+ -s EXPORTED_FUNCTIONS=\"['_main','_Reset_Warm','_Reset_Cold','_Statusbar_UpdateInfo','_Main_UnPauseEmulation','_Floppy_InsertDiskIntoDrive','_Floppy_SetDiskFileName','_Floppy_EjectDiskFromDrive','_Configuration_ChangeMemory','_Configuration_ChangeSystem','_Configuration_ChangeTos','_Configuration_ChangeUseHardDiskDirectories','_Configuration_ChangeFastForward','_Configuration_Apply','_IoMem_UnInit','_IoMem_Init']\" \
+---preload-file ${CMAKE_BINARY_DIR}/files/@/share/hatari/ \
+---pre-js ${CMAKE_SOURCE_DIR}/src/emscripten.js \
+---shell-file ${CMAKE_SOURCE_DIR}/src/emscripten_shell.html"
++\
++--pre-js ${NOBUOS_WEB}/hatari.js"
+ 	)
+ # Other targets, use default sources
+ else()
+diff --git a/src/sdl/main_sdl.c b/src/sdl/main_sdl.c
+index 85f568f..b1e2942 100644
+--- a/src/sdl/main_sdl.c
++++ b/src/sdl/main_sdl.c
+@@ -120,7 +120,8 @@ void Main_ApplyStartupOptions(void)
+  * 
+  * Note: 'argv' cannot be declared const, MinGW would then fail to link.
+  */
+-int main(int argc, char *argv[])
++int browser_main(int argc, char *argv[]) __asm__("main");
++int browser_main(int argc, char *argv[])
+ {
+ 	/* Generate random seed */
+ 	Hatari_srand(time(NULL));
