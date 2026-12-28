@@ -17,12 +17,7 @@
 extern void vdi_direct(void *const *block);
 extern long call_user(long (*code)(struct draw_block *), struct draw_block *block);
 extern const u8 pen_colors[3][16];
-/* A rectangle in one of eight shades, 0 for none to 7 for solid, cut to the clip */
-extern void aes_rect(short x, short y, short w, short h, u16 pen, u16 style, u16 how);
 extern const u8 font6x6[];                  /* characters 32 to 127, six bytes each */
-
-enum { REPLACE = 1, OVER = 2, INVERT = 3 };
-enum { SOLID = 7, HALF = 4 };
 
 extern short aes_clip[4];                   /* corners */
 #define CLIP_X  aes_clip[0]
@@ -69,7 +64,8 @@ u16 line_height(void)
     return REG8(0x44C) == 2 ? 16 : 8;
 }
 
-static u16 accent(void)
+/* The pen for what is active or selected */
+u16 accent_pen(void)
 {
     return REG8(0x44C) ? 1 : 4;
 }
@@ -124,7 +120,7 @@ static void frame(short x, short y, short w, short h, short thick, u16 pen)
 }
 
 /* A picture with one plane, in one color, from pixel sx, sy of it on */
-static void picture(short x, short y, short w, short h, const u16 *data, short words, short sx, short sy, u16 pen)
+void one_color(short x, short y, short w, short h, const u16 *data, short words, short sx, short sy, u16 pen)
 {
     static struct raster from, screen;
 
@@ -144,6 +140,27 @@ static void picture(short x, short y, short w, short h, const u16 *data, short w
     intin[1] = pen;
     intin[2] = 0;
     draw(121, 4, 3);
+}
+
+/* void screen_copy(...): save a part of the screen, or put it back.  x and w are multiples
+   of 16. */
+void screen_copy(u16 *room, short x, short y, short w, short h, int back)
+{
+    static struct raster screen, memory;
+
+    memory.address = room;
+    memory.words = w >> 4;
+    memory.planes = 4 >> REG8(0x44C);
+    set_clip(0, 0, 640, 400);
+    set_raster(7, back ? &memory : &screen);
+    set_raster(9, back ? &screen : &memory);
+    corners(back ? 0 : x, back ? 0 : y, (back ? 0 : x) + w - 1, (back ? 0 : y) + h - 1);
+    ptsin[4] = back ? x : 0;
+    ptsin[5] = back ? y : 0;
+    ptsin[6] = ptsin[4] + w - 1;
+    ptsin[7] = ptsin[5] + h - 1;
+    intin[0] = 3;
+    draw(109, 4, 1);
 }
 
 static short length_of(const char *s)
@@ -210,7 +227,7 @@ static void small_letters(short x, short y, const char *s, short n, u16 pen, u16
     small_build(room, s, n, font, size);
     if (how == REPLACE)
         aes_rect(x, y, n * size, size, 0, SOLID, REPLACE);
-    picture(x, y, n * size, size, room, 32, 0, 0, pen);
+    one_color(x, y, n * size, size, room, 32, 0, 0, pen);
 }
 
 /* ----------------------------------------------------------------- objects --- */
@@ -281,8 +298,8 @@ static void icon(const struct icon_block *i, short x, short y, u16 state)
         ink = paper;
         paper = other;
     }
-    picture(x + i->x, y + i->y, i->w, i->h, i->mask, i->w >> 4, 0, 0, paper);
-    picture(x + i->x, y + i->y, i->w, i->h, i->data, i->w >> 4, 0, 0, ink);
+    one_color(x + i->x, y + i->y, i->w, i->h, i->mask, i->w >> 4, 0, 0, paper);
+    one_color(x + i->x, y + i->y, i->w, i->h, i->data, i->w >> 4, 0, 0, ink);
     icon_text(i, x, y, ink, paper);
 }
 
@@ -308,7 +325,7 @@ static void color_icon(const struct color_icon_block *b, short x, short y, u16 s
         mask = c->selected_mask;
     }
     if (visible(left, top, i->w, i->h)) {
-        picture(left, top, i->w, i->h, mask, words, 0, 0, 0);
+        one_color(left, top, i->w, i->h, mask, words, 0, 0, 0);
         from.address = (void *)data;
         from.words = words;
         from.planes = c->planes;
@@ -330,11 +347,11 @@ static void color_icon(const struct color_icon_block *b, short x, short y, u16 s
 
                 for (short k = 0; k < words && k < 16; k++)
                     half[k] = m[k] & ((top + row + left) & 1 ? 0x5555 : 0xAAAA);
-                picture(left, top + row, i->w, 1, half, words, 0, 0, 1);
+                one_color(left, top + row, i->w, 1, half, words, 0, 0, 1);
             }
         }
     }
-    icon_text(i, x, y, state & SELECTED ? 0 : 1, state & SELECTED ? accent() : 0);
+    icon_text(i, x, y, state & SELECTED ? 0 : 1, state & SELECTED ? accent_pen() : 0);
 }
 
 /* One object at x, y */
@@ -381,7 +398,7 @@ static void object(struct object *tree, short number, short x, short y)
     case G_FBOXTEXT:
     case G_BUTTON:
         if (lit)
-            aes_rect(x, y, w, h, accent(), SOLID, REPLACE);
+            aes_rect(x, y, w, h, accent_pen(), SOLID, REPLACE);
         else
             aes_rect(x, y, w, h, colors & 15, colors >> 4 & 7, REPLACE);
         /* fall through */
@@ -400,7 +417,7 @@ static void object(struct object *tree, short number, short x, short y)
     case G_STRING:
     case G_TITLE:
         if (lit)
-            aes_rect(x, y, w, h, accent(), SOLID, REPLACE);
+            aes_rect(x, y, w, h, accent_pen(), SOLID, REPLACE);
         break;
     }
 
@@ -431,7 +448,7 @@ static void object(struct object *tree, short number, short x, short y)
     case G_IMAGE: {
         const struct bit_block *b = (const struct bit_block *)spec;
 
-        picture(x, y, b->bytes * 8, b->h, b->data, b->bytes >> 1, b->x, b->y, b->color);
+        one_color(x, y, b->bytes * 8, b->h, b->data, b->bytes >> 1, b->x, b->y, b->color);
         break;
     }
     case G_ICON:
@@ -464,7 +481,7 @@ static void object(struct object *tree, short number, short x, short y)
     }
 
     if (state & CHECKED)
-        picture(x + 2, y + ((h - 8) >> 1), 12, 8, tick, 1, 0, 0, ink);
+        one_color(x + 2, y + ((h - 8) >> 1), 12, 8, tick, 1, 0, 0, ink);
     if (state & CROSSED) {
         mode(OVER);
         corners(x, y, x + w - 1, y + h - 1);

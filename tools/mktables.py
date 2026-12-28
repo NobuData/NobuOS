@@ -123,4 +123,17 @@ for line in (root / "tools/mouse.txt").read_text().splitlines():
                     words([[r != "." or near(x, y) for x, r in enumerate(row)] for y, row in enumerate(rows)]),
                     words([[r == "#" for r in row] for row in rows])]
         rows = []
+# The logo in the menu bar: the badge, then what is white in it
+rows = {}
+for line in (root / "tools/logo.txt").read_text().splitlines():
+    if line.startswith("#"):
+        continue
+    if line in ("small", "tall"):
+        rows[line] = now = []
+    else:
+        assert len(line) == 16 and not set(line) - set("BW."), line
+        now.append(line)
+assert len(rows["small"]) == 9 and len(rows["tall"]) == 16, "logo.txt"
+for name, r in rows.items():
+    pointer += [f".globl logo_{name}", f"logo_{name}:"] + [words([[c in keep for c in line] for line in r]) for keep in ("BW", "W")]
 (root / "build/patterns.inc").write_text("\n".join(out3 + pointer) + "\n")

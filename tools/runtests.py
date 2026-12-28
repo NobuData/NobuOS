@@ -87,7 +87,7 @@ def run(item):
     d = pathlib.Path(tempfile.mkdtemp(dir=work))
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
     dump, act, cmd, midi = (d / f for f in ("dump", "act", "cmd", "midi"))
-    act.write_text(f"savebin {dump} ${log:x} $200a\n")
+    act.write_text(f"savebin {dump} ${log:x} $140a\n")
     rounds = 1 if "mono" in name else 2
     shutil.copy(disk, d / "disk1.st")
     shutil.copy(f"{disk}.2.st", d / "disk2.st")
@@ -108,7 +108,7 @@ def run(item):
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "600000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x200A):
+    while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x140A):
         time.sleep(0.2)
     h.terminate()               # lets Hatari write out the MIDI file
     try:

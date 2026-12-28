@@ -63,6 +63,18 @@ long main(const struct page *page)
         Super(0L);
         Pterm(30);
         break;                              /* never gets here */
+    case 'b': {                             /* another program in front: no menu bar */
+        short *screen = (short *)Logbase();
+
+        aes(10);
+        aes_in[0] = -1;
+        to->block = aes(30) == -1;
+        graf_mouse(256);
+        for (short i = Getrez() == 2 ? 759 : 879; i >= 0; i--)  /* it draws where the bar was */
+            screen[i] = 0x55AA;
+        graf_mouse(257);
+        return 12;
+    }
     case 'x':                               /* end inside Supexec */
         Supexec(quit_inside);
         break;                              /* never gets here */

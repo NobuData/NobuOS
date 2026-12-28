@@ -14,41 +14,18 @@
 #include "../programs/objects.h"
 #include "aes.h"
 
-/* A program that has called appl_init.  gem.s knows the first two. */
-struct process {
-    u32 stack;
-    const struct page *page;                /* 0: free */
-    u16 accessory;
-    char name[8];
-    u16 first, waiting;                     /* bytes in the pipe */
-    u8 pipe[256];
-};
-
-/* Written by the mouse interrupt; see aes_button in gem.s. */
-struct button_event {
-    u16 state;
-    short x, y;
-    u16 unused;
-    u32 time;
-};
-
-enum { PROCESSES = 8, PIPE = 256, EVENTS = 32 };
+enum { PROCESSES = 8, PIPE = 256 };
 enum { KEY = 1, BUTTON = 2, MOUSE1 = 4, MOUSE2 = 8, MESSAGE = 0x10, TIMER = 0x20 };
 
 extern const struct page *run;              /* the program GEMDOS works for */
-extern u16 buttons;
-extern short mouse_x[2];                    /* and y */
-extern volatile struct button_event button_events[EVENTS];
-extern volatile u16 buttons_in, buttons_out; /* in bytes */
 extern const short pointers[8][37];
 
 extern void aes_switch(struct process *from, struct process *to);
 extern u32 aes_first_stack(u32 *top, const struct page *page);
-extern void aes_rest(void);
 
 static struct process processes[PROCESSES], *now;
 static u16 station;                         /* the AES's own workstation */
-static u16 seen;                            /* buttons, as far as programs were told */
+u16 seen;
 static u16 double_click;                    /* speed, 0 to 4 */
 static u16 idle;                            /* programs in a row that had nothing to do */
 
@@ -81,6 +58,7 @@ void aes_init(void)
     double_click = 3;
     seen = idle = 0;
     buttons_in = buttons_out = 0;
+    menu_init();
 }
 
 static struct process *process_of(const struct page *page)
@@ -91,7 +69,8 @@ static struct process *process_of(const struct page *page)
     return 0;
 }
 
-static short number_of(const struct process *p)
+/* short number_of(...): what programs call it, its ap_id */
+short number_of(const struct process *p)
 {
     short n = 0;
 
@@ -100,7 +79,8 @@ static short number_of(const struct process *p)
     return n;
 }
 
-static struct process *by_number(short n)
+/* struct process *by_number(...): 0 if there is none */
+struct process *by_number(short n)
 {
     return n >= 0 && n < PROCESSES && processes[n].page ? &processes[n] : 0;
 }
@@ -124,6 +104,7 @@ static struct process *enter(const struct page *page, u16 accessory)
         return 0;
     p->page = page;
     p->accessory = accessory;
+    p->menu = 0;
     p->first = p->waiting = 0;
     for (u16 i = 0; i < 8; i++)
         p->name[i] = page->more[0x30 + i] ? page->more[0x30 + i] : ' ';
@@ -158,13 +139,17 @@ void aes_end(const struct page *page)
     if (!p || !page)
         return;
     p->page = 0;
+    menu_forget(number_of(p));
     if (p == now)
         now = 0;
     if (!p->accessory) {
-        if (front() && !front()->accessory)
+        if (front() && !front()->accessory) {
             to_front();
-        else
+            if (front()->menu)              /* it may be another one that is seen */
+                menu_draw(front()->menu);
+        } else {
             aes_hide();
+        }
     }
 }
 
@@ -258,8 +243,28 @@ static short appl_read(short id, u16 n, u8 *to)
 {
     if (by_number(id) != now || n > PIPE)
         return 0;
-    while (!take(to, n))
+    while (!take(to, n)) {
+        if (now == front())
+            menu_watch(now, 0);
         aes_yield();
+    }
+    return 1;
+}
+
+static void append(struct process *p, u16 n, const u8 *from)
+{
+    for (u16 at = p->first + p->waiting; n--; at++, p->waiting++)
+        p->pipe[at & (PIPE - 1)] = *from++;
+    idle = 0;
+}
+
+/* int post(...): a message from the AES itself; it is lost if the program has not read the
+   last ones */
+int post(struct process *p, const short message[8])
+{
+    if (PIPE - p->waiting < 16)
+        return 0;
+    append(p, 16, (const u8 *)message);
     return 1;
 }
 
@@ -277,9 +282,7 @@ static short appl_write(short id, u16 n, const u8 *from)
         if (p != by_number(id))
             return 0;
     }
-    for (u16 at = p->first + p->waiting; n--; at++, p->waiting++)
-        p->pipe[at & (PIPE - 1)] = *from++;
-    idle = 0;
+    append(p, n, from);
     return 1;
 }
 
@@ -321,8 +324,6 @@ static int button_ready(struct wait *w)
     u32 limit = 0;
 
 #define FITS(s) ((((s) & w->mask) == target) != (other != 0))
-#define NEXT(i) ((i) + sizeof(struct button_event) == sizeof button_events ? 0 : (i) + sizeof(struct button_event))
-#define EVENT_AT(i) ((volatile struct button_event *)((volatile u8 *)button_events + (i)))
     w->x = mouse_x[0];
     w->y = mouse_x[1];
     /* it is so already; but a button seen down may have been let go since */
@@ -337,6 +338,11 @@ static int button_ready(struct wait *w)
 
         if (count && e->time >= limit)
             break;
+        /* it may have come since menu_watch looked, or behind other clicks */
+        if (e->state && !state && menu_owns(now, e->y)) {
+            end = at;
+            break;
+        }
         state = e->state;
         keep = NEXT(at);
         if (!FITS(state) || before)
@@ -379,6 +385,7 @@ static u16 wait_for(struct wait *w)
         u16 came = 0;
 
         if (now == front()) {
+            menu_watch(now, w->what & BUTTON);
             if (w->what & KEY && key_waits()) {
                 w->key = key();
                 came |= KEY;
@@ -558,6 +565,38 @@ void aes_call(const struct aes_block *b)
         w.y = mouse_x[1];
         w.state_then = buttons;
         goto mouse;
+    case 30:                                /* menu_bar */
+        if (in[0] < 0) {
+            out[0] = front() && front()->menu ? number_of(front()) : -1;
+            break;
+        }
+        menu_show(now, in[0] ? b->from[0] : 0);
+        if (in[0] && now == front())
+            menu_draw(now->menu);
+        out[0] = 1;
+        break;
+    case 31:
+        menu_icheck(b->from[0], in[0], in[1]);
+        out[0] = 1;
+        break;
+    case 32:
+        menu_ienable(b->from[0], in[0], in[1], now == front() && now->menu == b->from[0]);
+        out[0] = 1;
+        break;
+    case 33:
+        menu_tnormal(b->from[0], in[0], in[1], now == front() && now->menu == b->from[0]);
+        out[0] = 1;
+        break;
+    case 34:
+        menu_text(b->from[0], in[0], b->from[1]);
+        out[0] = 1;
+        break;
+    case 35:
+        out[0] = menu_register(in[0] < 0 ? number_of(now) : in[0], b->from[0]);
+        break;
+    case 37:
+        out[0] = menu_click(in[0], in[1]);
+        break;
     case 40:
         out[0] = objc_add(b->from[0], in[0], in[1]);
         break;

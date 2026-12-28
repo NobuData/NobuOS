@@ -139,8 +139,8 @@ a program hides the pointer before it draws where the pointer may be.
 
 ## AES
 
-Trap 2 with d0 = 200 and the parameter block in d1. The AES has events and
-objects, but no menus, dialogs or windows yet. Calls that are missing return 0.
+Trap 2 with d0 = 200 and the parameter block in d1. The AES has events,
+objects and menus, but no dialogs or windows yet. Calls that are missing return 0.
 
 | Number | Call | Notes |
 |---|---|---|
@@ -149,6 +149,12 @@ objects, but no menus, dialogs or windows yet. Calls that are missing return 0.
 | 13 | appl_find | by the name of the program file |
 | 20 to 25 | evnt_keybd, evnt_button, evnt_mouse, evnt_mesag, evnt_timer, evnt_multi | |
 | 26 | evnt_dclick | 175 to 450 milliseconds |
+| 30 | menu_bar | 1 shows it, 0 takes it away, -1 asks whose it is |
+| 31, 32 | menu_icheck, menu_ienable | |
+| 33 | menu_tnormal | |
+| 34 | menu_text | the new text must not be longer |
+| 35 | menu_register | 16 names; -1 when there is no more room |
+| 37 | menu_click | from GEM/3: 1 for click, 0 for hover; the second word says whether to set it |
 | 40, 41, 45 | objc_add, objc_delete, objc_order | |
 | 42, 43 | objc_draw, objc_find | |
 | 44, 47 | objc_offset, objc_change | |
@@ -197,6 +203,37 @@ Time to draw, on an 8 MHz STE in Hatari:
 
 An object that is drawn by the program (G_USERDEF) runs its code in supervisor mode, inside
 the call.
+
+### Menus
+
+A menu opens with a click on its title. Another click chooses an entry. It also works to
+press on the title, move, and let go on an entry. A click elsewhere, or on the title again,
+closes the menu. While one is open, going to another title opens that one.
+
+GEM opened menus as soon as the mouse touched a title, which happens by accident when
+something is near the top of the screen. `menu_click(0, 1)` turns that on, for all
+programs, until the next start.
+
+- The first title of a program's menu is replaced by the logo, whatever it says. Its
+  width stays. The logo is in `tools/logo.txt`.
+- The first menu is put together by the AES: the first entry of the program's own, then a
+  line, then every name from menu_register. Choosing a name sends AC_OPEN (40) with its
+  number in words 3 and 4.
+- An entry that is disabled and begins with `-` is drawn as a line.
+- A menu that would reach over the right edge is moved to the left.
+- Everything else waits while a menu is open, accessories and timers too.
+- What is under a menu is kept in 8000 bytes of the system. A larger menu takes memory
+  for as long as it is open, and does not open if there is none.
+- Clicks on the bar never go to the program.
+- When a program ends, the one that started it gets its bar back.
+
+Time on an 8 MHz STE in Hatari, for the menu of `programs/menus.c`:
+
+| | Low | High |
+|---|---|---|
+| draw the bar, four titles | 9.5 ms | 8.6 ms |
+| open and close File, six entries | 24 ms | 19 ms |
+| move the light to another entry | 5.2 ms | 4.7 ms |
 
 ### Resource files
 

@@ -101,6 +101,28 @@ class Resource:
         self.images.append((self.picture(plane(rows, lambda c: c == "K")), len(rows[0]) // 8, len(rows), 0, 0, color))
         return "b", len(self.images) - 1
 
+    def menu(self, titles):
+        """A menu tree, laid out as resource editors do it.  titles: [(title, [entry])]; an
+        entry is a text, None for a line, or (text, state).  Returns {title or entry: object}."""
+        number = {}
+        self.tree(IBOX, 0, 0, 80, 25)
+        bar = self.add(0, BOX, 0, 0, 80, 1, 0x00001100, dh=2)
+        active = self.add(bar, IBOX, 2, 0, sum(len(t) + 2 for t, _ in titles), 1, dh=3)
+        screen = self.add(0, IBOX, 0, 1, 80, 19, dy=3)
+        x = 0
+        for title, entries in titles:
+            number[title] = self.add(active, TITLE, x, 0, len(title) + 2, 1, ("s", self.string(f" {title} ")), dh=3)
+            wide = max(len(e if isinstance(e, str) else e[0]) for e in entries if e) + 3
+            box = self.add(screen, BOX, x + 2, 0, wide, len(entries), 0x00FF1100)
+            for y, e in enumerate(entries):
+                text, state = e if isinstance(e, tuple) else (e, 0) if e else ("-" * wide, DISABLED)
+                n = self.add(box, STRING, 0, y, wide, 1, ("s", self.string(text if not e else "  " + text, wide)), 0, state)
+                if e:
+                    number[text] = n
+            x += len(title) + 2
+        self.objects[-1][4] |= LASTOB
+        return number
+
     def file(self):
         head = 36
         objects = head
@@ -184,5 +206,25 @@ def show():
     return r
 
 
+def menus():
+    """What programs/menus.c loads; it knows the numbers of the objects"""
+    r = Resource()
+    number = r.menu([("Desk", ["About this program..."]),
+                     ("File", ["Open...   ^O", "New folder...", None, ("Empty trash", DISABLED), None, "Quit      ^Q"]),
+                     ("View", [("Light", CHECKED), "Medium", "Dark"]),
+                     ("Options", ["Allow emptying", "Busy bee", "Menus on hover"])])
+    r.tree(BOX, 4, 8, 32, 7, 0x00011100, 0, SHADOWED)
+    r.add(0, TEXT, 1, 1, 30, 1, r.info("Choose something from the menu", justify=2))
+    r.add(0, TEXT, 1, 4, 30, 1, r.info("", length=30, justify=2), LASTOB)
+    return r, number
+
+
 if __name__ == "__main__":
-    pathlib.Path(sys.argv[1]).write_bytes(show().file())
+    out = pathlib.Path(sys.argv[1])
+    if out.stem == "menus":
+        r, number = menus()
+        for name, n in number.items():
+            print(f"{n:3} {name}")
+    else:
+        r = show()
+    out.write_bytes(r.file())
