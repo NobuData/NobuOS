@@ -1,0 +1,93 @@
+# The AES and the desktop
+
+This is a plan, not a description: none of it exists yet. The pictures are mockups, drawn
+by `tools/mockup.py` with the pixels, fonts and colors an STE has.
+
+The idea is a modern GEM. Programs for GEM keep working, because every call does what its
+documentation says. What the user sees is new.
+
+![The desktop in low resolution](desktop/low-windows.png)
+
+## What the user sees
+
+**The menu bar** is at the top, as before. It begins with a menu of its own for desk
+accessories, marked with an N until the system has a logo. Every program has it.
+
+![The N menu](desktop/low-n.png)
+
+- The N menu holds the program's "About" line and then all accessories. The AES draws the
+  list itself, so there can be more than the six that TOS has room for.
+- It takes the place of the first title of a program's menu, the one called "Desk" by
+  convention. The program's other titles stay where they are.
+
+**The dock** is at the bottom, instead of drive icons on the desktop. It has a folder, a
+separator and a trash can.
+
+- A click on the folder opens a window with all drives.
+- Things dropped on the trash can are deleted. A click on it shows what is inside.
+- Things can be dropped on the folder's drives to copy them there.
+- The space to the left of the separator is where more could go later.
+
+**Windows** are flat: one color for the active title, none for the others. Scroll bars
+are only there when there is more to see. Windows move and change size with their
+contents, not as an outline, because the Blitter is fast enough.
+
+![Menus in medium resolution](desktop/medium-file.png)
+![High resolution](desktop/high-windows.png)
+
+**Colors.** Low resolution uses the 16 colors NobuOS has now. Medium has only four; they
+become white, blue, light gray and black, instead of white, red, green and black. A
+program that sets its own colors is not affected.
+
+## How it is built
+
+- Trap 2 with d0 = 200, as documented. The call table and the switch between programs are
+  in assembly, the rest is C. All drawing goes through the VDI's own routines, without a
+  trap for each shape.
+- One program runs, with any number of accessories beside it. As in GEM, they take turns
+  whenever one of them waits for an event. Each has its own stack and messages.
+- Waiting costs nothing: the processor stops until the next interrupt.
+- What lies under a menu or an alert is saved and put back, so nothing is redrawn.
+- When a program ends, its windows, menu and memory go with it.
+- The desktop is an ordinary GEM program in the ROM. It uses only calls that any program
+  can use, so whatever it needs, others get too.
+
+## The calls
+
+| Part | Calls |
+|---|---|
+| Programs | appl_init, appl_exit, appl_find, appl_read, appl_write, appl_getinfo |
+| Events | evnt_keybd, evnt_button, evnt_mouse, evnt_mesag, evnt_timer, evnt_multi, evnt_dclick |
+| Objects | objc_draw, objc_find, objc_offset, objc_add, objc_delete, objc_order, objc_edit, objc_change |
+| Resources | rsrc_load, rsrc_free, rsrc_gaddr, rsrc_saddr, rsrc_obfix |
+| Mouse | graf_mouse, graf_mkstate, graf_handle, graf_rubberbox, graf_dragbox, graf_movebox, graf_growbox, graf_shrinkbox, graf_watchbox, graf_slidebox |
+| Menus | menu_bar, menu_icheck, menu_ienable, menu_tnormal, menu_text, menu_register |
+| Dialogs | form_do, form_dial, form_alert, form_error, form_center, form_keybd, form_button, fsel_input, fsel_exinput |
+| Windows | wind_create, wind_open, wind_close, wind_delete, wind_get, wind_set, wind_find, wind_update, wind_calc, wind_new |
+| Shell | shel_read, shel_write, shel_get, shel_put, shel_find, shel_envrn, scrp_read, scrp_write |
+
+appl_tplay and appl_trecord come last, if anything turns out to need them.
+
+## Steps
+
+Each step is an issue and a pull request, with tests in all resolutions and a video.
+
+1. Programs, messages and events
+2. Objects and resource files
+3. The menu bar and the N menu
+4. Dialogs, alerts and the file selector
+5. Windows
+6. Desk accessories
+7. The desktop: menu, dock and drives
+8. Folder windows
+9. The trash
+10. Starting programs, and keeping settings
+
+## Still to be decided
+
+- **Is the trash a place or an end?** Suggested: on a hard disk, things move to a hidden
+  folder and stay there until the trash is emptied. On a floppy there is little room, so
+  they are deleted at once, after a question.
+- **Does the dock stay while a program runs?** Suggested: no. The program gets the whole
+  screen, and the dock is back when it ends. On the desktop, windows at full size end
+  above the dock.
