@@ -170,7 +170,8 @@ will go straight to the disk.
 | 60,000 bytes in one piece | 3.4 s | 0.09 s |
 | a small file, three folders down | 0.4 s | 5 ms |
 
-The first time includes about 1.2 seconds for the motor to start.
+The first figure for the large file includes about 1.2 seconds for the motor to start;
+for the small one the motor was already running.
 
 A changed disk is noticed by its write protection sensor, as on TOS: sliding a disk
 in or out covers it. Then the start of the disk is compared with what was there before.
