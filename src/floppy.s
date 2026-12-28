@@ -15,6 +15,7 @@
         .include "src/hw.inc"
         .text
         .globl  floppy_vectors,floppy_init,floppy_tick,floppy_same
+        .globl  do_rw,parse_bpb
         .globl  floprd,flopwr,flopver,floprate,rwabs,getbpb,mediach
 
         .equ    FDC,        0xFFFF8604      | data: controller register, or sector count
@@ -558,12 +559,13 @@ rwabs:  bsr     files_sync                  | the disk as the program should see
         move.l  hdv_rw.w,a1
         move.w  10(a0),-(sp)                | drive and flags, for later
         move.w  (a0),-(sp)
+        move.l  12(a0),-(sp)                | for sector numbers above 65534
         move.w  10(a0),-(sp)
         move.l  6(a0),-(sp)
         move.l  2(a0),-(sp)
         move.w  (a0),-(sp)
         jsr     (a1)
-        lea     12(sp),sp
+        lea     16(sp),sp
         btst    #0,1(sp)
         beq     1f
         move.l  d0,-(sp)
@@ -585,6 +587,8 @@ mediach:
 
 do_mediach:
         move.w  4(sp),d0
+        cmpi.w  #2,d0
+        bhs     hard_mediach
         cmp.w   _nflops.w,d0
         bhs     3f
         move.l  a5,-(sp)
@@ -620,6 +624,8 @@ floppy_same:
 
 | 4(sp) = flags, buffer, count, first, drive.  flags: 1 write, 2 even if changed
 do_rw:  move.w  14(sp),d0
+        cmpi.w  #2,d0
+        bhs     hard_rw
         cmp.w   _nflops.w,d0
         bhs     8f
         btst    #1,5(sp)
@@ -712,8 +718,93 @@ do_rw:  move.w  14(sp),d0
 8:      moveq   #EUNDEV,d0
         rts
 
+        | Numbers in the boot sector have their low byte first.  Leaves eq if it is 0.
+        .macro  LITTLE at,reg
+        moveq   #0,\reg
+        move.b  \at+1(a4),\reg
+        lsl.w   #8,\reg
+        move.b  \at(a4),\reg
+        tst.w   \reg
+        .endm
+
+| Boot sector a4 -> what Getbpb says of the disk at a3.   -> eq if it makes sense
+| changes d0-d2/d5-d7/a2
+parse_bpb:
+        move.l  a3,a2
+        LITTLE  0x0B,d0                     | bytes in a sector: 512 to 16384
+        move.w  d0,d1
+        subq.w  #1,d1
+        and.w   d0,d1
+        bne     8f                          | no power of two
+        cmpi.w  #512,d0
+        blo     8f
+        cmpi.w  #16384,d0
+        bhi     8f
+        move.w  d0,(a2)+
+        moveq   #0,d1
+        move.b  0x0D(a4),d1                 | sectors in a cluster
+        beq     8f
+        move.w  d1,(a2)+
+        mulu    d1,d0
+        move.w  d0,(a2)+
+        LITTLE  0x11,d2                     | root folder
+        lsl.l   #5,d2
+        divu    (a3),d2
+        move.w  d2,(a2)+
+        LITTLE  0x16,d5                     | FAT
+        beq     8f
+        move.w  d5,(a2)+
+        LITTLE  0x0E,d6                     | sectors before it
+        bne     1f
+        moveq   #1,d6
+1:      moveq   #0,d7
+        move.b  0x10(a4),d7                 | FATs
+        cmpi.w  #1,d7
+        beq     2f
+        moveq   #2,d7
+        add.w   d5,d6
+2:      move.w  d6,(a2)+                    | where the last one is
+        add.w   d5,d6
+        add.w   d2,d6
+        move.w  d6,(a2)+                    | first cluster
+        LITTLE  0x13,d0
+        bne     3f
+        LITTLE  0x22,d0                     | more than 65535 sectors
+        swap    d0
+        move.b  0x21(a4),d0
+        lsl.w   #8,d0
+        move.b  0x20(a4),d0
+3:      sub.l   d6,d0
+        bls     8f
+        divu    d1,d0
+        bvs     8f
+        cmpi.w  #65524,d0
+        bhi     8f
+        moveq   #0,d6
+        cmpi.w  #1,d7
+        bne     4f
+        moveq   #2,d6                       | bit 1: only one FAT
+4:      cmpi.w  #4085,d0
+        bls     5f
+        addq.w  #1,d6                       | bit 0: 16-bit entries
+        mulu    (a3),d5                     | never more than the FAT has entries for
+        lsr.l   #1,d5
+        subq.l  #2,d5
+        andi.l  #0xFFFF,d0
+        cmp.l   d5,d0
+        bls     5f
+        move.w  d5,d0
+5:      move.w  d0,(a2)+                    | clusters
+        move.w  d6,(a2)
+        moveq   #0,d0
+        rts
+8:      moveq   #1,d0
+        rts
+
 | 4(sp) = drive -> the description of its disk, or 0
-do_bpb: movem.l d2-d7/a2-a6,-(sp)
+do_bpb: cmpi.w  #2,4(sp)
+        bhs     hard_bpb
+        movem.l d2-d7/a2-a6,-(sp)
         move.w  44+4(sp),d3
         cmp.w   _nflops.w,d3
         bhs     8f
@@ -733,57 +824,11 @@ do_bpb: movem.l d2-d7/a2-a6,-(sp)
         mulu    #32,d0
         lea     bpbs,a3
         adda.w  d0,a3
-        move.l  a3,a2
-
-        | Numbers in the boot sector have their low byte first.
-        .macro  LITTLE at,reg
-        moveq   #0,\reg
-        move.b  \at+1(a4),\reg
-        lsl.w   #8,\reg
-        move.b  \at(a4),\reg
-        .endm
-        LITTLE  0x0B,d0                     | bytes in a sector
-        cmpi.w  #512,d0
+        bsr     parse_bpb
         bne     8f
-        move.w  d0,(a2)+
-        moveq   #0,d1
-        move.b  0x0D(a4),d1                 | sectors in a cluster
-        beq     8f
-        move.w  d1,(a2)+
-        mulu    d1,d0
-        move.w  d0,(a2)+
-        LITTLE  0x11,d2                     | root folder
-        lsr.w   #4,d2
-        move.w  d2,(a2)+
-        LITTLE  0x16,d5                     | FAT
-        beq     8f
-        move.w  d5,(a2)+
-        LITTLE  0x0E,d6                     | sectors before it
-        bne     1f
-        moveq   #1,d6
-1:      moveq   #0,d7
-        move.b  0x10(a4),d7                 | FATs
-        cmpi.w  #1,d7
-        beq     2f
-        moveq   #2,d7
-        add.w   d5,d6
-2:      move.w  d6,(a2)+                    | where the last one is
-        add.w   d5,d6
-        add.w   d2,d6
-        move.w  d6,(a2)+                    | first cluster
-        LITTLE  0x13,d5
-        sub.l   d6,d5
-        ble     8f
-        divu    d1,d5
-        move.w  d5,(a2)+                    | clusters
-        clr.w   (a2)
-        cmpi.w  #1,d7
-        bne     3f
-        move.w  #2,(a2)                     | bit 1: only one FAT
-3:      cmpi.w  #4085,d5
-        bls     4f
-        ori.w   #1,(a2)                     | bit 0: 16-bit entries
-4:      LITTLE  0x1A,d0
+        cmpi.w  #512,(a3)
+        bne     8f
+        LITTLE  0x1A,d0
         beq     8f
         move.w  d0,T_SIDES(a5)
         LITTLE  0x18,d0

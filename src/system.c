@@ -119,16 +119,16 @@ static void copy_name(char *to, const char *from)
         ;
 }
 
-/* Start every program in the AUTO folder of drive A, as TOS does. */
+/* Start every program in the AUTO folder of the current drive, as TOS does. */
 static void run_auto(void)
 {
     static struct dta found;
     static char path[24];
 
     Fsetdta(&found);
-    for (long r = Fsfirst("A:\\AUTO\\*.PRG", 7); r == 0; r = Fsnext()) {
-        copy_name(path, "A:\\AUTO\\");
-        copy_name(path + 8, found.name);
+    for (long r = Fsfirst("\\AUTO\\*.PRG", 7); r == 0; r = Fsnext()) {
+        copy_name(path, "\\AUTO\\");
+        copy_name(path + 6, found.name);
         Pexec(0, path, "", 0L);
         Fsetdta(&found);
     }
@@ -158,29 +158,37 @@ static void ended(long result)
 }
 
 /*
- * Stands in for a desktop: runs the AUTO folder, then shows the programs on the
- * disk in drive A and starts the one that is picked.
+ * Stands in for a desktop: runs the AUTO folder of drive C, or of A if there is no
+ * hard disk, then shows the programs on that drive and starts the one that is picked.
  */
 void shell(void)
 {
     extern const u16 welcome[];
     static struct dta found;
     static char names[MOST][16];
-    static const char *const kinds[] = { "A:\\*.PRG", "A:\\*.TOS", "A:\\*.TTP" };
+    static const char *const kinds[] = { "\\*.PRG", "\\*.TOS", "\\*.TTP" };
     u32 start = REG32(0x4BA);
 
     floppy_init();
+    if (!(REG8(REG32(0xE00024)) & 8))       /* Alternate held: leave hard disks alone */
+        hard_init();
     while (REG32(0x4BA) < start + 300)      /* leave the RAM result up a moment */
         ;
     set_palette();
     console_init();
+    if (REG32(0x4C2) & 4) {                 /* start from drive C */
+        *(volatile u16 *)0x446 = 2;
+        Dsetdrv(2);
+    }
     run_auto();
     for (;;) {
-        u16 count = 0;
+        u16 count = 0, drive = Dgetdrv();
         long result = -33;
         char key;
 
-        Cconws("\033E\033q\033v\033f\033pNobuOS\033q\r\n\n1  the demo in this ROM\r\n");
+        Cconws("\033E\033q\033v\033f\033pNobuOS\033q  Drive ");
+        Cconout('A' + drive);
+        Cconws("\r\n\n1  the demo in this ROM\r\n");
         Fsetdta(&found);
         for (u16 k = 0; k < 3; k++) {
             result = Fsfirst(kinds[k], 1);
@@ -196,14 +204,21 @@ void shell(void)
             Cconws("\r\n");
         }
         if (!count)
-            Cconws(result == -33 ? "\r\nNo programs on the disk in drive A.\r\n"
-                                 : "\r\nNo disk that can be read in drive A.\r\n");
-        Cconws("\r\nPress a key to start one, or Space to\r\nlook at the disk again.");
+            Cconws(result == -33 ? "\r\nNo programs on this drive.\r\n"
+                                 : "\r\nNo disk that can be read.\r\n");
+        Cconws("\r\nPress a key to start one, Space to\r\nlook again, or Tab for another drive.");
 
         key = Cnecin();
         if (key >= 'a' && key <= 'z')
             key -= 32;
-        if (key == '1') {
+        if (key == '\t') {
+            u32 there = REG32(0x4C2);
+
+            do
+                drive = (drive + 1) & 15;
+            while (!(there >> drive & 1) && drive);
+            Dsetdrv(drive);
+        } else if (key == '1') {
             long page = load_image(welcome, 0, 0);
 
             Cconws("\033E");
@@ -211,8 +226,8 @@ void shell(void)
         } else if (key >= 'A' && key < 'A' + count) {
             static char path[20];
 
-            copy_name(path, "A:\\");
-            copy_name(path + 3, names[key - 'A']);
+            copy_name(path, "\\");
+            copy_name(path + 1, names[key - 'A']);
             Cconws("\033E");
             ended(Pexec(0, path, "", 0L));
         }

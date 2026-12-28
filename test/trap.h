@@ -90,6 +90,10 @@
 #define Fsfirst(p, a)         T_wlw(1, 0x4E, p, a)
 #define Fsnext()              T_w(1, 0x4F)
 #define Fdatime(p, h, s)      TRAP(1, W(4) W(3) L(2) W(1), 10, IW(0x57), IL(p), IW(h), IW(s))
+#define Rwabsl(f, p, n, r, d) \
+    TRAP(13, L(6) W(5) "move.w #-1,-(sp)\n\t" W(4) L(3) W(2) W(1), 18, IW(4), IW(f), IL(p), IW(n), IW(d), IL(r))
+#define Dmaread(r, n, p, d)  TRAP(14, W(5) L(4) W(3) L(2) W(1), 14, IW(42), IL(r), IW(n), IL(p), IW(d))
+#define Dmawrite(r, n, p, d) TRAP(14, W(5) L(4) W(3) L(2) W(1), 14, IW(43), IL(r), IW(n), IL(p), IW(d))
 #define Rwabs(f, p, n, r, d)  TRAP(13, W(6) W(5) W(4) L(3) W(2) W(1), 14, IW(4), IW(f), IL(p), IW(n), IW(r), IW(d))
 #define Getbpb(d)             T_ww(13, 7, d)
 #define Mediach(d)            T_ww(13, 9, d)

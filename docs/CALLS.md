@@ -42,6 +42,7 @@ return with nothing done.
 | | 5 | Setscreen | a new resolution clears the screen and resets the console |
 | | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
 | | 8, 9, 19, 41 | Floprd, Flopwr, Flopver, Floprate | |
+| | 42, 43 | Dmaread, Dmawrite | devices 0 to 7, on the ACSI port |
 | | 12, 25 | Midiws, Ikbdws | |
 | | 13 | Mfpint | |
 | | 14 | Iorec | keyboard and MIDI only |
@@ -159,7 +160,7 @@ clear, and the largest free block. If its main routine just returns, it ends wit
 
 ## Disks
 
-Floppies with 512-byte sectors and a FAT of 12 or 16 bits. A track is read in one turn of the disk with the controller's multiple-sector
+Floppies have 512-byte sectors and a FAT of 12 or 16 bits. A track is read in one turn of the disk with the controller's multiple-sector
 command, which gives about 25 KB a second.
 
 The cache holds pieces of nine sectors, so reading one sector brings in the rest of its
@@ -206,6 +207,30 @@ A changed disk is noticed by its write protection sensor, as on TOS: sliding a d
 in or out covers it. Then the start of the disk is compared with what was there before.
 If it is another disk, the cache, open files and current folders of the old one are
 dropped.
+
+### Hard disks
+
+Drives C to P are the partitions of hard disks and memory cards on the ACSI port. The
+driver is in the ROM, so nothing has to be loaded from the disk first. It looks for the
+devices 0 to 7 at boot and gives one that is still starting ten seconds. If there is a
+drive C, its AUTO folder runs instead of that of drive A, and it becomes the current
+drive. Hold Alternate during boot to leave the hard disks alone.
+
+| Partition table | Types |
+|---|---|
+| Atari | GEM, BGM, and more of them inside XGM |
+| PC | FAT16 (04, 06, 0E), and more of them inside extended partitions (05, 0F) |
+
+Partitions may claim sectors of up to 16 KB, as Atari's do above 32 MB, and hold up to
+65,524 clusters. Commands beyond the first gigabyte of a device use the long form that
+the ICD host adapter introduced. Free clusters are counted once and then kept: 0.3
+seconds for 51,000 of them in Hatari.
+
+If a card is changed while the machine runs, its drives return -14 (E_CHNG) until the
+next reset, and nothing is written to the new card.
+
+A driver that is loaded later can take over through the hdv_ vectors. The files then go
+through it too, as long as its sectors have 512 bytes.
 
 ## Console
 

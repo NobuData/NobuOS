@@ -11,11 +11,11 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 11.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 87 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
-reads and writes floppy disks, and starts TOS programs from them, those in the AUTO
-folder first. It cannot format disks or use hard disks yet and has no AES, so programs
-with windows do not work. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 12.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 89 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
+them, those in the AUTO folder first. It cannot format disks yet and has no AES, so
+programs with windows do not work. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -70,6 +70,7 @@ screen turns a solid color:
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
 | `src/floppy.s` | the floppy controller, and the BIOS disk calls |
+| `src/hard.s` | hard disks on the ACSI port, and their partitions |
 | `src/cache.s` | disk cache |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |

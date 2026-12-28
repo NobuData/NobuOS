@@ -41,7 +41,8 @@
         .equ    ENMFIL,     -49
         .equ    ERANGE,     -64
 
-        | A drive
+        | A drive.  Sectors have 512 bytes here, whatever the disk says: partitions
+        | above 32 MB claim to have larger ones.
         .equ    D_READY,    0               | the rest is valid
         .equ    D_NUMBER,   2
         .equ    D_FAT,      4               | first sector of the FAT to read
@@ -51,14 +52,15 @@
         .equ    D_CLUSTER,  12              | sectors in a cluster
         .equ    D_CLUSTERS, 14              | on the disk
         .equ    D_WIDE,     16              | 16-bit FAT
-        .equ    D_SECTORS,  18              | on the disk
+        .equ    D_FATS,     18              | copies of the FAT: 1 or 2
         .equ    D_SUM,      20              | of the first two sectors, to know it again
-        .equ    D_FATS,     24              | copies of the FAT: 1 or 2
-        .equ    D_FATSIZE,  26              | sectors
+        .equ    D_SECTORS,  24              | on the disk
         .equ    D_LOW,      28              | first and last sector of the FAT that was
         .equ    D_HIGH,     30              |   changed, and not in the copy; low > high: none
         .equ    D_HINT,     32              | no cluster below this one is free
-        .equ    D_SIZE,     34
+        .equ    D_FATSIZE,  34              | sectors
+        .equ    D_FREE,     36              | free clusters; -1 = not counted yet
+        .equ    D_SIZE,     40
         .equ    DRIVES,     16
 
         | An open file
@@ -72,12 +74,12 @@
         .equ    F_AT,       20
         .equ    F_TIME,     24              | time and date
         .equ    F_USERS,    28              | handles that share it
-        .equ    F_ESECTOR,  30              | where its entry is: sector, offset in it
-        .equ    F_EOFFSET,  32
-        .equ    F_CHANGED,  34              | the entry has to be written
-        .equ    F_STAMPED,  36              | with the time that Fdatime set
-        .equ    F_MODE,     38              | as for Fopen
-        .equ    F_SIZE,     40
+        .equ    F_EOFFSET,  30              | where its entry is: offset, sector
+        .equ    F_ESECTOR,  32
+        .equ    F_CHANGED,  36              | the entry has to be written
+        .equ    F_STAMPED,  38              | with the time that Fdatime set
+        .equ    F_MODE,     40              | as for Fopen
+        .equ    F_SIZE,     44
         .equ    FILES,      40
         .equ    FIRST,      6               | handles below are the standard ones
 
@@ -194,7 +196,8 @@ add_up: moveq   #0,d0
 | changes d0-d2/a0-a1
 start_written:
         move.l  a5,-(sp)
-        move.w  (a2),d0                     | drive
+        moveq   #0,d0
+        move.b  (a2),d0                     | drive
         mulu    #D_SIZE,d0
         lea     drives,a5
         adda.l  d0,a5
@@ -223,23 +226,40 @@ mount:  bsr     forget
         tst.l   d0
         beq     8f
         move.l  d0,a0
-        cmpi.w  #512,(a0)
+        moveq   #0,d2
+        move.w  (a0),d2
+        moveq   #9,d1
+        lsr.w   d1,d2                       | d2 = sectors of 512 bytes in one of its
+        beq     8f
+        cmpi.w  #1,d2
+        beq     1f
+        cmpi.w  #2,D_NUMBER(a5)             | only the driver of this ROM is asked for
+        blo     8f                          |   parts of them
+        move.l  hdv_rw.w,a1
+        cmpa.l  #do_rw,a1
         bne     8f
-        move.w  2(a0),D_CLUSTER(a5)
+1:      move.w  2(a0),d0
+        mulu    d2,d0
+        move.w  d0,D_CLUSTER(a5)
         move.w  6(a0),d0                    | sectors of the root folder
+        mulu    d2,d0
         move.w  12(a0),d1
+        mulu    d2,d1
         move.w  d1,D_DATA(a5)
         sub.w   d0,d1
         move.w  d1,D_ROOT(a5)
         lsl.w   #4,d0
         move.w  d0,D_ENTRIES(a5)
+        move.w  8(a0),d0
+        mulu    d2,d0
+        move.w  d0,D_FATSIZE(a5)
         move.w  10(a0),d1                   | last FAT
-        move.w  16(a0),d0
-        move.w  8(a0),D_FATSIZE(a5)
+        mulu    d2,d1
         move.w  #1,D_FATS(a5)
+        move.w  16(a0),d0
         btst    #1,d0
         bne     4f
-        sub.w   8(a0),d1                    | the first of two
+        sub.w   D_FATSIZE(a5),d1            | the first of two
         move.w  #2,D_FATS(a5)
 4:      move.w  d1,D_FAT(a5)
         andi.w  #1,d0
@@ -247,8 +267,12 @@ mount:  bsr     forget
         move.w  14(a0),d0
         move.w  d0,D_CLUSTERS(a5)
         mulu    D_CLUSTER(a5),d0
-        add.w   D_DATA(a5),d0
-        move.w  d0,D_SECTORS(a5)
+        moveq   #0,d1
+        move.w  D_DATA(a5),d1
+        add.l   d1,d0
+        move.l  d0,D_SECTORS(a5)
+        moveq   #-1,d0
+        move.l  d0,D_FREE(a5)
         bsr     sum
         tst.l   d1
         bmi     8f
@@ -281,8 +305,7 @@ forget: clr.w   D_READY(a5)
         moveq   #FILES-1,d1
 1:      cmpa.l  F_DRIVE(a0),a5
         bne     2f
-        move.w  #-1,F_FIRST(a0)
-        clr.w   F_CHANGED(a0)
+        move.w  #-1,F_FIRST(a0)             | F_CHANGED stays: Fclose has to tell
 2:      lea     F_SIZE(a0),a0
         dbra    d1,1b
         move.w  D_NUMBER(a5),d1             | every running program: root folder
@@ -301,11 +324,13 @@ no_changes:
 1:      move.w  #-1,D_LOW(a5)
         clr.w   D_HIGH(a5)
         move.w  #2,D_HINT(a5)
+        moveq   #-1,d0
+        move.l  d0,D_FREE(a5)
         rts
 
-| Sector d1.w of drive a5 -> a0 = data, d2 = sectors in a row   (d0, flags: error)
+| Sector d1.l of drive a5 -> a0 = data, d2 = sectors in a row   (d0, flags: error)
 sector: move.w  D_NUMBER(a5),d0
-        move.w  D_SECTORS(a5),d2
+        move.l  D_SECTORS(a5),d2
         bra     cache_get
 
 | d0.w = cluster -> d0.w = the next one, 0 after the last; or negative long
@@ -319,6 +344,7 @@ next_cluster:
         bhs     7f                          | not a cluster: the FAT is damaged
         tst.w   D_WIDE(a5)
         beq     1f
+        moveq   #0,d1
         move.w  d3,d1
         lsr.w   #8,d1
         add.w   D_FAT(a5),d1
@@ -361,7 +387,8 @@ next_cluster:
         blo     8f
         moveq   #0,d0
         bra     8f
-3:      move.w  d3,d1                       | byte d3.w of the FAT -> d0
+3:      moveq   #0,d1
+        move.w  d3,d1                       | byte d3.w of the FAT -> d0
         lsr.w   #8,d1
         lsr.w   #1,d1
         add.w   D_FAT(a5),d1
@@ -380,12 +407,16 @@ next_cluster:
         tst.l   d0
         rts
 
-| d0.w = cluster -> d1.w = its first sector
+| d0.w = cluster -> d1.l = its first sector
 first_sector:
         move.w  d0,d1
         subq.w  #2,d1
         mulu    D_CLUSTER(a5),d1
-        add.w   D_DATA(a5),d1
+        move.l  d2,-(sp)
+        moveq   #0,d2
+        move.w  D_DATA(a5),d2
+        add.l   d2,d1
+        move.l  (sp)+,d2
         rts
 
 | ----------------------------------------------------------------- changes ---
@@ -406,9 +437,11 @@ flush:  move.w  D_LOW(a5),d1                | the second FAT gets what the first
         bhi     3f
         move.w  d1,-(sp)
         add.w   D_FAT(a5),d1
+        andi.l  #0xFFFF,d1
         bsr     sector
         bmi     8f
         move.l  a0,a2                       | stays: it is the one used last
+        moveq   #0,d1
         move.w  (sp),d1
         add.w   D_FAT(a5),d1
         add.w   D_FATSIZE(a5),d1
@@ -450,8 +483,7 @@ abandon:
         bne     2f
         tst.w   F_CHANGED(a0)
         beq     2f
-        move.w  #-1,F_FIRST(a0)
-        clr.w   F_CHANGED(a0)
+        move.w  #-1,F_FIRST(a0)             | F_CHANGED stays: Fclose has to tell
 2:      lea     F_SIZE(a0),a0
         dbra    d1,1b
         move.l  (sp)+,d0
@@ -580,6 +612,7 @@ fat_sector:
         bls     2f
         move.w  d1,D_HIGH(a5)
 2:      add.w   D_FAT(a5),d1
+        andi.l  #0xFFFF,d1
         bra     sector
 
 | Take a free cluster and put it behind cluster d1.w; d1 = 0: it begins something new.
@@ -600,7 +633,9 @@ allocate:
         cmp.w   D_CLUSTERS(a5),d0
         blo     3f
         moveq   #2,d3                       | go on from the first one
-3:      bsr     raw_entry
+3:      tst.w   D_WIDE(a5)
+        bne     7f
+        bsr     raw_entry
         bmi     9f
         beq     4f
         addq.w  #1,d3
@@ -621,10 +656,39 @@ allocate:
         move.w  d3,d1
         bsr     set_cluster
         bmi     9f
-6:      moveq   #0,d0
+6:      tst.l   D_FREE(a5)
+        ble     61f
+        subq.l  #1,D_FREE(a5)
+61:     moveq   #0,d0
         move.w  d3,d0
+        tst.l   d0                          | (the word alone could look negative)
 9:      movem.l (sp)+,d3-d5
         rts
+
+7:      moveq   #0,d1                       | 16 bits: look through a sector at a time
+        move.w  d3,d1
+        lsr.w   #8,d1
+        add.w   D_FAT(a5),d1
+        bsr     sector
+        bmi     9b
+        move.w  D_CLUSTERS(a5),d1
+        addq.w  #2,d1
+        moveq   #0,d0
+        move.b  d3,d0
+        add.w   d0,d0
+        adda.w  d0,a0
+71:     tst.w   (a0)+
+        beq     4b
+        addq.w  #1,d3
+        subq.w  #1,d4
+        beq     72f
+        cmp.w   d1,d3
+        beq     2b
+        tst.b   d3
+        bne     71b
+        bra     2b
+72:     moveq   #0,d0
+        bra     9b
 
 | Give back cluster d0.w and all that follow it.  -> d0 = 0 or an error (flags set)
 | changes d1-d2/a0-a1
@@ -646,7 +710,10 @@ release:
         moveq   #0,d1
         bsr     set_cluster
         bmi     9f
-        move.w  d4,d3
+        tst.l   D_FREE(a5)
+        bmi     3f
+        addq.l  #1,D_FREE(a5)
+3:      move.w  d4,d3
         bra     1b
 8:      moveq   #0,d0
 9:      movem.l (sp)+,d3-d4
@@ -657,10 +724,10 @@ release:
 blank_cluster:
         movem.l d3-d4,-(sp)
         bsr     first_sector
-        move.w  d1,d3
+        move.l  d1,d3
         move.w  D_CLUSTER(a5),d4
 1:      move.w  D_NUMBER(a5),d0
-        move.w  d3,d1
+        move.l  d3,d1
         bsr     cache_new
         bne     9f
         move.l  a0,a1
@@ -671,7 +738,7 @@ blank_cluster:
         clr.l   (a1)+
         dbra    d1,2b
         bsr     changed
-        addq.w  #1,d3
+        addq.l  #1,d3
         subq.w  #1,d4
         bne     1b
         moveq   #0,d0
@@ -688,6 +755,7 @@ entry:  tst.w   d3
         bne     1f
         cmp.w   D_ENTRIES(a5),d4
         bhs     8f
+        moveq   #0,d1
         move.w  D_ROOT(a5),d1
         bra     3f
 1:      move.w  D_CLUSTER(a5),d1
@@ -703,10 +771,11 @@ entry:  tst.w   d3
         bra     1b
 2:      move.w  d3,d0
         bsr     first_sector
-3:      move.w  d4,d0
+3:      moveq   #0,d0
+        move.w  d4,d0
         lsr.w   #4,d0
-        add.w   d0,d1
-        move.w  d1,entry_sector
+        add.l   d0,d1
+        move.l  d1,entry_sector
         bsr     sector
         bmi     9f
         moveq   #15,d1
@@ -871,8 +940,8 @@ in_use: lea     open_files,a1
         bne     2f
         cmpi.w  #-1,F_FIRST(a1)
         beq     2f
-        move.w  F_ESECTOR(a1),d2
-        cmp.w   entry_sector,d2
+        move.l  F_ESECTOR(a1),d2
+        cmp.l   entry_sector,d2
         bne     2f
         move.w  F_EOFFSET(a1),d2
         cmp.w   entry_offset,d2
@@ -887,7 +956,7 @@ in_use: lea     open_files,a1
 | The entry looked at last, once more: it may have left the cache since.
 | -> a0, d0 = 0 or an error (flags set)     changes d1-d2/a1
 same_entry:
-        move.w  entry_sector,d1
+        move.l  entry_sector,d1
         bsr     sector
         bmi     1f
         adda.w  entry_offset,a0
@@ -1026,9 +1095,13 @@ dfree:  movem.l d3-d4/a4-a5,-(sp)
         move.l  (a0)+,a4
         bsr     numbered
         bne     9f
+        move.l  D_FREE(a5),d4               | counted once, then kept
+        bpl     4f
         moveq   #0,d4
         move.w  #2,d3
         move.w  D_CLUSTERS(a5),-(sp)
+        tst.w   D_WIDE(a5)
+        bne     5f
 1:      tst.w   (sp)
         beq     3f
         bsr     raw_entry
@@ -1038,8 +1111,28 @@ dfree:  movem.l d3-d4/a4-a5,-(sp)
 2:      addq.w  #1,d3
         subq.w  #1,(sp)
         bra     1b
+5:      moveq   #0,d1                       | 16 bits: a sector at a time
+        move.w  d3,d1
+        lsr.w   #8,d1
+        add.w   D_FAT(a5),d1
+        bsr     sector
+        bmi     8f
+        moveq   #0,d0
+        move.b  d3,d0
+        add.w   d0,d0
+        adda.w  d0,a0
+6:      tst.w   (a0)+
+        bne     7f
+        addq.l  #1,d4
+7:      subq.w  #1,(sp)
+        beq     3f
+        addq.w  #1,d3
+        tst.b   d3
+        bne     6b
+        bra     5b
 3:      addq.l  #2,sp
-        move.l  d4,(a4)+
+        move.l  d4,D_FREE(a5)
+4:      move.l  d4,(a4)+
         moveq   #0,d0
         move.w  D_CLUSTERS(a5),d0
         move.l  d0,(a4)+
@@ -1129,7 +1222,7 @@ dcreate:
         bmi     7f
         beq     8f
         move.w  d0,d6                       | d6 = its cluster
-        move.w  entry_sector,-(sp)
+        move.l  entry_sector,-(sp)
         move.w  entry_offset,-(sp)
         bsr     blank_cluster
         bmi     6f
@@ -1147,7 +1240,7 @@ dcreate:
         move.w  d7,d1
         bsr     make_entry
         move.w  (sp)+,entry_offset
-        move.w  (sp)+,entry_sector
+        move.l  (sp)+,entry_sector
         bsr     same_entry
         bmi     7f
         lea     pattern,a3
@@ -1157,7 +1250,7 @@ dcreate:
         moveq   #0,d0
 7:      bsr     finish
         bra     9f
-6:      addq.l  #4,sp
+6:      addq.l  #6,sp
         bra     7b
 8:      moveq   #EACCDN,d0
         bra     7b                          | (its folder may have grown)
@@ -1193,7 +1286,7 @@ ddelete:
         move.l  0x24(a0),d1                 | the program that started this one
         move.l  d1,a0
         bne     1b
-        move.w  entry_sector,-(sp)
+        move.l  entry_sector,-(sp)
         move.w  entry_offset,-(sp)
         move.w  d7,d3
         moveq   #2,d4                       | behind "." and ".."
@@ -1209,14 +1302,14 @@ ddelete:
 3:      addq.w  #1,d4
         bra     2b
 4:      move.w  (sp)+,entry_offset
-        move.w  (sp)+,entry_sector
+        move.l  (sp)+,entry_sector
         bsr     same_entry
         bmi     9f
         bsr     delete
         bsr     finish
         bra     9f
 5:      moveq   #EACCDN,d0
-6:      addq.l  #4,sp
+6:      addq.l  #6,sp
         bra     9f
 7:      moveq   #EPTHNF,d0
         bra     9f
@@ -1537,7 +1630,7 @@ file_open:
 | File a4 is the one of entry a0.           keeps d0, changes d1
 from_entry:
         move.l  a5,F_DRIVE(a4)
-        move.w  entry_sector,F_ESECTOR(a4)
+        move.l  entry_sector,F_ESECTOR(a4)
         move.w  entry_offset,F_EOFFSET(a4)
         LITTLE  E_CLUSTER(a0),d1
         move.w  d1,F_FIRST(a4)
@@ -1596,6 +1689,9 @@ close_file:
         moveq   #0,d0
         tst.w   F_CHANGED(a4)
         beq     9f
+        moveq   #E_CHNG,d0
+        cmpi.w  #-1,F_FIRST(a4)
+        beq     9f                          | lost already
         move.l  F_DRIVE(a4),a5
         move.w  D_NUMBER(a5),d0
         bsr     drive                       | is it still the same disk?
@@ -1613,7 +1709,7 @@ close_file:
 | Bring the entry of file a4 up to date.    -> d0 = 0 or an error (flags set)
 | changes d1-d2/a0-a1
 write_entry:
-        move.w  F_ESECTOR(a4),entry_sector
+        move.l  F_ESECTOR(a4),entry_sector
         move.w  F_EOFFSET(a4),entry_offset
         tst.w   F_STAMPED(a4)
         bne     1f
@@ -1766,7 +1862,8 @@ frename:
         moveq   #ENTRY/4-1,d0
 1:      move.l  (a0)+,(a1)+
         dbra    d0,1b
-        move.l  entry_sector,a6             | and entry_offset
+        move.l  entry_sector,a6
+        move.w  entry_offset,old_offset
         move.l  a5,-(sp)
         move.l  a4,a1
         bsr     walk
@@ -1786,9 +1883,13 @@ frename:
         bne     2f
         cmpa.l  entry_sector,a6             | taken, or its own name
         bne     8f
+        move.w  entry_offset,d0
+        cmp.w   old_offset,d0
+        bne     8f
         moveq   #0,d0
         bra     9f
 2:      move.l  a6,entry_sector
+        move.w  old_offset,entry_offset
         cmp.w   d6,d7
         beq     4f
 
@@ -1807,6 +1908,7 @@ frename:
         dbra    d0,3b
         bsr     put_name
         move.l  a6,entry_sector
+        move.w  old_offset,entry_offset
         bsr     same_entry
         bmi     5f
         move.b  #0xE5,(a0)
@@ -2069,13 +2171,13 @@ file_write:
         bls     11f
         move.l  d6,d0
 11:     move.w  d0,d6
-        move.w  d5,d1
+        move.l  d5,d1
         move.w  d0,d2
         move.w  D_NUMBER(a5),d0
         bsr     cache_drop
         move.l  a5,changed_drive
         move.w  d6,d0
-        move.w  d5,d1
+        move.l  d5,d1
         move.w  D_NUMBER(a5),d2
         move.l  a3,a0
         bsr     disk_write
@@ -2098,7 +2200,7 @@ file_write:
         bls     21f
         move.l  d7,d3                       | d3 = bytes for this sector
 21:     move.w  D_NUMBER(a5),d0
-        move.w  d5,d1
+        move.l  d5,d1
         tst.w   d4
         bne     22f
         cmpi.w  #512,d3
@@ -2141,7 +2243,7 @@ file_write:
         bsr     moved_on
         beq     5f
         moveq   #0,d4
-        addq.w  #1,d5
+        addq.l  #1,d5
         subq.l  #1,d6
         bne     2b
         bra     1b
@@ -2179,8 +2281,11 @@ tell_others:
         bne     2f
         cmpi.w  #-1,F_FIRST(a0)
         beq     2f
-        move.l  F_ESECTOR(a0),d0            | and F_EOFFSET
+        move.l  F_ESECTOR(a0),d0
         cmp.l   F_ESECTOR(a4),d0
+        bne     2f
+        move.w  F_EOFFSET(a0),d0
+        cmp.w   F_EOFFSET(a4),d0
         bne     2f
         move.w  F_FIRST(a4),F_FIRST(a0)
         move.l  F_LENGTH(a4),F_LENGTH(a0)
@@ -2229,8 +2334,9 @@ locate: | The cluster that F_AT is in, from the one before if possible
         move.w  d6,F_INDEX(a4)
         move.w  d0,d3                       | d3 = last cluster looked at
         bsr     first_sector
-        add.w   d4,d1
-        move.w  d1,d5
+        moveq   #0,d5
+        move.w  d4,d5
+        add.l   d1,d5
 
         | How many sectors follow without a gap, as far as they are wanted?
         moveq   #0,d6
@@ -2306,7 +2412,7 @@ piece:  bsr     locate
         | From the cache, unless it is not there and there is too much of it to
         | be worth keeping.
         move.w  D_NUMBER(a5),d0
-        move.w  d5,d1
+        move.l  d5,d1
         bsr     cache_has
         bne     8f
         move.l  cache_bytes,d0
@@ -2325,7 +2431,7 @@ piece:  bsr     locate
         bls     7f
         move.l  d6,d0
 7:      move.w  d0,d6
-        move.w  d5,d1
+        move.l  d5,d1
         move.w  D_NUMBER(a5),d2
         move.l  a3,a0
         bsr     disk_read
@@ -2337,7 +2443,7 @@ piece:  bsr     locate
         adda.l  d0,a3
         bra     advance
 
-8:      move.w  d5,d1
+8:      move.l  d5,d1
         bsr     sector
         bmi     failed
         cmp.w   d6,d2                       | the shorter of both rows
@@ -2403,8 +2509,9 @@ copy:   move.w  a0,d1
         .lcomm  path,128
         .set    path_end,path+126
         .lcomm  last_raw,2
-        .lcomm  entry_sector,4              | of the entry looked at last, and then its
-        .set    entry_offset,entry_sector+2 |   offset
+        .lcomm  entry_sector,4              | of the entry looked at last
+        .lcomm  entry_offset,2
+        .lcomm  old_offset,2
         .lcomm  old_entry,ENTRY
         .lcomm  changed_drive,4             | has sectors in the cache to be written
         .lcomm  extending,2
