@@ -464,6 +464,30 @@ static int controller_answers(void)
     return packets_seen == 1;
 }
 
+/* A key that is let go before the interrupt is on: its byte waits, and must not keep the
+   keyboard silent for ever. */
+static int byte_waits(void)
+{
+    static const u8 ask[] = { 0x1C };
+    u32 *vectors = (u32 *)Kbdvbase(), old[9], start;
+    u8 term = REG8(0x484);
+    int waited;
+
+    for (u16 i = 0; i < 9; i++)
+        old[i] = vectors[i];
+    REG8(0xFFFFFA09) &= ~0x40;              /* MFP: no interrupts from the keyboard */
+    Ikbdws(0, ask);
+    start = REG32(0x4BA);
+    while (REG32(0x4BA) < start + 20)       /* long enough for the whole answer */
+        ;
+    waited = REG8(0xFFFFFC00) & 1;
+    keyboard_init();
+    for (u16 i = 0; i < 9; i++)
+        vectors[i] = old[i];
+    REG8(0x484) = term;
+    return waited && controller_answers();
+}
+
 /* Runs in supervisor mode, from the system call tests. */
 long test_console(void)
 {
@@ -506,6 +530,7 @@ long test_console(void)
     NOTE("Cursconf", cursor_calls());
     NOTE("Cconin Crawcin", echo_input());
     NOTE("Ikbdws", controller_answers());
+    NOTE("byte before start", byte_waits());
     NOTE("Cconout", single_letters());
     NOTE("Iorec Cnecin", buffer_record());
     NOTE("Midiws Bcostat", midi_out());
