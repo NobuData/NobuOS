@@ -55,6 +55,9 @@
         .equ    _membot,    0x432
         .equ    _memtop,    0x436
         .equ    memval2,    0x43A
+        .equ    flock,      0x43E           | the disk controller is in use
+        .equ    seekrate,   0x440
+        .equ    _bootdev,   0x446
         .equ    _timer_ms,  0x442
         .equ    sshiftmd,   0x44C
         .equ    _v_bas_ad,  0x44E
@@ -65,9 +68,16 @@
         .equ    screenpt,   0x45E
         .equ    _vbclock,   0x462
         .equ    _frclock,   0x466
+        .equ    hdv_init,   0x46A
+        .equ    hdv_bpb,    0x472
+        .equ    hdv_rw,     0x476
+        .equ    hdv_boot,   0x47A
+        .equ    hdv_mediach,0x47E
         .equ    conterm,    0x484           | b0 click, b1 repeat, b2 bell, b3 report shifts
+        .equ    _nflops,    0x4A6
         .equ    _hz_200,    0x4BA
         .equ    _drvbits,   0x4C2
+        .equ    _dskbufp,   0x4C6
         .equ    memval3,    0x51A
         .equ    xconstat,   0x51E           | eight vectors each
         .equ    xconin,     0x53E

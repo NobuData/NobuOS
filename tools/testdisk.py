@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The NobuOS Authors
+"""Make the disks that test/files.c reads:  testdisk.py OUT.st CHILD.PRG
+
+OUT.st.2.st is a second one, for changing disks.
+
+Everything a used disk has: files in many pieces, folders over several clusters,
+deleted entries, long names, a label, and a damaged program.
+"""
+import pathlib, sys
+from mkdisk import Disk, entry
+
+
+def pattern(n, seed):
+    """The same bytes as pattern() in test/files.c"""
+    return bytes((i * 7 + (i >> 8) * 13 + seed) & 255 for i in range(n))
+
+
+d = Disk()
+r = d.root
+child = pathlib.Path(sys.argv[2]).read_bytes()
+r.append(entry(b"NOBUOS TEST", 0x08))
+d.file(r, "SMALL.TXT", b"Hello, disk.\r\n")
+r.append(b"\xE5" + entry("GONE.TXT", 0, 5, 100)[1:])
+r.append(entry(b"Al\0o\0n\0g\0 \0", 0x0F))
+d.file(r, "BIG.BIN", pattern(100000, 1), step=7)
+d.file(r, "WHOLE.BIN", pattern(60000, 2))
+d.file(r, "EMPTY.DAT", b"")
+d.file(r, "EXACT.BIN", pattern(2048, 3))
+d.file(r, "SECRET.TXT", b"hidden", 0x02)
+d.file(r, "READONLY.TXT", b"protected", 0x01)
+inside, c = d.folder(r, "FOLDER", entries=64, step=5)
+deep, c2 = d.folder(inside, "DEEP", c)
+deeper, c3 = d.folder(deep, "DEEPER", c2)
+d.file(deeper, "LAST.TXT", b"found me")
+for i in range(40):
+    d.file(inside, f"NAME{i:02}.DAT", pattern(i * 10, i))
+d.file(r, "CHILD.PRG", child, step=3)
+d.file(r, "BAD.PRG", child[:600])
+# 5000 longwords holding their number; 1001 of them get the program's address added
+places = [4 * i for i in range(1, 4000, 4)] + [4 * 4900]
+gaps = b""
+for a, b in zip(places, places[1:]):
+    n = b - a
+    gaps += b"\x01" * ((n - 1) // 254) + bytes([n - (n - 1) // 254 * 254])
+large = (b"\x60\x1a" + (20000).to_bytes(4, "big") + bytes(4) + (1000).to_bytes(4, "big") + bytes(12) + b"\0\0" +
+         b"".join(i.to_bytes(4, "big") for i in range(5000)) + places[0].to_bytes(4, "big") + gaps + b"\0")
+d.file(r, "LARGE.PRG", large, step=2)
+d.file(r, "NOPRG.PRG", b"This is only text, much longer than a header.")
+pathlib.Path(sys.argv[1]).write_bytes(d.image())
+
+d = Disk(serial=0x654321)
+d.file(d.root, "SMALL.TXT", b"Other one")
+d.file(d.root, "NEW.TXT", b"new")
+pathlib.Path(sys.argv[1] + ".2.st").write_bytes(d.image())

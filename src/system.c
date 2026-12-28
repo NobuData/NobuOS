@@ -75,8 +75,11 @@ void system_init(void)
     interrupts_init();
     bcon_init();
     keyboard_init();
+    floppy_vectors();
+    cache_init();                   /* takes its memory from the top */
     mem_init();
     process_init();
+    files_init();
     vdi_init();
 
     n = cookie(n, 0x5F435055, cpu);                             /* _CPU */
@@ -87,7 +90,18 @@ void system_init(void)
     REG32(0x5A0) = (u32)cookies;    /* _p_cookies */
 }
 
-static void kilobytes(u16 n)
+/* ------------------------------------------------- until there is a desktop --- */
+
+struct dta {
+    char system[21];
+    u8 attributes;
+    u16 time, date, length[2];
+    char name[14];
+};
+
+enum { MOST = 18 };                     /* programs shown at once */
+
+static void number(u16 n)
 {
     char s[8], *p = s + 7;
 
@@ -96,40 +110,110 @@ static void kilobytes(u16 n)
         *--p = '0' + n % 10;
     while (n /= 10);
     Cconws(p);
-    Cconws(" KB");
+}
+
+static void copy_name(char *to, const char *from)
+{
+    while ((*to++ = *from++))
+        ;
+}
+
+/* Start every program in the AUTO folder of drive A, as TOS does. */
+static void run_auto(void)
+{
+    static struct dta found;
+    static char path[24];
+
+    Fsetdta(&found);
+    for (long r = Fsfirst("A:\\AUTO\\*.PRG", 7); r == 0; r = Fsnext()) {
+        copy_name(path, "A:\\AUTO\\");
+        copy_name(path + 8, found.name);
+        Pexec(0, path, "", 0L);
+        Fsetdta(&found);
+    }
+}
+
+/* Say how the last program ended. */
+static void ended(long result)
+{
+    Cconws("\033q\033v\r\n\n");
+    if (result < 0) {
+        Cconws(result == -39 ? "Not enough memory" : result == -66 ? "This is not a program, or it is damaged"
+                                                                   : "The program could not be loaded");
+        Cconws(" (");
+        Cconout('-');
+        number(-result);
+        Cconws(").");
+    } else {
+        Cconws("The program ended");
+        if (result)
+            Cconws((short)result == -32 ? " with Control-C" : " with an error");
+        Cconws(". Free memory: ");
+        number(Malloc(-1L) >> 10);
+        Cconws(" KB.");
+    }
+    Cconws("\r\nPress a key.");
+    Cnecin();
 }
 
 /*
- * Stands in for a desktop until there are disks: runs the one program that is
- * built into the ROM, over and over.
+ * Stands in for a desktop: runs the AUTO folder, then shows the programs on the
+ * disk in drive A and starts the one that is picked.
  */
 void shell(void)
 {
     extern const u16 welcome[];
+    static struct dta found;
+    static char names[MOST][16];
+    static const char *const kinds[] = { "A:\\*.PRG", "A:\\*.TOS", "A:\\*.TTP" };
     u32 start = REG32(0x4BA);
 
+    floppy_init();
     while (REG32(0x4BA) < start + 300)      /* leave the RAM result up a moment */
         ;
     set_palette();
     console_init();
+    run_auto();
     for (;;) {
-        long page = load_image(welcome, 0, 0);
+        u16 count = 0;
+        long result = -33;
+        char key;
 
-        if (page < 0) {
-            Cconws("\033ENot enough memory to start a program.");
-            for (;;)
-                ;
+        Cconws("\033E\033q\033v\033f\033pNobuOS\033q\r\n\n1  the demo in this ROM\r\n");
+        Fsetdta(&found);
+        for (u16 k = 0; k < 3; k++) {
+            result = Fsfirst(kinds[k], 1);
+            for (long r = result; r == 0 && count < MOST; r = Fsnext())
+                copy_name(names[count++], found.name);
+            if (result != 0 && result != -33)
+                break;                      /* no disk: once is enough */
         }
-        /* The program's memory is not free now; Malloc(-1) tells afterwards. */
-        long result = Pexec(6, 0L, page, 0L);
+        for (u16 i = 0; i < count; i++) {
+            Cconout('A' + i);
+            Cconws("  ");
+            Cconws(names[i]);
+            Cconws("\r\n");
+        }
+        if (!count)
+            Cconws(result == -33 ? "\r\nNo programs on the disk in drive A.\r\n"
+                                 : "\r\nNo disk that can be read in drive A.\r\n");
+        Cconws("\r\nPress a key to start one, or Space to\r\nlook at the disk again.");
 
-        /* It may have left the console in any state. */
-        Cconws("\033q\033v\r\n\nThe program ended");
-        if (result)
-            Cconws((short)result == -32 ? " with Control-C" : " with an error");
-        Cconws(".\r\nFree memory: ");
-        kilobytes(Malloc(-1L) >> 10);
-        Cconws(".\r\nPress a key to run it again.");
-        Cnecin();
+        key = Cnecin();
+        if (key >= 'a' && key <= 'z')
+            key -= 32;
+        if (key == '1') {
+            long page = load_image(welcome, 0, 0);
+
+            Cconws("\033E");
+            ended(page < 0 ? page : Pexec(6, 0L, page, 0L));
+        } else if (key >= 'A' && key < 'A' + count) {
+            static char path[20];
+
+            copy_name(path, "A:\\");
+            copy_name(path + 3, names[key - 'A']);
+            Cconws("\033E");
+            ended(Pexec(0, path, "", 0L));
+        }
     }
 }

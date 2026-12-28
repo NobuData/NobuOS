@@ -24,7 +24,9 @@
         .equ    P_DTA,      0x20
         .equ    P_PARENT,   0x24
         .equ    P_ENV,      0x2C
-        .equ    P_STDFH,    0x30            | 6 bytes, for when there are files
+        .equ    P_STDFH,    0x30            | 6 bytes: where the standard handles lead
+        .equ    P_CURDRV,   0x37
+        .equ    P_FOLDERS,  0x40            | 16 words, one for each drive
         .equ    P_SAVED,    0x7C            | reserved area: the parent's stack
         .equ    P_CMDLIN,   0x80
         .equ    PAGE,       0x100
@@ -46,12 +48,19 @@ process_init:
         move.l  a1,P_DTA(a0)
         lea     return(pc),a1
         move.l  a1,etv_term.w
+        lea     give_up(pc),a1
+        move.l  a1,etv_critic.w
 return: rts
+        | Critical errors: 4(sp) = the error.  0x10000 would try again.
+give_up:
+        move.w  4(sp),d0
+        ext.l   d0
+        rts
 no_strings:
         .word   0
 
 | long Pexec(int mode, char *path, char *cmdline, char *env)
-|   0 load and go, 3 load           EFILNF until there are files
+|   0 load and go, 3 load           path = a program file
 |   4 go                            cmdline = base page; the parent keeps the memory
 |   5, 7 make a base page           path = program flags in mode 7
 |   6 go, then free its memory      cmdline = base page
@@ -73,14 +82,32 @@ pexec:  move.w  (a0)+,d0
         move.l  P_ENV(a1),d0
         bsr     mem_give
         bra     go
-7:      moveq   #EFILNF,d0
-        rts
+7:      move.w  -6(a0),-(sp)                | the mode
+        movem.l d3-d7/a3-a6,-(sp)
+        move.l  -4(a0),a1
+        movem.l (a0),d3-d4
+        bsr     load_file
+        movem.l (sp)+,d3-d7/a3-a6
+        tst.w   (sp)+
+        bne     71f
+        tst.l   d0
+        bmi     71f
+        move.l  d0,-(sp)
+        move.l  d0,d1
+        bsr     mem_give
+        move.l  (sp),a1
+        move.l  (a1),d1
+        move.l  P_ENV(a1),d0
+        bsr     mem_give
+        move.l  (sp)+,a0
+        bra     start
+71:     rts
 8:      moveq   #EINVFN,d0
         rts
 
 | (a0) = base page.  Returns to the parent, much later, from `finish`.
 go:     move.l  (a0),a0
-        move.l  usp,a1
+start:  move.l  usp,a1
         movem.l d3-d7/a1/a3-a6,-(sp)
         move.l  etv_critic.w,-(sp)
         move.l  etv_term.w,-(sp)
@@ -147,6 +174,8 @@ finish: lea     root_page,a0
         jsr     (a0)                        | finds the result at 4(sp)
         move.w  (sp)+,d3
         move.l  run,a3
+        move.l  a3,d0
+        bsr     files_end
         move.l  a3,d0
         bsr     mem_release
         move.l  a3,d0
@@ -219,6 +248,13 @@ make_page:
         move.l  d4,P_ENV(a0)
         move.l  P_STDFH(a4),P_STDFH(a0)
         move.w  P_STDFH+4(a4),P_STDFH+4(a0)
+        move.b  P_CURDRV(a4),P_CURDRV(a0)
+        movem.l P_FOLDERS(a4),d2/a1-a2
+        movem.l d2/a1-a2,P_FOLDERS(a0)
+        movem.l P_FOLDERS+12(a4),d2/a1-a2
+        movem.l d2/a1-a2,P_FOLDERS+12(a0)
+        move.l  P_FOLDERS+24(a4),P_FOLDERS+24(a0)
+        move.l  P_FOLDERS+28(a4),P_FOLDERS+28(a0)
         lea     P_CMDLIN(a0),a1
         move.l  a1,P_DTA(a0)
         tst.l   d3
@@ -252,43 +288,15 @@ load_image:
         tst.l   d0
         bmi     9f
         move.l  d0,a4                       | a4 = base page
-        move.l  2(a3),d3                    | text
-        move.l  6(a3),d4                    | data
-        move.l  10(a3),d5                   | bss
-        move.l  P_TBASE(a4),d1
-        move.l  P_HITPA(a4),d2
-        sub.l   d1,d2
-        subi.l  #ROOM,d2
-        sub.l   d3,d2
-        bcs     7f
-        sub.l   d4,d2
-        bcs     7f
-        sub.l   d5,d2
-        bcs     7f
-        move.l  d3,P_TLEN(a4)
-        add.l   d3,d1
-        move.l  d1,P_DBASE(a4)
-        move.l  d4,P_DLEN(a4)
-        add.l   d4,d1
-        move.l  d1,P_BBASE(a4)
-        move.l  d5,P_BLEN(a4)
-
-        add.l   d4,d3                       | d3 = text and data
+        bsr     layout
+        bmi     9f
         move.l  d3,-(sp)
         move.l  P_TBASE(a4),-(sp)
         pea     28(a3)
         bsr     mem_copy
         lea     12(sp),sp
 
-        btst    #0,25(a3)                   | "fastload": only the bss
-        bne     1f
-        move.l  P_HITPA(a4),d5
-        sub.l   P_BBASE(a4),d5
-1:      addq.l  #1,d5
-        move.l  d5,-(sp)
-        move.l  P_BBASE(a4),-(sp)
-        bsr     mem_clear
-        addq.l  #8,sp
+        bsr     wipe
 
         | Relocate: a longword gives the first place, then a byte each time
         | the distance to the next; 1 means 254 further with nothing there.
@@ -314,15 +322,159 @@ load_image:
         bra     3b
 5:      move.l  a4,d0
         bra     9f
-7:      move.l  P_ENV(a4),d0
-        bsr     mem_free
-        move.l  a4,d0
-        bsr     mem_free
-        moveq   #ENSMEM,d0
-        bra     9f
 8:      moveq   #EPLFMT,d0
 9:      movem.l (sp)+,d3-d5/a2-a4
         rts
 
+| a3 = file header, a4 = base page: note where text, data and bss go.
+| -> d3 = bytes of text and data; or d0 = an error, and the page is gone (flags)
+| changes d1-d2/d4-d5/a0-a2
+layout: move.l  2(a3),d3                    | text
+        move.l  6(a3),d4                    | data
+        move.l  10(a3),d5                   | bss
+        move.l  P_TBASE(a4),d1
+        move.l  P_HITPA(a4),d2
+        sub.l   d1,d2
+        subi.l  #ROOM,d2
+        sub.l   d3,d2
+        bcs     discard
+        sub.l   d4,d2
+        bcs     discard
+        sub.l   d5,d2
+        bcs     discard
+        move.l  d3,P_TLEN(a4)
+        add.l   d3,d1
+        move.l  d1,P_DBASE(a4)
+        move.l  d4,P_DLEN(a4)
+        add.l   d4,d1
+        move.l  d1,P_BBASE(a4)
+        move.l  d5,P_BLEN(a4)
+        add.l   d4,d3
+        moveq   #0,d0
+        rts
+| Give back a page that did not become a program.   -> d0 = an error
+discard:
+        move.l  P_ENV(a4),d0
+        bsr     mem_free
+        move.l  a4,d0
+        bsr     mem_free
+        moveq   #ENSMEM,d0
+        rts
+
+| Clear the bss, or everything behind the data if the program wants that.
+| a3 = file header, a4 = base page            changes d0-d2/a0-a1
+wipe:   move.l  P_BLEN(a4),d0
+        btst    #0,25(a3)                   | "fastload": only the bss
+        bne     1f
+        move.l  P_HITPA(a4),d0
+        sub.l   P_BBASE(a4),d0
+1:      addq.l  #1,d0
+        move.l  d0,-(sp)
+        move.l  P_BBASE(a4),-(sp)
+        bsr     mem_clear
+        addq.l  #8,sp
+        rts
+
+| a1 = path, d3 = command line, d4 = environment -> d0 = base page, or an error
+| uses every register
+load_file:
+        movem.l d3-d4,-(sp)
+        moveq   #0,d1
+        bsr     file_open
+        movem.l (sp)+,d3-d4
+        bmi     9f
+        move.l  a4,a6                       | a6 = file
+        movem.l d3-d4,-(sp)
+        lea     header,a3
+        moveq   #28,d7
+        bsr     file_read
+        movem.l (sp)+,d3-d4
+        moveq   #28,d1
+        cmp.l   d1,d0
+        bne     7f
+        cmpi.w  #0x601A,header
+        bne     7f
+        move.l  d3,d0
+        move.l  d4,d1
+        bsr     make_page
+        tst.l   d0
+        bmi     8f
+        move.l  d0,a4                       | a4 = base page
+        lea     header,a3
+        bsr     layout
+        bmi     8f
+
+        | Text and data go straight to their place.
+        move.l  d3,-(sp)
+        move.l  d3,d7
+        move.l  P_TBASE(a4),a3
+        exg     a4,a6
+        bsr     file_read
+        exg     a4,a6
+        cmp.l   (sp)+,d0
+        bne     6f
+        lea     header,a3
+        bsr     wipe
+        tst.w   header+26
+        bne     5f                          | runs anywhere
+
+        | Relocate, as in load_image, but with the list coming in pieces
+        move.l  header+14,d0
+        add.l   d0,F_AT(a6)                 | skip the symbols
+        moveq   #4,d7
+        bsr     more
+        bmi     6f
+        beq     5f                          | no list at all
+        subq.l  #4,d0
+        bne     6f
+        move.l  list,d0
+        beq     5f
+        move.l  P_TBASE(a4),a2
+        adda.l  d0,a2                       | a2 = place
+        moveq   #0,d3                       | d3 = bytes of the list at hand
+1:      move.l  P_TBASE(a4),d0
+        add.l   d0,(a2)
+2:      tst.w   d3
+        bne     3f
+        move.l  a2,-(sp)
+        move.l  #512,d7
+        bsr     more
+        move.l  (sp)+,a2
+        tst.l   d0
+        ble     6f                          | must end with a 0
+        move.w  d0,d3
+        lea     list,a3
+3:      subq.w  #1,d3
+        moveq   #0,d0
+        move.b  (a3)+,d0
+        beq     5f
+        cmpi.b  #1,d0
+        beq     4f
+        adda.w  d0,a2
+        cmpa.l  P_BBASE(a4),a2
+        bhs     6f                          | a damaged list would destroy memory
+        bra     1b
+4:      lea     254(a2),a2
+        bra     2b
+5:      move.l  a4,d0
+        bra     8f
+6:      bsr     discard
+7:      moveq   #EPLFMT,d0
+8:      clr.l   F_OWNER(a6)                 | close it
+9:      rts
+        .equ    F_OWNER,0                   | in an open file, see files.s
+        .equ    F_AT,20
+| Read d7 bytes of file a6 into the list.   -> d0
+more:   lea     list,a3
+        move.l  d3,-(sp)
+        exg     a4,a6
+        bsr     file_read
+        exg     a4,a6
+        move.l  (sp)+,d3
+        tst.l   d0
+        rts
+
+        .lcomm  header,28
+        .lcomm  list,512
         .comm   run,4                       | base page of the running program
         .comm   root_page,PAGE

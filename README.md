@@ -11,11 +11,11 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 9.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 51 system calls and 48 VDI calls: clipped rectangles, patterns, copies, text and
-lines, and a mouse pointer. It has a VT52 console and a keyboard, and runs a small TOS
-program that is built into the ROM. There are no files yet, so it cannot load programs
-from a disk, and there is no AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 10.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 74 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+reads floppy disks, and starts TOS programs from them, those in the AUTO folder first.
+It cannot write to disks yet and has no AES, so programs with windows do not work. See
+[docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -69,6 +69,9 @@ screen turns a solid color:
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
+| `src/floppy.s` | the floppy controller, and the BIOS disk calls |
+| `src/cache.s` | disk cache |
+| `src/files.s` | folders, paths and files |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
@@ -133,6 +136,8 @@ shapes are where setup still costs more than drawing.
 boots a test ROM in Hatari as eight machines (512 KB to 4 MB, mono, Mega STE, 68010
 and 68030), checks every system call, compares all drawing pixel by pixel, and
 compares the console with a simple model after hundreds of random strings. Everything is tested in low, medium and high resolution.
+
+    python3 tools/mkdisk.py disk.st PROGRAM.PRG   # a floppy image with your files
 
     make tos-test                         # build/calltest.prg
 

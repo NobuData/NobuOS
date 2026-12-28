@@ -114,12 +114,12 @@ bios_calls:
         .long   bconstat            |  1
         .long   bconin              |  2
         .long   bconout             |  3
-        CALLS   no_bios,4,4
+        .long   rwabs               |  4
         .long   setexc              |  5
         .long   tickcal             |  6
-        CALLS   no_bios,7,7
+        .long   getbpb              |  7
         .long   bcostat             |  8
-        CALLS   no_bios,9,9
+        .long   mediach             |  9
         .long   drvmap              | 10
         .long   kbshift             | 11
         .equ    BIOS_N,(.-bios_calls)/4
@@ -132,7 +132,8 @@ xbios_calls:
         .long   setscreen           |  5
         .long   setpalette          |  6
         .long   setcolor            |  7
-        CALLS   no_xbios,8,11
+        .long   floprd              |  8
+        CALLS   no_xbios,9,11
         .long   midiws              | 12
         .long   mfpint              | 13
         .long   iorec               | 14
@@ -156,7 +157,9 @@ xbios_calls:
         CALLS   no_xbios,36,36
         .long   vsync               | 37
         .long   supexec             | 38
-        CALLS   no_xbios,39,63
+        CALLS   no_xbios,39,40
+        .long   floprate            | 41
+        CALLS   no_xbios,42,63
         .long   blitmode            | 64
         .equ    XBIOS_N,(.-xbios_calls)/4
 
@@ -171,19 +174,45 @@ gemdos_calls:
         .long   cconws              | 0x09
         .long   cconrs              | 0x0A
         .long   cconis              | 0x0B
-        CALLS   no_gemdos,0x0C,0x0F
+        CALLS   no_gemdos,0x0C,0x0D
+        .long   dsetdrv             | 0x0E
+        CALLS   no_gemdos,0x0F,0x0F
         .long   cconos              | 0x10
-        CALLS   no_gemdos,0x11,0x1F
+        CALLS   no_gemdos,0x11,0x18
+        .long   dgetdrv             | 0x19
+        .long   fsetdta             | 0x1A
+        CALLS   no_gemdos,0x1B,0x1F
         .long   super               | 0x20
-        CALLS   no_gemdos,0x21,0x2F
+        CALLS   no_gemdos,0x21,0x2E
+        .long   fgetdta             | 0x2F
         .long   sversion            | 0x30
         .long   ptermres            | 0x31
-        CALLS   no_gemdos,0x32,0x47
+        CALLS   no_gemdos,0x32,0x35
+        .long   dfree               | 0x36
+        CALLS   no_gemdos,0x37,0x3A
+        .long   dsetpath            | 0x3B
+        CALLS   no_gemdos,0x3C,0x3C
+        .long   fopen               | 0x3D
+        .long   fclose              | 0x3E
+        .long   fread               | 0x3F
+        .long   fwrite              | 0x40
+        CALLS   no_gemdos,0x41,0x41
+        .long   fseek               | 0x42
+        .long   fattrib             | 0x43
+        CALLS   no_gemdos,0x44,0x44
+        .long   fdup                | 0x45
+        .long   fforce              | 0x46
+        .long   dgetpath            | 0x47
         .long   malloc              | 0x48
         .long   mfree               | 0x49
         .long   mshrink             | 0x4A
         .long   pexec               | 0x4B
         .long   pterm               | 0x4C
+        CALLS   no_gemdos,0x4D,0x4D
+        .long   fsfirst             | 0x4E
+        .long   fsnext              | 0x4F
+        CALLS   no_gemdos,0x50,0x56
+        .long   fdatime             | 0x57
         .equ    GEMDOS_N,(.-gemdos_calls)/4
 
 | ==================================================================== BIOS ===

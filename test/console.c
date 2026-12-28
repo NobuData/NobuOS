@@ -27,7 +27,7 @@ extern void check(const char *name, int ok);
 /* ------------------------------------------------------------ console --- */
 
 struct cell { u8 ch, fg, bg, pad; };
-static struct cell grid[25][80];
+#define grid (*(struct cell (*)[25][80])0x3A000UL)    /* free memory, to keep the variables small */
 static short col, row, save_col, save_row;
 static u16 cols, planes, fg, bg, reversed, wrap;
 static u32 noise;
@@ -352,7 +352,7 @@ static int full_buffer(void)
 #define Keytbl(a, b, c) ({ register long _k __asm__("d0");                    \
     __asm__ volatile("move.l %3,-(sp)\n\tmove.l %2,-(sp)\n\tmove.l %1,-(sp)\n\t" \
                      "move.w #16,-(sp)\n\ttrap #14\n\tlea 14(sp),sp"           \
-                     : "=d"(_k) : "g"((long)(a)), "g"((long)(b)), "g"((long)(c))   \
+                     : "=d"(_k) : "ir"((long)(a)), "ir"((long)(b)), "ir"((long)(c))   \
                      : CLOBBER); _k; })
 #define Bioskeys()     T_w(14, 24)
 #define Cursconf(f, r) ((short)T_www(14, 21, f, r))
