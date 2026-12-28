@@ -51,8 +51,10 @@ void start_from_noise(void)
     const u32 *from = (const u32 *)NOISE;
     u32 *a = (u32 *)DRAWN, *b = (u32 *)EXPECTED;
 
-    for (u16 i = 0; i < 8000; i++)
-        *a++ = *b++ = *from++;
+    for (u16 i = 0; i < 1000; i++) {
+        *a++ = *b++ = *from++; *a++ = *b++ = *from++; *a++ = *b++ = *from++; *a++ = *b++ = *from++;
+        *a++ = *b++ = *from++; *a++ = *b++ = *from++; *a++ = *b++ = *from++; *a++ = *b++ = *from++;
+    }
 }
 
 /* 1 if both buffers hold the same picture */

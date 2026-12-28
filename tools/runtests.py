@@ -38,7 +38,7 @@ def run(item):
     cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
     h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
-                          "--run-vbls", "60000", "--parse", cmd], env=env,
+                          "--run-vbls", "200000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while h.poll() is None and not (dump.exists() and dump.stat().st_size >= 0x200A):
         time.sleep(0.2)

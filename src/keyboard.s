@@ -49,7 +49,7 @@ keyboard_init:
         move.l  #128*65536,(a0)+
         clr.w   (a0)+
         move.l  #32*65536+96,(a0)+
-        lea     vectors,a0
+        lea     kbd_vectors,a0
         lea     midi_default(pc),a1
         move.l  a1,(a0)+
         lea     ignore(pc),a1
@@ -84,9 +84,9 @@ bioskeys:
 
 | ------------------------------------------------------------ interrupt ---
 acia:   movem.l d0-d2/a0-a3,-(sp)
-1:      move.l  vectors+KV_MIDISYS,a0
+1:      move.l  kbd_vectors+KV_MIDISYS,a0
         jsr     (a0)
-        move.l  vectors+KV_IKBDSYS,a0
+        move.l  kbd_vectors+KV_IKBDSYS,a0
         jsr     (a0)
         btst    #4,MFP_GPIP.w       | low while either chip still wants service
         beq     1b
@@ -99,7 +99,7 @@ midi_ready:
         beq     1f
         moveq   #0,d0
         move.b  MIDI_DATA.w,d0
-        move.l  vectors+KV_MIDI,a0
+        move.l  kbd_vectors+KV_MIDI,a0
         jmp     (a0)
 1:      rts
 midi_default:                       | d0 = byte
@@ -174,7 +174,7 @@ byte:   move.w  packet_left,d1
         move.w  d1,packet_left
         moveq   #0,d1
         move.b  (a0),d1
-        addi.l  #vectors,d1
+        addi.l  #kbd_vectors,d1
         move.l  d1,packet_vector
         rts
 | bytes that follow, vector
@@ -475,7 +475,7 @@ kbrate: moveq   #0,d0
 
 | long Kbdvbase(void)
 kbdvbase:
-        move.l  #vectors,d0
+        move.l  #kbd_vectors,d0
         rts
 
         .include "build/keys.inc"
@@ -483,7 +483,7 @@ kbdvbase:
 
         .lcomm  key_io,14
         .lcomm  midi_io,14
-        .lcomm  vectors,36
+        .comm   kbd_vectors,36
         .lcomm  tables,12
         .lcomm  packet_vector,4
         .lcomm  packet_at,4

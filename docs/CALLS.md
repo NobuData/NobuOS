@@ -68,6 +68,12 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 129 | vs_clip | |
 | 32 | vswr_mode | replace, transparent, XOR, reverse transparent |
 | 23, 24, 25, 104, 112 | vsf_interior, vsf_style, vsf_color, vsf_perimeter, vsf_udpat | 24 patterns and 12 hatches, drawn for NobuOS; user patterns have one plane |
+| 6 | v_pline | one pixel wide |
+| 15, 17, 113 | vsl_type, vsl_color, vsl_udsty | dashes go on around corners |
+| 16, 108, 35 | vsl_width, vsl_ends, vql_attributes | the width is always 1, so arrows are kept but not drawn |
+| 122, 123, 111 | v_show_c, v_hide_c, vsc_form | |
+| 124, 128 | vq_mouse, vq_key_s | |
+| 125, 126, 127, 118 | vex_butv, vex_motv, vex_curv, vex_timv | put back if their program ends |
 | 114 | vr_recfl | |
 | 11, 1 | v_bar | the other shapes of opcode 11 are not there yet |
 | 109, 121 | vro_cpyfm, vrt_cpyfm | screen and memory, all 16 operations; copies to memory are not clipped |
@@ -92,6 +98,29 @@ Hatari, low resolution, including the trap:
 | the same, cut at the top | 12,172 |
 | the same, half of them hidden | 8,132 |
 | the same, all hidden | 1,004 |
+
+### Lines
+
+Level and upright lines are rectangles one pixel wide, so the Blitter draws them,
+dashes included. It cannot draw slanted lines, so the CPU does, with a loop for every
+color. Shallow lines are drawn a run of pixels at a time. Blitter runs were measured
+too: they would save a few percent, and only on lines that are almost level.
+
+| Line, low resolution | Cycles |
+|---|---|
+| level, 320 pixels | 2,388 |
+| upright, 200 pixels | 8,564 |
+| 45 degrees, 200 pixels | 24,516 |
+| 320 x 100 | 28,892 |
+| 320 x 20 | 8,624 |
+
+These are without the 1,000 or so cycles of the VDI call.
+
+### Mouse
+
+The pointer moves at the start of the vertical blank, before the beam reaches it. The
+CPU draws it, because the interrupted program may be setting up the Blitter. As on TOS,
+a program hides the pointer before it draws where the pointer may be.
 
 ## Memory and programs
 

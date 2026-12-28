@@ -91,4 +91,19 @@ for name, group in (("patterns", patterns), ("hatches", hatches)):
     for f in group:
         rows = [sum(0x8000 >> x for x in range(16) if f(x, y)) for y in range(16)]
         out3.append("        .word   " + ",".join(f"0x{r:04X}" for r in rows))
-(root / "build/patterns.inc").write_text("\n".join(out3) + "\n")
+
+# The mouse pointer: an arrow, filled, with an outline one pixel wide around it.
+outline = [(1, 1), (1, 12.4), (3.8, 9.8), (5.8, 14.4), (7.9, 13.5), (5.9, 8.9), (9.7, 8.9)]
+def inside(x, y):
+    hit = False
+    for (x1, y1), (x2, y2) in zip(outline, outline[1:] + outline[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            hit = not hit
+    return hit
+data = [[inside(x + 0.01, y + 0.01) for x in range(16)] for y in range(16)]
+mask = [[any(data[j][i] for j in range(max(0, y - 1), min(16, y + 2)) for i in range(max(0, x - 1), min(16, x + 2)))
+         for x in range(16)] for y in range(16)]
+def words(rows):
+    return "        .word   " + ",".join(f"0x{sum(0x8000 >> x for x in range(16) if r[x]):04X}" for r in rows)
+pointer = [".globl arrow", "arrow:  .word   1,1,1,0,1", words(mask), words(data)]
+(root / "build/patterns.inc").write_text("\n".join(out3 + pointer) + "\n")

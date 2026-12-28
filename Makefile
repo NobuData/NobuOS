@@ -16,6 +16,7 @@ B      ?= build
 #   make B=build/demo DEMO=blit_fill        draw 400 windows; or DEMO=cpu_fill
 #   make B=build/drag DRAG=blit_copy        drag a window; or DRAG=cpu_copy
 #   make B=build/page PAGE=blit_text        print 100 pages; or PAGE=cpu_text
+#   make B=build/bench PROGRAM=bench        time the system calls
 #   make B=build/list LIST=strings          scroll 200 lines; or LIST=letters
 DEFS   := $(if $(TESTS)$(DEMO)$(DRAG)$(PAGE)$(LIST),-DTESTS) $(if $(CRASH),'-DCRASH="$(CRASH)"') $(if $(FAULT_ADDR),-DFAULT_ADDR=$(FAULT_ADDR)UL -DFAULT_BITS=$(FAULT_BITS) -DFAULT_PASS=$(or $(FAULT_PASS),1))
 comma  := ,
@@ -27,7 +28,7 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o irq.o traps.o blit.o \
-          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o \
+          keyboard.o console.o bconio.o memory.o process.o programs.o vdi.o line.o mouse.o \
           ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
@@ -91,7 +92,8 @@ $(B)/child.o: $(B)/child.prg | $(B)
 	printf '.section .rodata\n.globl child\n.balign 4\nchild: .incbin "$<"\n' | $(CROSS)as -m68000 - -o $@
 
 # A program in the ROM image, ready to be loaded into memory.
-$(B)/programs.o: $(B)/welcome.prg | $(B)
+PROGRAM ?= welcome
+$(B)/programs.o: $(B)/$(PROGRAM).prg | $(B)
 	printf '.section .rodata\n.globl welcome\n.balign 4\nwelcome: .incbin "$<"\n' | $(CROSS)as -m68000 - -o $@
 
 vpath %.c programs test

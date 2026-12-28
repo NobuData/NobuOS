@@ -13,7 +13,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  vdi_init,vdi_release,vdi_keep,gem,patterns,hatches
+        .globl  vdi_init,vdi_release,vdi_keep,gem,patterns,hatches,pen
 
         .equ    STATIONS,   32
         .equ    PENS,       16
@@ -37,6 +37,11 @@
         .equ    W_HALIGN,   34
         .equ    W_VALIGN,   36
         .equ    W_USER,     38          | 16 words
+        .equ    W_LTYPE,    70
+        .equ    W_LPEN,     72
+        .equ    W_LCOLOR,   74
+        .equ    W_LUSER,    76          | the user's dashes
+        .equ    W_LENDS,    78          | 2 words
         .equ    W_SHIFT,    7           | 128 bytes each
 
         .macro  RESULTS points,words
@@ -56,10 +61,14 @@ vdi_init:
         dbra    d0,1b
         rts
 
-| Close every workstation of the program d0.       changes d1/a0
+| Close every workstation of the program d0.       changes d0-d2/a0-a2
 vdi_release:
+        move.l  d0,-(sp)
+        bsr     mouse_release
+        move.l  (sp)+,d0
         moveq   #0,d1
-        bra     1f
+        bsr     1f
+        bra     last_one
 | They stay open for good, with a program that stays.
 vdi_keep:
         moveq   #1,d1
@@ -132,11 +141,15 @@ no_aes: movem.l d0-d1/a0,-(sp)
 calls:  OP      1,v_opnwk
         OP      2,v_clswk
         OP      3,v_clrwk
+        OP      6,v_pline
         OP      8,v_gtext
         OP      11,v_gdp
         OP      12,vst_height
         OP      13,vst_rotation
         OP      14,vs_color
+        OP      15,vsl_type
+        OP      16,vsl_width
+        OP      17,vsl_color
         OP      21,vst_font
         OP      22,vst_color
         OP      23,vsf_interior
@@ -144,6 +157,7 @@ calls:  OP      1,v_opnwk
         OP      25,vsf_color
         OP      26,vq_color
         OP      32,vswr_mode
+        OP      35,vql_attributes
         OP      37,vqf_attributes
         OP      38,vqt_attributes
         OP      39,vst_alignment
@@ -153,12 +167,23 @@ calls:  OP      1,v_opnwk
         OP      104,vsf_perimeter
         OP      106,vst_effects
         OP      107,vst_point
+        OP      108,vsl_ends
         OP      109,vro_cpyfm
+        OP      111,vsc_form
         OP      112,vsf_udpat
+        OP      113,vsl_udsty
         OP      114,vr_recfl
         OP      116,vqt_extent
         OP      117,vqt_width
+        OP      118,vex_timv
         OP      121,vrt_cpyfm
+        OP      122,v_show_c
+        OP      123,v_hide_c
+        OP      124,vq_mouse
+        OP      125,vex_butv
+        OP      126,vex_motv
+        OP      127,vex_curv
+        OP      128,vq_key_s
         OP      129,vs_clip
         OP      131,vqt_fontinfo
         .equ    LAST,131
@@ -253,7 +278,13 @@ v_opnvwk:
         clr.w   12(a2)              | none left
         rts
 2:      move.w  d1,12(a2)
-        move.l  run,(a1)
+        tst.w   mouse_on
+        bne     21f
+        move.w  #1,mouse_on
+        move.l  a1,-(sp)
+        bsr     mouse_open
+        move.l  (sp)+,a1
+21:     move.l  run,(a1)
         move.w  #1,W_MODE(a1)
         move.w  #1,W_EDGE(a1)
         clr.l   W_HALIGN(a1)
@@ -264,6 +295,12 @@ v_opnvwk:
         moveq   #-1,d0
 3:      move.w  d0,(a0)+
         dbra    d1,3b
+        clr.l   W_LENDS(a1)
+        move.w  d0,W_LUSER(a1)
+        move.w  2(a3),d0
+        bsr     set_line_type
+        move.w  4(a3),d0
+        bsr     set_line_color
         move.w  12(a3),d0
         bsr     set_text_color
         move.w  14(a3),d0
@@ -298,14 +335,14 @@ describe:
         move.w  d0,-22(a6)
         move.w  d0,-18(a6)
         rts
-        | Only what there is: no lines, markers or curves yet
+        | Only what there is: no markers or curves yet
 device: .word   0,0,0,0,372         | size, exact scaling, pixel size
-        .word   1,0,0,0,0           | text sizes; line types, widths; markers, sizes
+        .word   1,7,1,0,0           | text sizes; line types, widths; markers, sizes
         .word   1,24,12,0,1         | fonts, patterns, hatches, colors, shapes
         .word   1,-1,-1,-1,-1,-1,-1,-1,-1,-1
         .word   3,-1,-1,-1,-1,-1,-1,-1,-1,-1
         .word   1,0,0,0,4096        | color, rotation, areas, cell arrays, palette
-        .word   0,0,0,0,0           | input devices; output only
+        .word   2,0,0,0,2           | input: only the mouse, both ways
         .word   7,13,7,13,1,0,1,0,0,0,0,0
 
 | void vq_extnd(short handle, short flag, short out[57])
@@ -337,7 +374,25 @@ extended:
 | void v_clswk(short handle), void v_clsvwk(short handle)
 v_clswk:
         clr.l   (a1)
-        rts
+| Was that the last one?                    changes d0-d2/a0-a2
+last_one:
+        bsr     any_open
+        bne     1f
+        tst.w   mouse_on
+        beq     1f
+        clr.w   mouse_on
+        bsr     mouse_close
+1:      rts
+| -> ne if a workstation is open            changes d0/a0
+any_open:
+        lea     stations,a0
+        moveq   #STATIONS-1,d0
+1:      tst.l   (a0)
+        bne     2f
+        lea     128(a0),a0
+        dbra    d0,1b
+        moveq   #0,d0
+2:      rts
 
 | void v_clrwk(short handle)
 v_clrwk:
@@ -404,6 +459,62 @@ vswr_mode:
         move.w  d0,W_MODE(a1)
 answer: move.w  d0,(a5)
         RESULTS 0,1
+        rts
+
+| short vsl_type(short handle, short type)      1 solid, 2-6 dashes, 7 the user's own
+vsl_type:
+        move.w  (a3),d0
+        bsr     set_line_type
+        bra     answer
+set_line_type:
+        subq.w  #1,d0
+        cmpi.w  #7,d0
+        blo     1f
+        moveq   #0,d0
+1:      addq.w  #1,d0
+        move.w  d0,W_LTYPE(a1)
+        rts
+        | Sixteen pixels of types 1 to 6
+dashes: .word   0xFFFF,0xFFF0,0xC0C0,0xFF18,0xFF00,0xF191
+
+| void vsl_udsty(short handle, short dashes)
+vsl_udsty:
+        move.w  (a3),W_LUSER(a1)
+        rts
+
+| short vsl_color(short handle, short pen)
+vsl_color:
+        move.w  (a3),d0
+        bsr     set_line_color
+        bra     answer
+set_line_color:
+        bsr     pen
+        move.w  d0,W_LPEN(a1)
+        move.w  d1,W_LCOLOR(a1)
+        rts
+
+| short vsl_width(short handle, short width)    all lines are one pixel wide so far
+vsl_width:
+        move.w  #1,(a6)+
+        clr.w   (a6)
+        RESULTS 1,0
+        rts
+
+| void vsl_ends(short handle, short first, short last)
+| Kept for vql_attributes: a line this thin has no room for arrows.
+vsl_ends:
+        move.l  (a3),W_LENDS(a1)
+        rts
+
+| void vql_attributes(short handle, short out[4])
+vql_attributes:
+        move.w  W_LTYPE(a1),(a5)+
+        move.w  W_LPEN(a1),(a5)+
+        move.w  W_MODE(a1),(a5)+
+        move.l  W_LENDS(a1),(a5)
+        move.w  #1,(a6)+
+        clr.w   (a6)
+        RESULTS 1,5
         rts
 
 | short vsf_interior(short handle, short interior)
@@ -699,6 +810,75 @@ vq_color:
         move.w  d0,(a5)+
         dbra    d4,3b
         rts
+
+| ------------------------------------------------------------------- lines ---
+
+| void v_pline(short handle, short count, short points[])
+| Dashes go on around the corners.  With XOR, the lines leave out the point they
+| share with the next one, because drawing it twice would remove it.
+v_pline:
+        move.l  a1,a5
+        move.w  2(a2),d7
+        subq.w  #2,d7                       | lines - 1
+        bmi     9f
+        move.l  W_X2(a5),-(sp)
+        move.l  W_X1(a5),-(sp)
+        clr.w   -(sp)
+        move.w  W_LUSER(a5),d0
+        move.w  W_LTYPE(a5),d1
+        subq.w  #1,d1
+        cmpi.w  #6,d1
+        beq     1f
+        add.w   d1,d1
+        lea     dashes(pc),a0
+        move.w  (a0,d1.w),d0
+1:      move.w  d0,-(sp)
+        move.w  W_MODE(a5),-(sp)
+        move.w  W_LCOLOR(a5),-(sp)
+        subq.l  #8,sp
+
+        moveq   #0,d6                       | d6 = 1 if it ends where it began
+        tst.w   d7
+        beq     2f
+        move.w  d7,d0
+        ext.l   d0
+        addq.l  #1,d0
+        lsl.l   #2,d0
+        move.l  (a4,d0.l),d0
+        cmp.l   (a4),d0
+        bne     2f
+        moveq   #1,d6
+
+2:      move.l  (a4)+,(sp)
+        move.l  (a4),4(sp)
+        cmpi.w  #3,10(sp)
+        bne     4f
+        moveq   #1,d0
+        tst.w   d7
+        bne     3f
+        move.w  d6,d0
+3:      move.w  d0,14(sp)
+4:      pea     (sp)
+        bsr     line
+        addq.l  #4,sp
+        move.w  12(sp),d0
+        cmpi.w  #-1,d0
+        beq     7f
+        movem.w (sp),d1-d4                  | as many pixels further on
+        sub.l   d1,d3
+        bpl     5f
+        neg.l   d3
+5:      sub.l   d2,d4
+        bpl     6f
+        neg.l   d4
+6:      cmp.l   d4,d3
+        bge     61f
+        move.l  d4,d3
+61:     rol.w   d3,d0
+        move.w  d0,12(sp)
+7:      dbra    d7,2b
+        lea     24(sp),sp
+9:      rts
 
 | --------------------------------------------------------------- rectangles ---
 
@@ -1073,4 +1253,5 @@ v_gtext:
         .even
 
         .lcomm  stations,STATIONS*128
+        .lcomm  mouse_on,2
         .comm   asked,PENS*6        | colors as programs asked for them

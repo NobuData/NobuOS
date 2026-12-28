@@ -11,11 +11,11 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 8.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 51 system calls and 32 VDI calls: clipped rectangles, patterns, copies and text, all
-drawn by the Blitter. It has a VT52 console and a keyboard, and runs a small TOS program
-that is built into the ROM. There are no files yet, so it cannot load programs from a
-disk, and there is no mouse and no AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
+**Status: milestone 9.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 51 system calls and 48 VDI calls: clipped rectangles, patterns, copies, text and
+lines, and a mouse pointer. It has a VT52 console and a keyboard, and runs a small TOS
+program that is built into the ROM. There are no files yet, so it cannot load programs
+from a disk, and there is no AES. See [docs/CALLS.md](docs/CALLS.md) for what works.
 
 ## Build and run
 
@@ -67,6 +67,8 @@ screen turns a solid color:
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
 | `programs/` | the program built into the ROM |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
+| `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
+| `src/mouse.s` | mouse position, buttons and pointer |
 | `src/system.c` | system variables, cookie jar, screen placement |
 | `src/crash.c` | the crash screen |
 | `src/video.s` | boot display, color and mono |
@@ -136,6 +138,9 @@ compares the console with a simple model after hundreds of random strings. Every
 
 builds the same checks as a program. Run it on another TOS to check the tests
 themselves; it writes `RESULT.TXT`.
+
+    make build/bench.prg                  # time the system calls, on any TOS
+    make B=build/bench PROGRAM=bench      # the same as a ROM
 
     make B=build/crash CRASH=illegal      # show the crash screen
 

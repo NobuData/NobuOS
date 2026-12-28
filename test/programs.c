@@ -205,6 +205,14 @@ static long type_c(void)
     return 0;
 }
 
+static long move_mouse(void)
+{
+    keyboard_byte(0xF8);
+    keyboard_byte(5);
+    keyboard_byte(5);
+    return 0;
+}
+
 static int same(const char *a, const char *b, u16 n)
 {
     while (n--)
@@ -277,6 +285,16 @@ void test_programs(void)
 
     r = start('d', 0);
     page = answer.block;
+    {
+        u32 timer = Setexc(0x100, -1L);
+
+        r = start('h', 0);
+        check("mouse let go", r == 8 && Setexc(0x100, -1L) == (long)timer && answer.block == (long)timer);
+        for (u16 i = 0; i < 3; i++)         /* must not call the program that has gone */
+            Supexec(move_mouse);
+        r = start('d', 0);
+        page = answer.block;
+    }
     check("closes the VDI", r == 6 && page > 0 && answer.result > page && start('d', 0) == 6 && answer.block == page);
 
     command[1] = 'i';
