@@ -25,7 +25,9 @@ RUNS = {
     "68030 mono": ["--machine", "ste", "--memsize", "1", "--cpulevel", "3", "--monitor", "mono"],
 }
 nm = subprocess.run(["m68k-linux-gnu-nm", elf], check=True, capture_output=True, text=True).stdout
-log = next(int(l.split()[0], 16) for l in nm.splitlines() if l.split()[-1] == "test_log")
+disk = root / "build/test/test.st"
+symbols = {l.split()[-1]: int(l.split()[0], 16) for l in nm.splitlines()}
+log, swap = symbols["test_log"], symbols["test_disk"]
 
 
 def run(item):
@@ -35,8 +37,12 @@ def run(item):
     env = dict(os.environ, HOME=str(d), SDL_AUDIODRIVER="dummy", DISPLAY=":93")
     dump, act, cmd, midi = (d / f for f in ("dump", "act", "cmd", "midi"))
     act.write_text(f"savebin {dump} ${log:x} $200a\n")
-    cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n")
-    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--patch-tos", "off", "--fast-boot", "off",
+    # the test asks for the other disk, then for the first one, in each resolution
+    (d / "disk1").write_text(f"setopt --disk-a {disk}.2.st\n")
+    (d / "disk0").write_text(f"setopt --disk-a {disk}\n")
+    cmd.write_text(f"b (${log:x}).l = $54455354 :once :trace :file {act}\n" + "".join(
+        f"b (${swap:x}).l = {i} :once :trace :file {d}/disk{i % 2}\n" for i in range(1, 5)))
+    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", disk, "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "200000", "--parse", cmd], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

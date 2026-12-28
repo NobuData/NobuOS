@@ -8,7 +8,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  bcon_init,bconstat,bconin,bconout,bcostat
+        .globl  putchar,bcon_init,bconstat,bconin,bconout,bcostat
         .globl  cconin,cconout,crawio,crawcin,cnecin,cconws,cconrs,cconis,cconos
 
         .equ    CON,2

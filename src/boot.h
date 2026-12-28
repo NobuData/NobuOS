@@ -34,6 +34,10 @@ extern void console_init(void);
 extern void mem_init(void);
 extern void process_init(void);
 extern void vdi_init(void);
+extern void floppy_vectors(void);
+extern void floppy_init(void);
+extern void cache_init(void);
+extern void files_init(void);
 extern long load_image(const void *program, const char *command, const char *environment);
 
 /* A filled rectangle, corners included; see blit.s for modes and pattern. */
@@ -75,6 +79,7 @@ extern long test_console(void);
 extern void test_memory(void);
 extern void test_programs(void);
 extern void test_vdi(void);
+extern void test_files(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

@@ -311,7 +311,7 @@ void test_programs(void)
         patched[i] = child[i];
     *(u32 *)(patched + 10) = 0x01000000;    /* 16 MB of bss */
     check("too large", load(patched, 0, 0) == -39 && Malloc(-1L) == (long)most);
-    check("Pexec errors", Pexec(0, "NONE.PRG", "", 0L) == -33 && Pexec(1, 0L, 0L, 0L) == -32 &&
+    check("Pexec errors", Pexec(0, "A:\\NONE.PRG", "", 0L) == -33 && Pexec(1, 0L, 0L, 0L) == -32 &&
                           Pexec(9, 0L, 0L, 0L) == -32);
 
     /* not a fast loader: all of its memory must be clear, not just the bss */

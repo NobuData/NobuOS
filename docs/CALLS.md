@@ -1,7 +1,7 @@
 # System calls
 
 Every call listed here is covered by `test/calls.c`, `test/console.c`,
-`test/programs.c` or `test/vdi.c`. A call that is not listed is
+`test/programs.c`, `test/files.c` or `test/vdi.c`. A call that is not listed is
 counted in `unimplemented` with its trap and function number. BIOS and XBIOS then
 return the function number, GEMDOS returns -32 (EINVFN), and AES and VDI calls
 return with nothing done.
@@ -15,19 +15,29 @@ return with nothing done.
 | | 0x09 | Cconws | runs of text go through the Blitter |
 | | 0x0A | Cconrs | Backspace, Delete, Control-X, Return, Control-J |
 | | 0x0B, 0x10 | Cconis, Cconos | |
+| | 0x0E, 0x19 | Dsetdrv, Dgetdrv | |
+| | 0x1A, 0x2F | Fsetdta, Fgetdta | |
 | | 0x20 | Super | 0 enters, 1 asks, an old stack goes back |
 | | 0x30 | Sversion | reports 0.32, the TOS 2.06 level |
 | | 0x31 | Ptermres | |
+| | 0x36, 0x3B, 0x47 | Dfree, Dsetpath, Dgetpath | |
+| | 0x3D, 0x3E, 0x3F, 0x42 | Fopen, Fclose, Fread, Fseek | up to 40 open files; CON: AUX: PRN: too |
+| | 0x40 | Fwrite | to the console only: disks cannot be written yet |
+| | 0x43, 0x57 | Fattrib, Fdatime | asking only |
+| | 0x45, 0x46 | Fdup, Fforce | |
+| | 0x4E, 0x4F | Fsfirst, Fsnext | |
 | | 0x48, 0x49, 0x4A | Malloc, Mfree, Mshrink | up to 256 blocks |
-| | 0x4B | Pexec | modes 4 to 7; 0 and 3 return -33 (EFILNF) until there are files |
+| | 0x4B | Pexec | modes 0, 3, 4, 5, 6 and 7 |
 | BIOS (13) | 1, 2, 3, 8 | Bconstat, Bconin, Bconout, Bcostat | console, MIDI, keyboard controller, raw console; no printer or serial port yet |
+| | 4, 7, 9 | Rwabs, Getbpb, Mediach | reading only; through the hdv_ vectors |
 | | 5 | Setexc | includes the etv_ vectors at 0x100 |
 | | 6 | Tickcal | 20 ms |
-| | 10 | Drvmap | no drives yet |
+| | 10 | Drvmap | |
 | | 11 | Kbshift | |
 | XBIOS (14) | 2, 3, 4 | Physbase, Logbase, Getrez | |
 | | 5 | Setscreen | a new resolution clears the screen and resets the console |
 | | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
+| | 8, 41 | Floprd, Floprate | |
 | | 12, 25 | Midiws, Ikbdws | |
 | | 13 | Mfpint | |
 | | 14 | Iorec | keyboard and MIDI only |
@@ -142,6 +152,30 @@ the trap, with one free block):
 
 A program starts in user mode with its base page at 4(sp), all of its registers
 clear, and the largest free block. If its main routine just returns, it ends with 0.
+
+## Disks
+
+Floppies with 512-byte sectors and a FAT of 12 or 16 bits. For now they can only be
+read. A track is read in one turn of the disk with the controller's multiple-sector
+command, which gives about 25 KB a second.
+
+The cache holds pieces of nine sectors, so reading one sector brings in the rest of its
+track. Its size is settled at boot: 18 KB below 1 MB of RAM, otherwise a sixteenth of the
+RAM, up to 252 KB. The piece that was not used for the longest time makes room. Whole
+sectors of a file that is larger than half the cache go straight to the program. Writes
+will go straight to the disk.
+
+| 4 MB, in Hatari | First time | Again |
+|---|---|---|
+| 60,000 bytes in one piece | 3.4 s | 0.09 s |
+| a small file, three folders down | 0.4 s | 5 ms |
+
+The first time includes about 1.2 seconds for the motor to start.
+
+A changed disk is noticed by its write protection sensor, as on TOS: sliding a disk
+in or out covers it. Then the start of the disk is compared with what was there before.
+If it is another disk, the cache, open files and current folders of the old one are
+dropped.
 
 ## Console
 

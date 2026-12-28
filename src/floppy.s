@@ -1,0 +1,596 @@
+| SPDX-License-Identifier: Apache-2.0
+| Copyright 2026 The NobuOS Authors
+|
+| NobuOS - floppy disks: the controller, and the BIOS disk calls on top of it
+|
+| Reading uses the controller's multiple-sector command, so a whole track comes
+| in during one turn of the disk.  The DMA chip counts the sectors; when the last
+| byte has arrived, the command is cut off.
+
+        .include "src/hw.inc"
+        .text
+        .globl  floppy_vectors,floppy_init,floppy_tick,floppy_same
+        .globl  floprd,floprate,rwabs,getbpb,mediach
+
+        .equ    FDC,        0xFFFF8604      | data: controller register, or sector count
+        .equ    DMA_MODE,   0xFFFF8606      | which one; reading: status
+        .equ    DMA_HIGH,   0xFFFF8609
+        .equ    DMA_MID,    0xFFFF860B
+        .equ    DMA_LOW,    0xFFFF860D
+
+        | Mode words: controller registers, and the sector counter
+        .equ    R_COMMAND,  0x80
+        .equ    R_TRACK,    0x82
+        .equ    R_SECTOR,   0x84
+        .equ    R_DATA,     0x86
+        .equ    R_COUNT,    0x90
+        .equ    M_WRITE,    0x100
+
+        | Controller status
+        .equ    S_NOTFOUND, 4
+        .equ    S_CRC,      3
+        .equ    S_PROTECT,  6
+        .equ    S_TRACK0,   2
+        .equ    S_MOTOR,    7
+
+        .equ    EDRVNR,     -2              | drive not ready
+        .equ    E_CRC,      -4
+        .equ    EBADRQ,     -5
+        .equ    E_SEEK,     -6
+        .equ    ESECNF,     -8
+        .equ    E_CHNG,     -14
+        .equ    EUNDEV,     -15
+
+| void floppy_vectors(void)                 the hooks hard disk drivers use too
+floppy_vectors:
+        lea     do_bpb(pc),a0
+        move.l  a0,hdv_bpb.w
+        lea     do_rw(pc),a0
+        move.l  a0,hdv_rw.w
+        lea     do_mediach(pc),a0
+        move.l  a0,hdv_mediach.w
+        lea     none(pc),a0
+        move.l  a0,hdv_boot.w
+        move.l  a0,hdv_init.w
+        move.l  #disk_buffer,_dskbufp.w
+        move.w  #3,seekrate.w
+        clr.w   _nflops.w
+        clr.w   _bootdev.w
+        st      flock.w                     | nothing to watch yet
+        lea     state,a0
+        moveq   #STATE*2/2-1,d0
+1:      clr.w   (a0)+
+        dbra    d0,1b
+        rts
+none:   moveq   #0,d0
+        rts
+
+        | What is known of each drive
+        .equ    T_TRACK,    0               | where the head is; -1 = no idea
+        .equ    T_SECTORS,  2               | in a track; 0 = disk not looked at
+        .equ    T_SIDES,    4
+        .equ    T_PROTECT,  6               | the sensor saw light blocked: a disk
+        .equ    T_USED,     8               |   may have been changed.  last use
+        .equ    STATE,      12
+
+| void floppy_init(void)                    find out which drives there are
+floppy_init:
+        movem.l d2-d7/a2-a6,-(sp)
+        moveq   #0,d3
+1:      bsr     drive_state
+        move.w  #-1,T_TRACK(a5)
+        move.w  #-1,T_PROTECT(a5)
+        moveq   #0,d4
+        bsr     select
+        bsr     restore
+        bne     2f
+        addq.w  #1,_nflops.w
+        moveq   #0,d0
+        bset    d3,d0
+        or.l    d0,_drvbits.w
+2:      addq.w  #1,d3
+        cmpi.w  #2,d3
+        bne     1b
+        clr.w   flock.w
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+| d3 = drive -> a5 = what is known of it
+drive_state:
+        lea     state,a5
+        tst.w   d3
+        beq     1f
+        lea     STATE(a5),a5
+1:      rts
+
+| -------------------------------------------------------------- controller ---
+
+| The chips need a pause between accesses, whatever the processor.  An access
+| to the MFP takes the same time on all of them.
+        .macro  PAUSE
+        tst.b   MFP_GPIP.w
+        tst.b   MFP_GPIP.w
+        .endm
+
+| Write d1 to register d0.
+put:    move.w  d0,DMA_MODE.w
+        PAUSE
+        move.w  d1,FDC.w
+        PAUSE
+        rts
+
+| -> d0 = status, which also takes back the controller's interrupt
+fdc_status:
+        move.w  #R_COMMAND,DMA_MODE.w
+        PAUSE
+        move.w  FDC.w,d0
+        PAUSE
+        andi.w  #0xFF,d0
+        rts
+
+| Select drive d3, side d4.                 changes d0-d1
+select: moveq   #2,d1
+        lsl.w   d3,d1                       | lines are active low: bit 1 = A, 2 = B
+        eori.w  #7,d1
+        move.w  d4,d0
+        eor.w   d0,d1                       | bit 0: 1 = first side
+lines:  move.w  sr,-(sp)
+        ori.w   #0x0700,sr
+        move.b  #14,PSG_SEL.w
+        move.b  PSG_SEL.w,d0
+        andi.b  #0xF8,d0
+        or.b    d1,d0
+        move.b  d0,PSG_DATA.w
+        move.w  (sp)+,sr
+        rts
+
+| Wait for the controller to finish, d2 ticks of 5 ms at most.
+| -> eq if it did.                          changes d0
+wait:   move.l  _hz_200.w,d0
+        ext.l   d2
+        add.l   d0,d2
+1:      btst    #5,MFP_GPIP.w
+        beq     2f
+        cmp.l   _hz_200.w,d2
+        bhi     1b
+        bsr     stop
+        moveq   #1,d0
+2:      rts
+
+| Cut off whatever the controller is doing.   changes d0-d1
+| Twice: only when it had nothing to do does its status show the sensors.
+stop:   bsr     1f
+1:      moveq   #0,d1
+        move.b  #0xD0,d1
+        move.w  #R_COMMAND,d0
+        bsr     put
+        moveq   #20-1,d0                    | it needs some 30 microseconds
+2:      tst.b   MFP_GPIP.w
+        dbra    d0,2b
+        bra     fdc_status
+
+| Head to track 0.  -> eq if it got there    changes d0-d2
+restore:
+        move.w  seekrate.w,d1
+        move.w  #R_COMMAND,d0
+        bsr     put
+        move.w  #600,d2
+        bsr     wait
+        bne     8f
+        bsr     fdc_status
+        btst    #S_TRACK0,d0
+        beq     8f
+        clr.w   T_TRACK(a5)
+        moveq   #0,d0
+        rts
+8:      move.w  #-1,T_TRACK(a5)
+        moveq   #1,d0
+        rts
+
+| Head to track d5.  -> eq if all went well  changes d0-d2
+seek:   move.w  T_TRACK(a5),d1
+        bpl     1f
+        bsr     restore
+        bne     9f
+        moveq   #0,d1
+1:      move.w  #R_TRACK,d0                 | the other drive may have used it
+        bsr     put
+        cmp.w   d1,d5
+        beq     9f
+        move.w  d5,d1
+        move.w  #R_DATA,d0
+        bsr     put
+        moveq   #0x10,d1
+        or.w    seekrate.w,d1
+        move.w  #R_COMMAND,d0
+        bsr     put
+        move.w  #600,d2
+        bsr     wait
+        bne     8f
+        bsr     fdc_status
+        move.w  d5,T_TRACK(a5)
+        moveq   #0,d0
+        rts
+8:      move.w  #-1,T_TRACK(a5)
+        moveq   #1,d0
+9:      rts
+
+| Read d7 sectors from one track into even address a4.
+| d3 = drive, d4 = side, d5 = track, d6 = first sector, from 1 up
+| -> d0 = 0 or an error                     changes d1-d2/a0-a1/a5
+read_track:
+        move.w  sr,-(sp)
+        move.w  #0x2300,sr                  | the timeouts need the clock
+        st      flock.w
+        move.w  d3,last_drive
+        bsr     drive_state
+        move.w  #3,-(sp)                    | attempts
+1:      bsr     select
+        bsr     seek
+        bne     7f
+
+        | Address, then clear the DMA chip by changing its direction twice
+        move.l  a4,d0
+        move.b  d0,DMA_LOW.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_MID.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_HIGH.w
+        move.w  #R_COUNT+M_WRITE,DMA_MODE.w
+        PAUSE
+        move.w  #R_COUNT,d0
+        move.w  d7,d1
+        bsr     put
+        move.w  d6,d1
+        move.w  #R_SECTOR,d0
+        bsr     put
+        move.w  #0x90,d1                    | read, several sectors
+        move.w  #R_COMMAND,d0
+        bsr     put
+
+        | Done when the last byte is there.  Starting the motor takes up to
+        | six turns, finding out that a sector is missing five more.
+        moveq   #0,d0
+        move.w  d7,d0
+        moveq   #9,d1
+        lsl.l   d1,d0
+        add.l   a4,d0
+        move.l  d0,a1                       | a1 = end
+        move.l  _hz_200.w,d2
+        addi.l  #700,d2
+2:      btst    #5,MFP_GPIP.w               | it gave up
+        beq     4f
+        moveq   #0,d0
+        move.b  DMA_HIGH.w,d0
+        swap    d0
+        move.b  DMA_MID.w,d0
+        lsl.w   #8,d0
+        move.b  DMA_LOW.w,d0
+        cmpa.l  d0,a1
+        beq     3f
+        cmp.l   _hz_200.w,d2
+        bhi     2b
+        bsr     stop
+        moveq   #EDRVNR,d2                  | no disk: trying again would take as long
+        bra     6f
+        | A bad last sector is only reported after its data.
+3:      moveq   #100-1,d0
+31:     btst    #5,MFP_GPIP.w
+        beq     4f
+        dbra    d0,31b
+        bsr     stop
+        moveq   #0,d2
+        bra     6f
+4:      bsr     fdc_status
+        moveq   #E_CRC,d2
+        btst    #S_CRC,d0
+        bne     41f
+        moveq   #ESECNF,d2
+41:     bsr     stop                        | also makes the sensors readable again
+5:      subq.w  #1,(sp)
+        beq     6f
+        move.w  #-1,T_TRACK(a5)             | the head may be off the track
+        bra     1b
+7:      moveq   #E_SEEK,d2
+        subq.w  #1,(sp)
+        bne     1b
+        moveq   #EDRVNR,d2
+6:      addq.l  #2,sp
+        move.l  _hz_200.w,T_USED(a5)
+        clr.w   flock.w
+        move.w  (sp)+,sr
+        move.l  d2,d0
+        rts
+
+| void floppy_tick(void)                    every vertical blank
+| Let go of the drives once the motor has stopped, and watch for the disk being
+| changed: sliding it in or out covers the write protection sensor.
+floppy_tick:
+        tst.w   flock.w
+        bne     9f
+        move.w  _frclock+2.w,d3
+        andi.w  #7,d3
+        bne     9f
+        bsr     fdc_status
+        btst    #S_MOTOR,d0
+        beq     1f
+        move.w  last_drive,d3               | still selected, and still turning
+        btst    #S_PROTECT,d0
+        beq     9f
+        bsr     drive_state
+        move.w  #1,T_PROTECT(a5)
+        rts
+1:      move.w  _frclock+2.w,d3
+        lsr.w   #3,d3
+        andi.w  #1,d3                       | one drive, then the other
+        cmp.w   _nflops.w,d3
+        bhs     8f
+        moveq   #0,d4
+        bsr     select
+        bsr     drive_state
+        PAUSE
+        bsr     fdc_status
+        btst    #S_PROTECT,d0
+        beq     8f
+        move.w  #1,T_PROTECT(a5)
+8:      moveq   #7,d1
+        bsr     lines                       | no drive selected
+9:      rts
+
+| ------------------------------------------------------------- BIOS, XBIOS ---
+
+| long Floprd(void *buffer, long unused, int drive, int sector, int track,
+|             int side, int count)
+floprd: movem.l d3-d7/a3-a6,-(sp)
+        move.l  (a0)+,a4
+        addq.l  #4,a0
+        movem.w (a0),d3/d6
+        move.w  4(a0),d5
+        movem.w 6(a0),d4/d7
+        cmp.w   _nflops.w,d3
+        bhs     1f
+        move.w  a4,d0
+        btst    #0,d0
+        bne     1f
+        bsr     read_track
+        bra     2f
+1:      moveq   #EBADRQ,d0
+2:      movem.l (sp)+,d3-d7/a3-a6
+        rts
+
+| int Floprate(int drive, int rate)         step rate of both drives; -1 asks
+floprate:
+        moveq   #0,d0
+        move.w  seekrate.w,d0
+        move.w  2(a0),d1
+        bmi     1f
+        andi.w  #3,d1
+        move.w  d1,seekrate.w
+1:      rts
+
+| The BIOS calls go through the vectors, with their arguments on the stack.
+| long Rwabs(int flags, void *buffer, int count, int first, int drive)
+rwabs:  move.l  hdv_rw.w,a1
+        move.w  10(a0),-(sp)
+        move.l  6(a0),-(sp)
+        move.l  2(a0),-(sp)
+        move.w  (a0),-(sp)
+        jsr     (a1)
+        lea     12(sp),sp
+        rts
+| struct bpb *Getbpb(int drive)
+getbpb: move.l  hdv_bpb.w,a1
+        bra     1f
+| long Mediach(int drive)                   0 no, 1 perhaps, 2 yes
+mediach:
+        move.l  hdv_mediach.w,a1
+1:      move.w  (a0),-(sp)
+        jsr     (a1)
+        addq.l  #2,sp
+        rts
+
+do_mediach:
+        move.w  4(sp),d0
+        cmp.w   _nflops.w,d0
+        bhs     3f
+        move.l  a5,-(sp)
+        move.l  d3,-(sp)
+        move.w  d0,d3
+        bsr     drive_state
+        moveq   #2,d0
+        tst.w   T_SECTORS(a5)
+        beq     2f
+        moveq   #0,d0
+        tst.w   T_PROTECT(a5)
+        beq     2f
+        move.l  _hz_200.w,d1                | nobody changes a disk in a second
+        sub.l   T_USED(a5),d1
+        cmpi.l  #200,d1
+        blo     2f
+        moveq   #1,d0
+2:      move.l  (sp)+,d3
+        move.l  (sp)+,a5
+        rts
+3:      moveq   #EUNDEV,d0
+        rts
+
+| void floppy_same(int drive)               it was looked at: no change after all
+floppy_same:
+        move.w  4(sp),d0
+        cmpi.w  #2,d0
+        bhs     1f
+        mulu    #STATE,d0
+        lea     state,a0
+        clr.w   T_PROTECT(a0,d0.w)
+1:      rts
+
+| 4(sp) = flags, buffer, count, first, drive.  flags: 1 write, 2 even if changed
+do_rw:  move.w  14(sp),d0
+        cmp.w   _nflops.w,d0
+        bhs     8f
+        btst    #0,5(sp)
+        bne     7f                          | writing comes later
+        btst    #1,5(sp)
+        bne     1f
+        move.w  d0,-(sp)
+        bsr     do_mediach
+        addq.l  #2,sp
+        subq.l  #2,d0
+        beq     6f
+1:      movem.l d2-d7/a2-a6,-(sp)
+        move.w  44+14(sp),d3
+        move.l  44+6(sp),a4
+        moveq   #0,d5
+        move.w  44+12(sp),d5
+        bsr     drive_state
+        move.w  T_SECTORS(a5),d2
+        bne     2f
+        moveq   #9,d2                       | not looked at: only for the first ones
+2:      divu    d2,d5                       | sector and track, sides counted as tracks
+        move.l  d5,d6
+        swap    d6
+        addq.w  #1,d6
+        moveq   #0,d4
+        cmpi.w  #1,T_SIDES(a5)
+        bls     3f
+        lsr.w   #1,d5
+        addx.w  d4,d4
+3:      ext.l   d5
+        move.w  44+10(sp),d0                | left to read
+        beq     5f
+        move.w  d2,d7
+        sub.w   d6,d7
+        addq.w  #1,d7                       | as far as the end of the track
+        cmp.w   d0,d7
+        bls     4f
+        move.w  d0,d7
+4:      move.w  a4,d0
+        btst    #0,d0
+        bne     51f
+        bsr     read_track
+        tst.l   d0
+        bmi     50f
+        moveq   #0,d0
+        move.w  d7,d0
+        moveq   #9,d1
+        lsl.l   d1,d0
+        adda.l  d0,a4
+        bra     52f
+51:     moveq   #1,d7                       | odd address: one at a time
+        move.l  a4,-(sp)
+        move.l  _dskbufp.w,a4
+        bsr     read_track
+        move.l  a4,a0
+        move.l  (sp)+,a4
+        tst.l   d0
+        bmi     50f
+        move.w  #512-1,d0
+511:    move.b  (a0)+,(a4)+
+        dbra    d0,511b
+52:     sub.w   d7,44+10(sp)
+        moveq   #0,d5
+        move.w  44+12(sp),d5
+        add.w   d7,d5
+        move.w  d5,44+12(sp)
+        bsr     drive_state
+        move.w  T_SECTORS(a5),d2
+        bne     2b
+        moveq   #9,d2
+        bra     2b
+5:      moveq   #0,d0
+50:     movem.l (sp)+,d2-d7/a2-a6
+        rts
+6:      moveq   #E_CHNG,d0
+        rts
+7:      moveq   #EBADRQ,d0
+        rts
+8:      moveq   #EUNDEV,d0
+        rts
+
+| 4(sp) = drive -> the description of its disk, or 0
+do_bpb: movem.l d2-d7/a2-a6,-(sp)
+        move.w  44+4(sp),d3
+        cmp.w   _nflops.w,d3
+        bhs     8f
+        bsr     drive_state
+        clr.w   T_SECTORS(a5)
+        clr.w   T_PROTECT(a5)
+        move.l  _dskbufp.w,a4
+        moveq   #0,d4
+        moveq   #0,d5
+        moveq   #1,d6
+        moveq   #1,d7
+        bsr     read_track
+        tst.l   d0
+        bmi     8f
+        bsr     drive_state
+        move.w  d3,d0
+        mulu    #32,d0
+        lea     bpbs,a3
+        adda.w  d0,a3
+        move.l  a3,a2
+
+        | Numbers in the boot sector have their low byte first.
+        .macro  LITTLE at,reg
+        moveq   #0,\reg
+        move.b  \at+1(a4),\reg
+        lsl.w   #8,\reg
+        move.b  \at(a4),\reg
+        .endm
+        LITTLE  0x0B,d0                     | bytes in a sector
+        cmpi.w  #512,d0
+        bne     8f
+        move.w  d0,(a2)+
+        moveq   #0,d1
+        move.b  0x0D(a4),d1                 | sectors in a cluster
+        beq     8f
+        move.w  d1,(a2)+
+        mulu    d1,d0
+        move.w  d0,(a2)+
+        LITTLE  0x11,d2                     | root folder
+        lsr.w   #4,d2
+        move.w  d2,(a2)+
+        LITTLE  0x16,d5                     | FAT
+        beq     8f
+        move.w  d5,(a2)+
+        LITTLE  0x0E,d6                     | sectors before it
+        bne     1f
+        moveq   #1,d6
+1:      moveq   #0,d7
+        move.b  0x10(a4),d7                 | FATs
+        cmpi.w  #1,d7
+        beq     2f
+        moveq   #2,d7
+        add.w   d5,d6
+2:      move.w  d6,(a2)+                    | where the last one is
+        add.w   d5,d6
+        add.w   d2,d6
+        move.w  d6,(a2)+                    | first cluster
+        LITTLE  0x13,d5
+        sub.l   d6,d5
+        ble     8f
+        divu    d1,d5
+        move.w  d5,(a2)+                    | clusters
+        clr.w   (a2)
+        cmpi.w  #1,d7
+        bne     3f
+        move.w  #2,(a2)                     | bit 1: only one FAT
+3:      cmpi.w  #4085,d5
+        bls     4f
+        ori.w   #1,(a2)                     | bit 0: 16-bit entries
+4:      LITTLE  0x1A,d0
+        beq     8f
+        move.w  d0,T_SIDES(a5)
+        LITTLE  0x18,d0
+        beq     8f
+        move.w  d0,T_SECTORS(a5)
+        move.l  a3,d0
+        bra     9f
+8:      moveq   #0,d0
+9:      movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+        .lcomm  state,STATE*2
+        .lcomm  last_drive,2
+        .lcomm  bpbs,64
+        .comm   disk_buffer,1024

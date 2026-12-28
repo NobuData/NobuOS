@@ -108,6 +108,14 @@ long main(const struct page *page)
         to->block = to->block << 16 | (unsigned short)contrl[10];
         vdi1(122, 0);
         return 8;
+    case 'f':                               /* forget to close two files */
+        Fopen("A:\\EMPTY.DAT", 0);
+        to->block = Fopen("A:\\SMALL.TXT", 0);
+        return 10;
+    case 'j':                               /* start where the parent is */
+        return Fopen("NAME01.DAT", 0) < 6;
+    case 'g':                               /* go to another folder */
+        return Dsetpath("A:\\FOLDER") != 0 || Fopen("NAME01.DAT", 0) < 6;
     case 'v':                               /* leave a vector pointing here */
         Setexc(0x102, (long)read_sr);
         Setexc(0x101, (long)read_sr);
