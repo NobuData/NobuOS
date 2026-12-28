@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 The NobuOS Authors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NobuOS in the browser</title>
+<style>
+  :root { --ink:#18181b; --dim:#6b7280; --line:#d9dbe0; --back:#f4f4f5; --card:#fff; --accent:#3063cc }
+  @media (prefers-color-scheme: dark) { :root { --ink:#f4f4f5; --dim:#a1a1aa; --line:#3a3a40; --back:#18181b; --card:#232327; --accent:#6d95ec } }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--back); color:var(--ink); font:15px/1.5 system-ui, sans-serif }
+  main { max-width:1000px; margin:0 auto; padding:24px 16px 40px }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:14px }
+  h1 { font-size:22px; margin:0 } h1 + p { margin:0; color:var(--dim) }
+  .tools { display:flex; flex-wrap:wrap; gap:8px }
+  button, label.file { font:inherit; padding:7px 14px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:inherit; cursor:pointer }
+  button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+  button:focus-visible, label.file:focus-within, canvas:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  input[type=file] { position:absolute; opacity:0; width:1px; height:1px }
+  #screen { position:relative; aspect-ratio:8/5; background:#000; border:1px solid var(--line); border-radius:6px; overflow:hidden }
+  canvas { display:block; width:100% !important; height:100% !important; image-rendering:pixelated }
+  #start { position:absolute; inset:0; margin:auto; width:200px; height:52px; background:var(--accent); border:0; color:#fff; font-weight:600 }
+  #status { min-height:1.5em; margin:10px 0 0; color:var(--dim) }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; margin:18px 0 } dt { font-weight:600 } dd { margin:0 }
+  footer { color:var(--dim); font-size:13px; border-top:1px solid var(--line); padding-top:12px } a { color:var(--accent) }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>NobuOS</h1><p>A from-scratch OS for the Atari STE</p></div>
+    <div class="tools">
+      <button id="color">Color</button><button id="mono">Monochrome</button>
+      <label class="file">Use a disk image<input id="disk" type="file" accept=".st"></label>
+      <button id="full">Full screen</button>
+    </div>
+  </header>
+  <div id="screen"><canvas id="canvas" tabindex="0" aria-label="Screen of the Atari STE"></canvas><button id="start">Turn it on</button></div>
+  <p id="status" role="status">This is the real ROM image, in an emulated STE with 4 MB.</p>
+  <dl>
+    <dt>Mouse</dt><dd>Click the screen to use the mouse in it. Esc gives it back.</dd>
+    <dt>Programs</dt><dd>After the RAM test, press the letter of a program. Any key skips the test.</dd>
+    <dt>Changes</dt><dd>Nothing is saved: closing the page is like pulling the plug.</dd>
+  </dl>
+  <footer>NobuOS: <a href="https://github.com/NobuData/NobuOS">github.com/NobuData/NobuOS</a>, Apache 2.0.
+    The emulator is <a href="https://www.hatari-emu.org/">Hatari</a>, a separate program under the GPL (version 2 or later), built from
+    <a href="https://github.com/hatari/hatari/tree/@COMMIT@">commit @SHORT@</a> with
+    <a href="https://github.com/NobuData/NobuOS/blob/main/web/hatari.patch">these changes</a>.</footer>
+</main>
+@INSIDE@<script>
+var version = "@VERSION@";
+var $ = function (id) { return document.getElementById(id); };
+var mono = /mono/.test(location.hash), running = false, ownDisk = null;
+var say = function (t) { $('status').textContent = t; };
+// Everything is compressed.  It is either in the page, as base64, or in a file beside it.
+function load(name) {
+  var inside = $('data-' + name), stream;
+  if (inside) {
+    var text = atob(inside.textContent.trim()), n = text.length, raw = new Uint8Array(n);
+    for (var i = 0; i < n; i++) raw[i] = text.charCodeAt(i);
+    stream = Promise.resolve(new Blob([raw]).stream());
+  } else {
+    stream = fetch(name + '.bin?' + version).then(function (r) {
+      if (!r.ok) throw new Error(name + ' was not found');
+      return r.body;
+    });
+  }
+  return stream.then(function (s) { return new Response(s.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); })
+    .then(function (b) { return new Uint8Array(b); });
+}
+$('color').setAttribute('aria-pressed', !mono); $('mono').setAttribute('aria-pressed', mono);
+function monitor(m) { if (m !== mono) { location.hash = m ? 'mono' : ''; location.reload(); } }
+$('color').onclick = function () { monitor(false); };
+$('mono').onclick = function () { monitor(true); };
+$('full').onclick = function () { $('screen').requestFullscreen(); $('canvas').focus(); };
+$('disk').onchange = function (e) {
+  var f = e.target.files[0]; if (!f) return;
+  f.arrayBuffer().then(function (b) {
+    ownDisk = new Uint8Array(b);
+    if (!running) { say(f.name + ' is in drive A.'); return; }
+    FS.writeFile('/own.st', ownDisk);
+    Module.ccall('Floppy_SetDiskFileName', 'string', ['number', 'string', 'string'], [0, '/own.st', null]);
+    Module.ccall('Floppy_InsertDiskIntoDrive', 'boolean', ['number'], [0]);
+    say(f.name + ' is in drive A. Press Space in the program list to look again.');
+  });
+};
+$('start').onclick = function () {
+  $('start').remove(); say('Starting\u2026');
+  Promise.all(['wasm', 'rom', 'disk', 'js'].map(load)).then(function (d) {
+    window.nobuMonitor = mono ? 'mono' : 'rgb';
+    window.nobuFiles = { rom: d[1], disk: ownDisk || d[2] };
+    window.Module = { canvas: $('canvas'), wasmBinary: d[0], print: console.log, printErr: console.log,
+      onRuntimeInitialized: function () { running = true; say('Click the screen to use the mouse in it. Esc gives it back.'); $('canvas').focus(); },
+      onAbort: function (e) { say('The emulator has stopped: ' + e); } };
+    var s = document.createElement('script'); s.textContent = new TextDecoder().decode(d[3]); document.body.appendChild(s);
+  }).catch(function (e) { say('It could not start: ' + e.message); });
+};
+$('canvas').addEventListener('click', function () { this.focus(); if (running && !document.pointerLockElement) this.requestPointerLock(); });
+</script>
+</body>
+</html>

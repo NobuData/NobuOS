@@ -20,6 +20,9 @@ dialogs or windows yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
+**[Try it in your browser](https://nobudata.github.io/NobuOS/)**: the newest ROM in an
+emulated STE. It is made by [web/build.sh](web/README.md).
+
 ## Build and run
 
     make          # build/nobuos.img, 256 KB at $E00000
@@ -85,6 +88,7 @@ screen turns a solid color:
 | `src/ramtest.c` | layout, test sequence, keyboard |
 | `tools/icons.txt`, `tools/font*.txt`, `tools/mouse.txt`, `tools/logo.txt` | icons, letters, mouse shapes and the logo, drawn in text |
 | `tools/mkrsc.py` | makes resource files |
+| `web/` | the page that runs the ROM in a browser |
 | `tools/shot.sh` | headless Hatari screenshot |
 
 Rule of thumb: assembly where every byte, call or interrupt passes through; C
