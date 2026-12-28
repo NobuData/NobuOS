@@ -42,6 +42,11 @@ contents, not as an outline, because the Blitter is fast enough.
 become white, blue, light gray and black, instead of white, red, green and black. A
 program that sets its own colors is not affected.
 
+**Settings** come from a file on the boot drive. If there is none, they come from the
+battery-backed memory, which Falcon and TT have but STE and Mega STE do not. Otherwise the
+defaults apply. "Save to disk" and "Save to RAM" are separate choices, and neither changes
+the other. The battery-backed memory is small, so window positions are only in the file.
+
 ## How it is built
 
 - Trap 2 with d0 = 200, as documented. The call table and the switch between programs are
