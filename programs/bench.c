@@ -1,0 +1,190 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The NobuOS Authors */
+/*
+ * Time the same system calls on any TOS.  Each one is repeated for about a
+ * second, with interrupts running as usual, and shown in calls per second.
+ *
+ *   make build/bench.prg                a program for any TOS
+ *   make B=build/bench PROGRAM=bench    a ROM that runs it
+ *
+ * The results also go to BENCH.TXT if there are files.
+ */
+#include "../test/trap.h"
+#include "page.h"
+#include "vdi.h"
+
+static short width, height;
+
+static long read_clock(void) { return *(volatile long *)0x4BA; }
+
+static void rectangle(short x1, short y1, short x2, short y2)
+{
+    corners(x1, y1, x2, y2);
+    vdi(114, 2, 0);
+}
+
+static void solid(short color)
+{
+    vdi1(23, 1);
+    vdi1(25, color);
+}
+
+static void line(short x2, short y2)
+{
+    corners(0, 0, x2, y2);
+    vdi(6, 2, 0);
+}
+
+static void letters(short x, short n)
+{
+    for (short i = 0; i < n; i++)
+        intin[i] = 'A' + (i & 15);
+    ptsin[0] = x;
+    ptsin[1] = 50;
+    vdi(8, 1, n);
+}
+
+static void console_line(void)  { Cconws("\033HThe quick brown fox jumps over the dog"); }
+static void console_scroll(void) { Cconws("\033Y8 \n"); }
+static void memory(void)        { Mfree(Malloc(1000L)); }
+static void small(void)         { rectangle(8, 60, 23, 75); }
+static void large(void)         { rectangle(0, 0, 319, 99); }
+static void hidden(void)        { rectangle(0, 1000, 319, 1099); }
+static void letter(void)        { letters(16, 1); }
+static void words40(void)       { letters(0, 40); }
+static void words40_shifted(void) { letters(3, 39); }
+static void level(void)         { line(319, 0); }
+static void upright(void)       { line(0, 199); }
+static void diagonal(void)      { line(199, 199); }
+static void shallow(void)       { line(319, 20); }
+static void scroll(void)
+{
+    static const struct raster screen;
+
+    corners(0, 8, width, height);
+    ptsin[4] = 0;
+    ptsin[5] = 0;
+    ptsin[6] = width;
+    ptsin[7] = height - 8;
+    set_raster(7, &screen);
+    set_raster(9, &screen);
+    intin[0] = 3;
+    vdi(109, 4, 1);
+}
+static void pattern(void)
+{
+    vdi1(23, 2);
+    vdi1(24, 9);
+    rectangle(0, 0, 319, 99);
+    vdi1(23, 1);
+}
+
+static const struct test { const char *name; void (*run)(void); } tests[] = {
+    { "Malloc and Mfree      ", memory },
+    { "Cconws, 38 letters    ", console_line },
+    { "console, scroll a line", console_scroll },
+    { "rectangle 16 x 16     ", small },
+    { "rectangle 320 x 100   ", large },
+    { "the same, pattern     ", pattern },
+    { "the same, clipped away", hidden },
+    { "text, 1 letter        ", letter },
+    { "text, 40 letters      ", words40 },
+    { "text, 39 at column 3  ", words40_shifted },
+    { "line, level 320       ", level },
+    { "line, upright 200     ", upright },
+    { "line, 45 degrees 200  ", diagonal },
+    { "line, 320 x 20        ", shallow },
+    { "scroll all the screen ", scroll },
+};
+enum { TESTS = sizeof tests / sizeof *tests };
+
+/* n / d without the 32-bit division a 68000 lacks; the answer fits 16 bits */
+static unsigned short divide(unsigned long n, unsigned short d)
+{
+    __asm__("divu.w %1,%0" : "+d"(n) : "d"(d) : "cc");
+    return n;
+}
+
+static char report[TESTS * 34 + 1];
+
+/* The AES owns the screen if it runs; its handle opens a virtual workstation. */
+static short open_screen(void)
+{
+    static short aes[5] = { 10, 0, 1, 0, 0 }, global[15], in[16], out[8];
+    static long addresses[4];
+    static void *const block[6] = { aes, global, in, out, addresses, addresses };
+    register long d0 __asm__("d0") = 200;
+    register const void *d1 __asm__("d1") = block;
+
+    __asm__ volatile("trap #2" : "+d"(d0) : "d"(d1) : "d2", "a0", "a1", "a2", "cc", "memory");  /* appl_init */
+    if (!global[0])
+        return open_vdi(1);
+    aes[0] = 77;                        /* graf_handle */
+    aes[2] = 5;
+    d0 = 200;
+    d1 = block;
+    __asm__ volatile("trap #2" : "+d"(d0) : "d"(d1) : "d2", "a0", "a1", "a2", "cc", "memory");
+    contrl[6] = out[0];
+    return open_vdi(100);
+}
+
+/* Run every test, then show and save the results. */
+long main(const struct page *page)
+{
+    short handle = open_screen(), length = 0;
+    char *s = report;
+
+    (void)page;
+    if (!handle)
+        return 1;
+    width = intout[0];
+    height = intout[1];
+    vdi(123, 0, 0);                         /* v_hide_c */
+    corners(0, 0, width, height);
+    intin[0] = 1;
+    vdi(129, 2, 1);                         /* clip to the screen */
+    solid(1);
+    Cconws("\033f");
+    for (short i = 0; i < TESTS; i++) {
+        unsigned long start = Supexec(read_clock), now;
+        unsigned short calls = 0, ticks, whole;
+
+        while ((unsigned long)Supexec(read_clock) == start)
+            ;
+        start++;
+        do {
+            for (short k = 0; k < 4; k++)
+                tests[i].run();
+            calls += 4;
+            now = Supexec(read_clock);
+        } while (now < start + 200 && calls < 60000);
+        ticks = now - start;
+        whole = divide(calls * 200UL, ticks);
+        for (const char *n = tests[i].name; *n;)
+            *s++ = *n++;
+        for (short k = 6; k > 0; k--) {
+            s[k] = whole || k == 6 ? '0' + whole % 10 : ' ';
+            whole /= 10;
+        }
+        *s = ' ';
+        s += 7;
+        *s++ = '\r';
+        *s++ = '\n';
+    }
+    *s = 0;
+    length = s - report;
+    vdi(3, 0, 0);
+    Cconws("\033E\033vCalls per second\r\n\n");
+    Cconws(report);
+    {
+        long file = TRAP(1, W(3) L(2) W(1), 8, IW(0x3C), IL("BENCH.TXT"), IW(0));
+
+        if ((short)file >= 0) {
+            TRAP(1, L(4) L(3) W(2) W(1), 12, IW(0x40), IW(file), IL((long)length), IL(report));
+            T_ww(1, 0x3E, file);
+        }
+    }
+    Crawcin();
+    vdi(handle == 1 ? 2 : 101, 0, 0);
+    return 0;
+}

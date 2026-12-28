@@ -97,13 +97,43 @@ static void window(short x1, short y1, short x2, short y2, short t, const char *
     align(0, 5);
 }
 
-/* Windows, patterns, and things that move behind the edge of a window. */
+static void line(short x1, short y1, short x2, short y2)
+{
+    corners(x1, y1, x2, y2);
+    vdi(6, 2, 0);
+}
+
+enum { TRAIL = 4 };
+
+/* A triangle whose corners bounce, partly outside the window */
+struct corner { short x, y, vx, vy; };
+
+static void move(struct corner *c, short x1, short y1, short x2, short y2)
+{
+    c->x += c->vx;
+    c->y += c->vy;
+    if (c->x < x1 || c->x > x2)
+        c->vx = -c->vx;
+    if (c->y < y1 || c->y > y2)
+        c->vy = -c->vy;
+}
+
+static void triangle(const short *p)
+{
+    for (short i = 0; i < 8; i++)
+        ptsin[i] = p[i];
+    vdi(6, 4, 0);
+}
+
+/* Boxes with patterns, lines and text behind the edge of a window, a pointer. */
 static void draw(void)
 {
-    static const char line[] = "   Every letter that leaves the window is cut at its edge.  "
+    static const char line_of_text[] = "   Every letter that leaves the window is cut at its edge.  "
                                "The Blitter draws only what can be seen.";
     short handle = open_vdi(1), w, h, t, colors, x1, y1, x2, y2, bx, by, vx, vy, at = 0;
-    short size, step;
+    short size, step, mx, my, newest = 0;
+    static short trail[TRAIL][8];
+    struct corner corner[3];
 
     if (!handle)
         return;
@@ -120,7 +150,7 @@ static void draw(void)
     fill_as(HOLLOW, 1, BLACK);
     bar(-1, -1, w + 1, t + 2);
     align(0, 5);
-    print(8, 1, "Desk  File  View  Options");
+    print(8, 1, w > 400 ? "Hold the left button to draw.  Any key goes back." : "Left button draws, any key ends");
 
     /* every pattern */
     x1 = w >> 5;
@@ -142,43 +172,76 @@ static void draw(void)
     x1 = (w >> 1) + (x1 >> 1);
     x2 = x1 + size;
     y1 += t * 2;
-    window(x1, y1, x2, y2, t, "Clipping");
+    window(x1, y1, x2, y2, t, "Lines");
     x1++;
     x2--;
     y1 += t + 4;
     y2 -= t + 6;
-    clip(1, x1, y1, x2, y2);
-    bx = x1 + 10;
-    by = y1 + 5;
     step = h > 300 ? 2 : 1;
-    size = (x2 - x1) >> 2;
-    vx = step * 2;
-    vy = step;
-    vdi1(32, XOR);
-    fill_as(SOLID, 1, BLACK);
-    vdi1(104, 0);
-    bar(bx, by, bx + size, by + (size >> (w > 400 && h < 300)));
+    bx = (x2 - x1) >> 3;
+    by = (y2 - y1) >> 3;
+    for (short i = 0; i < 3; i++) {
+        corner[i].x = x1 + (i + 1) * bx * 2;
+        corner[i].y = y1 + (3 - i) * by;
+        corner[i].vx = step * (i + 1);
+        corner[i].vy = step * (3 - i);
+    }
+    for (short i = 0; i < TRAIL; i++)
+        for (short j = 0; j < 8; j++)
+            trail[i][j] = -1;                               /* off the screen */
+
+    vdi1(17, BLACK);
+    vdi1(122, 0);                                           /* show the pointer */
+    vdi(124, 0, 0);
+    mx = ptsout[0];
+    my = ptsout[1];
     for (;;) {
-        short tall = size >> (w > 400 && h < 300), nx = bx + vx, ny = by + vy;
+        short x, y, near, *p = trail[newest];
 
         Vsync();
-        vdi1(32, XOR);
+        vdi(124, 0, 0);
+        x = ptsout[0];
+        y = ptsout[1];
+        near = x > x1 - 80 && y > y1 - 80;                  /* it could get there meanwhile */
+        if (near)
+            vdi(123, 0, 0);
+
         clip(1, x1, y1, x2, y2);
-        bar(bx, by, bx + size, by + tall);
-        bar(nx, ny, nx + size, ny + tall);
-        bx = nx;
-        by = ny;
-        if (bx < x1 - (size >> 1) || bx + size > x2 + (size >> 1))
-            vx = -vx;
-        if (by < y1 - (tall >> 1) || by + tall > y2 + (tall >> 1))
-            vy = -vy;
+        vdi1(32, XOR);
+        triangle(p);                                        /* drawn again, the oldest goes */
+        for (short i = 0; i < 3; i++) {
+            short out = i == 2 ? 1 : 0;                     /* one corner leaves the window */
+
+            move(&corner[i], x1 - (out ? bx : 0), y1 - (out ? by : 0), x2 + (out ? bx : 0), y2 + (out ? by : 0));
+            p[2 * i] = corner[i].x;
+            p[2 * i + 1] = corner[i].y;
+        }
+        p[6] = p[0];
+        p[7] = p[1];
+        triangle(p);
+        newest = (newest + 1) & (TRAIL - 1);
 
         /* a line of text goes by, a pixel at a time */
         vdi1(32, REPLACE);
         clip(1, x1, y2 + 3, x2, y2 + 3 + t);
-        print(x1 - (at & 7), y2 + 3, line + (at >> 3));
-        if (++at >= (short)(sizeof line - 1) * 8)
+        print(x1 - (at & 7), y2 + 3, line_of_text + (at >> 3));
+        if (++at >= (short)(sizeof line_of_text - 1) * 8)
             at = 0;
+        clip(0, 0, 0, 0, 0);
+        if (near)
+            vdi1(122, 1);
+
+        vdi(124, 0, 0);
+        if (intout[0] & 1 && (x != mx || y != my)) {        /* paint */
+            vdi(123, 0, 0);
+            vdi1(17, RED);
+            line(mx, my, x, y);
+            line(mx + 1, my, x + 1, y);
+            vdi1(17, BLACK);
+            vdi1(122, 1);
+        }
+        mx = x;
+        my = y;
         if (Cconis())
             break;
     }

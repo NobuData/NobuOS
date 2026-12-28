@@ -173,6 +173,231 @@ static int texts(u16 cases)
     return 1;
 }
 
+/*
+ * The pixels nearest to the line, worked out from its left or upper end, and
+ * drawn starting with dash `at`.  Returns the dash after it.
+ */
+static u16 slow_line(const short *p, u16 dashes, u16 at, u16 mode, u16 color, int open)
+{
+    long dx = (long)p[2] - p[0], dy = (long)p[3] - p[1];
+    u16 across = dx < 0 ? -dx : dx, down = dy < 0 ? -dy : dy, steep = down > across;
+    u16 n = steep ? down : across, m = steep ? across : down;
+    int back = steep ? dy < 0 : dx < 0;
+    short x = back ? p[2] : p[0], y = back ? p[3] : p[1];
+    short to = steep ? (back ? -dx : dx) < 0 ? -1 : 1 : (back ? -dy : dy) < 0 ? -1 : 1;
+    long error = n;                         /* 2 * i * m + n, less 2 * n a place */
+
+    for (u16 i = 0;; i++) {
+        u16 step = back ? n - i : i;
+
+        if (!open || step != n)
+            pixel(x, y, dashes >> (15 - ((at + step) & 15)) & 1, mode, color, 0);
+        if (i == n)
+            break;
+        error += 2UL * m;
+        if (n && error >= 2L * n) {
+            error -= 2L * n;
+            if (steep)
+                x += to;
+            else
+                y += to;
+        }
+        if (steep)
+            y++;
+        else
+            x++;
+    }
+    return at + n;
+}
+
+static int lines(u16 cases)
+{
+    static const u16 types[] = { 0xFFFF, 0xFFF0, 0xC0C0, 0xFF18, 0xFF00, 0xF191 };
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 count = n & 3 ? 2 : 3 + below(4), type = n & 1 ? 1 : 1 + below(7), color = below(20);
+        u16 mode = 1 + below(4), user = rnd(), at = 0;
+        static short p[16];
+        int closed;
+
+        random_clip();
+        vdi1(113, user);
+        if (vdi1(15, type) != (short)type)
+            return 0;
+        vdi1(17, color);
+        vdi1(32, mode);
+        for (u16 i = 0; i < count; i++) {
+            u16 far = n % 11 == 3 ? 8 : 1;  /* mostly near the screen, sometimes far away */
+
+            p[2 * i] = around(screen_w[rez]) * (short)far;
+            p[2 * i + 1] = around(screen_h[rez]) * (short)far;
+        }
+        switch (n % 10) {                   /* the special ones */
+        case 1: p[3] = p[1]; break;
+        case 2: p[2] = p[0]; break;
+        case 4: p[3] = p[1] + (short)below(9) - 4; break;           /* shallow */
+        case 5: p[2] = p[0] + (short)below(9) - 4; break;
+        case 6: p[2] = p[0] + 40; p[3] = p[1] + (rnd() & 1 ? 40 : -40); break;
+        case 7: p[2] = p[0] + (short)below(5) - 2; p[3] = p[1] + (short)below(5) - 2; break;
+        case 8: p[2 * count - 2] = p[0]; p[2 * count - 1] = p[1]; break;    /* closed */
+        }
+        for (u16 i = 0; i < 2 * count; i++)
+            ptsin[i] = p[i];
+        start_from_noise();
+        vdi(6, count, 0);
+        closed = count > 2 && p[2 * count - 2] == p[0] && p[2 * count - 1] == p[1];
+        color = color_of(color);
+        for (u16 i = 0; i < count - 1; i++)
+            at = slow_line(p + 2 * i, type == 7 ? user : types[type - 1], at, mode, color,
+                           mode == 3 && (i < count - 2 || closed));
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------- mouse --- */
+
+/* As if the controller had sent it: 1 = right button, 2 = left */
+static void packet(u16 buttons, short dx, short dy)
+{
+    keyboard_byte(0xF8 | buttons);
+    keyboard_byte(dx & 255);
+    keyboard_byte(dy & 255);
+}
+
+static void frames(u16 n)
+{
+    volatile u32 *count = &REG32(0x466);
+    u32 end = *count + n;
+
+    while (*count < end)
+        ;
+}
+
+/* The noise with a pointer on it */
+static void expect_pointer(const short *form, short x, short y, int visible)
+{
+    const u32 *from = (const u32 *)NOISE;
+
+    for (u16 i = 0; i < 8000; i++)
+        ((u32 *)EXPECTED)[i] = from[i];
+    for (u16 row = 0; visible && row < 16; row++)
+        for (u16 col = 0; col < 16; col++) {
+            u16 bit = 0x8000 >> col;
+            int data = (form[21 + row] & bit) != 0;
+
+            if (data || form[5 + row] & bit)
+                pixel(x - form[0] + col, y - form[1] + row, 1, 1, color_of(data ? form[4] : form[3]), 0);
+        }
+}
+
+static int pointer(void)
+{
+    short form[37], x, y;
+
+    vdi1(129, 0);
+    clip[0] = clip[1] = 0;
+    clip[2] = screen_w[rez] - 1;
+    clip[3] = screen_h[rez] - 1;
+    vdi(124, 0, 0);
+    x = ptsout[0];
+    y = ptsout[1];
+    if (x != clip[2] >> 1 || y != clip[3] >> 1 || intout[0])
+        return 0;
+    for (u16 n = 0; n < 60; n++) {
+        u16 hides = 1 + (n & 1);
+
+        if (n % 6 == 0) {                   /* another shape, half of them black on white */
+            for (u16 i = 0; i < 37; i++)
+                form[i] = rnd();
+            form[0] = below(16);
+            form[1] = below(16);
+            form[2] = 1;
+            form[3] = n % 12 ? below(16) : 0;
+            form[4] = n % 12 ? below(16) : 1;
+            if (n == 6) {                   /* black on white in planes 0 and 1 only */
+                form[3] = 12;
+                form[4] = 6;
+            }
+            for (u16 i = 0; i < 37; i++)
+                intin[i] = form[i];
+            vdi(111, 0, 37);
+        }
+        start_from_noise();
+        for (u16 i = 1; i < hides; i++)
+            vdi(123, 0, 0);
+        for (u16 i = 1; i < hides; i++)
+            vdi1(122, 1);
+        expect_pointer(form, x, y, 0);
+        if (!same())                        /* still hidden once */
+            return 0;
+        vdi1(122, n & 2 ? 0 : 1);
+        for (u16 step = 0; step < 3; step++) {
+            short dx = (short)below(255) - 127, dy = (short)below(255) - 127;
+
+            expect_pointer(form, x, y, 1);
+            if (!same())
+                return 0;
+            packet(0, dx, dy);
+            x = lower(higher(x + dx, 0), clip[2]);
+            y = lower(higher(y + dy, 0), clip[3]);
+            frames(2);
+        }
+        vdi(124, 0, 0);
+        if (ptsout[0] != x || ptsout[1] != y)
+            return 0;
+        vdi(123, 0, 0);
+        expect_pointer(form, x, y, 0);
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
+/* The three vectors.  The motion one sends the pointer to column 40. */
+extern void button_hook(void), motion_hook(void), cursor_hook(void);
+extern volatile u16 hook_buttons, hook_x, hook_y, hook_draws;
+__asm__(".text\nbutton_hook: move.w d0,hook_buttons\n\trts\n"
+        "motion_hook: move.w d0,hook_x\n\tmoveq #40,d0\n\trts\n"
+        "cursor_hook: move.w d1,hook_y\n\taddq.w #1,hook_draws\n\trts\n"
+        ".comm hook_buttons,2\n.comm hook_x,2\n.comm hook_y,2\n.comm hook_draws,2\n");
+
+static u32 hook(u16 opcode, u32 address)
+{
+    contrl[7] = address >> 16;
+    contrl[8] = address;
+    vdi(opcode, 0, 0);
+    return (u32)(u16)contrl[9] << 16 | (u16)contrl[10];
+}
+
+static int hooks(void)
+{
+    u32 b, m, c, t = REG32(0x400);
+    short x, y;
+    int ok;
+
+    vdi(124, 0, 0);
+    x = ptsout[0];
+    y = ptsout[1];
+    b = hook(125, (u32)button_hook);
+    m = hook(126, (u32)motion_hook);
+    c = hook(127, (u32)cursor_hook);
+    hook_draws = 0;
+    packet(2, x > 100 ? -3 : 3, 0);
+    x += x > 100 ? -3 : 3;
+    vdi(124, 0, 0);
+    ok = hook_buttons == 1 && hook_x == (u16)x && hook_y == (u16)y && hook_draws == 1 &&
+         intout[0] == 1 && ptsout[0] == 40 && ptsout[1] == y && contrl[2] == 1 && contrl[4] == 1;
+    packet(1, 0, 0);
+    vdi(124, 0, 0);
+    ok &= intout[0] == 2 && hook_draws == 1;
+    packet(0, 0, 0);
+    ok &= hook(125, b) == (u32)button_hook && hook(126, m) == (u32)motion_hook && hook(127, c) == (u32)cursor_hook;
+    ok &= hook(118, (u32)button_hook) == t && intout[0] == 20 && hook(118, t) == (u32)button_hook;
+    return ok;
+}
+
 /* One plane, or as many as the screen, in memory */
 #define stored ((u16 *)0x38000UL)
 #define before ((u16 *)0x39000UL)       /* as it was */
@@ -255,13 +480,15 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[6];
+static u16 passed[8];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
     passed[0] += rectangles(114, 100);
     passed[1] += rectangles(11, 100);
     passed[2] += texts(80);
+    passed[6] += lines(330);
+    passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
     start_from_noise();
@@ -294,6 +521,8 @@ void test_vdi(void)
     check("vr_recfl", passed[0] == 3);
     check("v_bar", passed[1] == 3);
     check("v_gtext", passed[2] == 3);
+    check("v_pline", passed[6] == 3);
+    check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);
     check("v_clrwk", passed[5] == 3);
@@ -314,6 +543,9 @@ void test_vdi(void)
     contrl[6] = first;
     vdi(37, 0, 0);
     check("separate attributes", ok && intout[1] == 1 && contrl[4] == 5);
+    check("mouse vectors", hooks());
+    vdi(128, 0, 0);
+    check("vq_key_s", intout[0] == 0 && contrl[4] == 1);
     vdi1(102, 1);
     check("vq_extnd", intout[4] == (short)planes && intout[19] == 0 && ptsout[2] == (short)screen_w[rez] - 1);
     vdi1(12, 0);
@@ -338,6 +570,17 @@ void test_vdi(void)
     ok = intout[0] == 1 && intout[1] == 1 && intout[2] == 0 && intout[3] == 2 && intout[4] == 4 && intout[5] == 3 &&
          ptsout[2] == 8 && contrl[2] == 2 && contrl[4] == 6;
     check("vqt_attributes", ok);
+    intin[0] = 1;
+    intin[1] = 2;
+    vdi(108, 0, 2);
+    vdi1(15, 4);
+    vdi1(17, 1);
+    ptsin[0] = 7;
+    vdi(16, 1, 0);
+    ok = ptsout[0] == 1 && contrl[2] == 1;
+    vdi(35, 0, 0);
+    ok &= intout[0] == 4 && intout[1] == 1 && intout[2] == 3 && intout[3] == 1 && intout[4] == 2 && ptsout[0] == 1;
+    check("line attributes", ok && contrl[2] == 1 && contrl[4] == 5 && vdi1(15, 8) == 1);
     ok = vdi1(32, 9) == 1 && vdi1(23, 7) == 0 && vdi1(25, 77) == 1 && vdi1(22, -3) == 1 && vdi1(104, 5) == 1;
     vdi1(23, 3);
     check("values out of range", ok && vdi1(24, 13) == 1 && vdi1(24, 12) == 12);
@@ -383,8 +626,8 @@ void test_vdi(void)
     contrl[6] = first;
     unimplemented[0] = 0;
     vdi(200, 0, 0);
-    vdi(6, 0, 0);
-    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 6);
+    vdi(7, 0, 0);
+    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 7);
     contrl[6] = first;
     vdi(101, 0, 0);
 }

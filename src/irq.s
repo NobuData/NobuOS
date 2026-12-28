@@ -70,6 +70,7 @@ vbl:    addq.l  #1,_frclock.w
         bmi.s   9f
         movem.l d0-d7/a0-a6,-(sp)
         addq.l  #1,_vbclock.w
+        bsr     mouse_tick
         bsr     console_tick
         move.l  colorptr.w,d0
         beq.s   1f

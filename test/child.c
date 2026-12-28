@@ -98,6 +98,16 @@ long main(const struct page *page)
         to->block = open_vdi(100);
         to->result = open_vdi(100);
         return 6;
+    case 'h':                               /* leave a mouse vector pointing here */
+        open_vdi(100);
+        contrl[7] = (long)read_sr >> 16;
+        contrl[8] = (long)read_sr;
+        vdi(126, 0, 0);
+        vdi(118, 0, 0);
+        to->block = contrl[9];
+        to->block = to->block << 16 | (unsigned short)contrl[10];
+        vdi1(122, 0);
+        return 8;
     case 'v':                               /* leave a vector pointing here */
         Setexc(0x102, (long)read_sr);
         Setexc(0x101, (long)read_sr);
