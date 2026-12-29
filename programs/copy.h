@@ -344,7 +344,8 @@ static int copy_fits(const struct copying *c)
 /* Read or write in pieces, so that it can be seen, and cancelled.  0 or an error */
 static long copy_pieces(struct copying *c, short handle, char *data, unsigned long n, const char *name, int write)
 {
-    unsigned long most = (write ? c->to[0] : c->from[0]) < 'C' ? 9216 : 65536;
+    /* three cylinders of a floppy: with less, it waits for the disk to come round again */
+    unsigned long most = (write ? c->to[0] : c->from[0]) < 'C' ? 27648 : 65536;
 
     while (n) {
         unsigned long part = n < most ? n : most;
