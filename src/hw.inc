@@ -16,6 +16,8 @@
         .equ    PSG_DATA,   0xFFFF8802
 | --- presence probes ------------------------------------------------------
         .equ    DMASND,     0xFFFF8901      | STE DMA sound
+        .equ    SCU_SYSTEM, 0xFFFF8E01      | Mega STE: which interrupts get through, bit = level
+        .equ    SCU_VME,    0xFFFF8E0D      | the same for levels 5 and 6
         .equ    MSTE_CTL,   0xFFFF8E21      | Mega STE cache/clock control
 | --- MFP / ACIAs ----------------------------------------------------------
         .equ    MFP_GPIP,   0xFFFFFA01      | b7 = 0 when a mono monitor is attached

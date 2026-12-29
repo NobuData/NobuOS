@@ -218,6 +218,44 @@ static long copy_rename(struct copying *c, struct entry *e)
     return -36;
 }
 
+/* What is in folder number i comes into the list; `longer`: how much longer paths are there
+   where it goes */
+static long copy_inside(struct copying *c, short i, short longer)
+{
+    long r;
+
+    copy_path(c, c->path, i, 0);
+    if (copy_length(c->path) + 15 + longer > 126)
+        return COPY_LONG;
+    copy_text(c->path + copy_length(c->path), "\\*.*");
+    for (r = copy_look(c, c->path); !r; r = Fsnext()) {
+        if (c->dta.name[0] == '.')
+            continue;
+        if (!copy_add(c, i))
+            return COPY_MEMORY;
+        c->list[i].kids++;
+    }
+    return r == -33 || r == -49 ? 0 : r;
+}
+
+/* Instead of copy_check, to know how much it is: `n`, `files` and `bytes`.  0 or an error */
+static __attribute__((unused)) long copy_measure(struct copying *c)
+{
+    for (short i = 0; i < c->n; i++) {
+        c->trouble = c->list[i].name;
+        if (c->list[i].attribute & 0x10) {
+            long r = copy_inside(c, i, 0);
+
+            if (r)
+                return r;
+        } else {
+            c->files++;
+            c->bytes += c->list[i].size;
+        }
+    }
+    return 0;
+}
+
 /* The rest of the list, and what the target has.  0 or an error; then `need`, `room` and
    the like are known.  First everything on the one drive, then everything on the other. */
 static long copy_check(struct copying *c)
@@ -251,18 +289,8 @@ static long copy_check(struct copying *c)
                 }
             }
             if (!pass && e->attribute & 0x10 && !(c->same && !e->there)) {
-                copy_path(c, c->path, i, 0);
-                if (copy_length(c->path) + 15 + longest - copy_length(c->from) > 126)
-                    return COPY_LONG;
-                copy_text(c->path + copy_length(c->path), "\\*.*");
-                for (r = copy_look(c, c->path); !r; r = Fsnext()) {
-                    if (c->dta.name[0] == '.')
-                        continue;
-                    if (!copy_add(c, i))
-                        return COPY_MEMORY;
-                    e->kids++;
-                }
-                if (r != -33 && r != -49)
+                r = copy_inside(c, i, longest - copy_length(c->from));
+                if (r)
                     return r;
             }
         }

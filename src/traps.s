@@ -139,14 +139,15 @@ xbios_calls:
         .long   setcolor            |  7
         .long   floprd              |  8
         .long   flopwr              |  9
-        CALLS   no_xbios,10,11
+        .long   flopfmt             | 10
+        CALLS   no_xbios,11,11
         .long   midiws              | 12
         .long   mfpint              | 13
         .long   iorec               | 14
         CALLS   no_xbios,15,15
         .long   keytbl              | 16
         .long   random              | 17
-        CALLS   no_xbios,18,18
+        .long   protobt             | 18
         .long   flopver             | 19
         CALLS   no_xbios,20,20
         .long   cursconf            | 21
@@ -471,6 +472,7 @@ supexec:
 
 | long Random(void)                         24 bits
 | seed = seed * 3141592621 + 1, result seed >> 8, as documented.
+        .globl  random
 random: move.l  seed,d1
         bne.s   1f
         move.l  _hz_200.w,d1        | first call

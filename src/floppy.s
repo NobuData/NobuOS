@@ -10,13 +10,14 @@
 | Writing goes sector by sector, because only then does the controller say of each
 | whether it went well.  The gap between two sectors lasts some two milliseconds,
 | long enough to start the next one in, so a track still takes a single turn.
-| Another turn reads it back, unless a program has cleared _fverify.
+| Another turn reads it back, unless a program has cleared _fverify.  Formatting takes the
+| same two turns: the next track is ready before its beginning comes by.
 
         .include "src/hw.inc"
         .text
         .globl  floppy_vectors,floppy_init,floppy_tick,floppy_same
         .globl  do_rw,parse_bpb
-        .globl  floprd,flopwr,flopver,floprate,rwabs,getbpb,mediach
+        .globl  floprd,flopwr,flopver,flopfmt,protobt,floprate,rwabs,getbpb,mediach
 
         .equ    FDC,        0xFFFF8604      | data: controller register, or sector count
         .equ    DMA_MODE,   0xFFFF8606      | which one; reading: status
@@ -37,6 +38,7 @@
         .equ    S_CRC,      3
         .equ    S_PROTECT,  6
         .equ    S_TRACK0,   2
+        .equ    S_LOST,     2               | after reading or writing
         .equ    S_MOTOR,    7
 
         .equ    EDRVNR,     -2              | drive not ready
@@ -48,6 +50,7 @@
         .equ    EWRPRO,     -13
         .equ    E_CHNG,     -14
         .equ    EUNDEV,     -15
+        .equ    EBADSF,     -16             | bad sectors
         .equ    EOTHER,     -17             | another disk, please
 
 | void floppy_vectors(void)                 the hooks hard disk drivers use too
@@ -601,6 +604,306 @@ flopver:
 9:      movem.l (sp)+,d3-d7/a3-a6
         rts
 
+| -------------------------------------------------------------- formatting ---
+
+        | A track as the controller wants it.  $F5 becomes a sync mark, $F7 a checksum.
+        .equ    TRACK_BYTES, 6656           | more than a turn, also when the drive is slow
+        .equ    MOST_SECTORS, 10
+
+| Build a track at a4: d4 = side, d5 = track, d6 = sectors, d7 = contents, a2 = their order.
+| Words and longs only, so it is ready before the disk has turned to its beginning again.
+|                                           changes d0-d2/a0-a1
+build_track:
+        move.l  a4,a0
+        move.l  #0x4E4E4E4E,d2
+        moveq   #60/4-1,d0
+1:      move.l  d2,(a0)+
+        dbra    d0,1b
+        move.l  a2,a1
+        movem.l d3/d6-d7,-(sp)
+        move.w  d7,d3
+        ror.w   #8,d7
+        move.w  d7,d1                       | the contents start at an odd address: turned round
+        swap    d7
+        move.w  d1,d7
+2:      moveq   #0,d0
+        move.l  d0,(a0)+
+        move.l  d0,(a0)+
+        move.l  d0,(a0)+
+        move.l  #0xF5F5F5FE,(a0)+
+        move.b  d5,(a0)+
+        move.b  d4,(a0)+
+        move.b  (a1)+,(a0)+
+        move.b  #2,(a0)+                    | 512 bytes
+        move.w  #0xF74E,(a0)+
+        move.l  d2,(a0)+
+        move.l  d2,(a0)+
+        move.l  d2,(a0)+
+        move.l  d2,(a0)+
+        move.l  d2,(a0)+
+        move.w  #0x4E00,(a0)+
+        move.l  d0,(a0)+
+        move.l  d0,(a0)+
+        move.w  d0,(a0)+
+        move.l  #0x00F5F5F5,(a0)+
+        move.w  d3,d1
+        lsr.w   #8,d1
+        ori.w   #0xFB00,d1
+        move.w  d1,(a0)+
+        moveq   #508/4/8-1,d0               | 510 of the other 511 bytes
+3:      .rept   8
+        move.l  d7,(a0)+
+        .endr
+        dbra    d0,3b
+        .rept   (510-508/4/8*32)/4
+        move.l  d7,(a0)+
+        .endr
+        move.w  d7,(a0)+
+        move.b  d3,(a0)+
+        move.b  #0xF7,(a0)+
+        moveq   #40/4-1,d0
+4:      move.l  d2,(a0)+
+        dbra    d0,4b
+        subq.w  #1,d6
+        bne     2b
+        lea     TRACK_BYTES(a4),a1
+        move.l  a1,d0
+        sub.l   a0,d0
+        lsr.w   #2,d0
+        subq.w  #1,d0
+5:      move.l  d2,(a0)+
+        dbra    d0,5b
+        movem.l (sp)+,d3/d6-d7
+        rts
+
+| long Flopfmt(void *buffer, int *order, int drive, int sectors, int track, int side,
+|              int interleave, long magic, int contents)
+| Write a track from scratch and read it back.  The buffer needs 8 KB; it comes back with the
+| list of bad sectors, ending with 0.  An interleave of -1 takes the sectors in the `order`
+| given, as words.  The disk counts as changed.
+flopfmt:
+        bsr     files_sync
+        movem.l d3-d7/a2-a6,-(sp)
+        move.l  (a0)+,a4
+        move.l  (a0)+,a1
+        move.w  (a0)+,d3
+        move.w  (a0)+,d6
+        move.w  (a0)+,d5
+        move.w  (a0)+,d4
+        move.w  (a0)+,d2                    | interleave
+        cmpi.l  #0x87654321,(a0)+
+        bne     90f
+        move.w  (a0),d7
+        cmp.w   _nflops.w,d3
+        bhs     90f
+        cmpi.w  #1,d4
+        bhi     90f
+        cmpi.w  #85,d5
+        bhi     90f
+        move.w  d6,d0
+        subq.w  #1,d0
+        cmpi.w  #MOST_SECTORS,d0
+        bhs     90f
+        move.w  a4,d1
+        btst    #0,d1
+        bne     90f
+        bsr     real
+
+        | Which sector is where
+        lea     order,a2
+        move.l  a2,a0
+        tst.w   d2
+        bpl     2f
+        move.l  a1,d1
+        beq     2f
+1:      move.w  (a1)+,d1
+        move.b  d1,(a0)+
+        dbra    d0,1b
+        bra     5f
+2:      cmp.w   d6,d2
+        bhs     21f                         | also those below 0
+        tst.w   d2
+        bne     22f
+21:     moveq   #1,d2
+22:     clr.l   (a2)
+        clr.l   4(a2)
+        clr.w   8(a2)
+        moveq   #1,d1                       | the sector
+        moveq   #0,d0                       | the place
+3:      tst.b   0(a2,d0.w)
+        beq     4f
+        addq.w  #1,d0
+        cmp.w   d6,d0
+        blo     3b
+        moveq   #0,d0
+        bra     3b
+4:      move.b  d1,0(a2,d0.w)
+        add.w   d2,d0
+        cmp.w   d6,d0
+        blo     41f
+        sub.w   d6,d0
+41:     addq.w  #1,d1
+        cmp.w   d6,d1
+        bls     3b
+
+5:      move.w  sr,-(sp)
+        move.w  #0x2300,sr
+        st      flock.w
+        move.w  d3,last_drive
+        bsr     drive_state
+        clr.w   T_SECTORS(a5)               | whatever was known of the disk is over
+        move.w  d5,d0
+        or.w    d4,d0
+        bne     51f
+        move.w  #-1,T_TRACK(a5)             | the first one: find out where the head is
+51:     bsr     select
+        move.w  T_TRACK(a5),-(sp)
+        bsr     build_track
+        bsr     seek
+        bne     84f
+
+        move.l  a4,d0
+        move.b  d0,DMA_LOW.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_MID.w
+        lsr.l   #8,d0
+        move.b  d0,DMA_HIGH.w
+        move.w  #R_COUNT,DMA_MODE.w
+        PAUSE
+        move.w  #R_COUNT+M_WRITE,d0
+        moveq   #TRACK_BYTES/512,d1
+        bsr     put
+        moveq   #0xF0-0x100,d1              | write a track
+        cmp.w   (sp)+,d5
+        beq     6f
+        moveq   #0xF4-0x100,d1              | the head has moved: let it come to rest
+6:      andi.w  #0xFF,d1
+        move.w  #R_COMMAND+M_WRITE,d0
+        bsr     put
+        move.w  #700,d2
+        bsr     wait
+        bne     85f
+        bsr     fdc_status
+        moveq   #EWRPRO,d2
+        btst    #S_PROTECT,d0
+        bne     86f
+        moveq   #EWRITF,d2
+        btst    #S_LOST,d0
+        bne     86f
+
+        | Read it back in the order in which the sectors pass by
+        move.l  a4,a3                       | the list
+        move.w  d6,d7
+7:      moveq   #0,d6
+        move.b  (a2)+,d6
+        move.l  _dskbufp.w,a0
+        moveq   #0,d1
+        bsr     one_sector
+        beq     8f
+        cmpi.w  #EDRVNR,d2
+        beq     86f
+        move.w  d6,(a3)+
+8:      subq.w  #1,d7
+        bne     7b
+        moveq   #0,d2
+        cmpa.l  a3,a4
+        beq     87f
+        moveq   #EBADSF,d2
+        bra     87f
+84:     addq.l  #2,sp
+85:     moveq   #EDRVNR,d2
+        move.w  #-1,T_TRACK(a5)
+86:     move.l  a4,a3
+87:     clr.w   (a3)
+        ext.l   d2
+        move.l  d2,-(sp)
+        bsr     stop
+        move.l  _hz_200.w,T_USED(a5)
+        clr.w   flock.w
+        move.w  d3,d0
+        bsr     cache_forget
+        move.l  (sp)+,d0
+        move.w  (sp)+,sr
+        bra     91f
+90:     moveq   #EBADRQ,d0
+91:     movem.l (sp)+,d3-d7/a2-a6
+        rts
+
+| void Protobt(void *buffer, long serial, int kind, int executable)
+| Make a boot sector: a serial number (above $FFFFFF: any), the numbers of a kind of disk
+| (0 and 1 have 40 tracks, 2 and 3 have 80; 1 and 3 have two sides), and whether it is to be
+| started.  Whatever is -1 stays as it is.
+protobt:
+        movem.l d3-d4/a2,-(sp)
+        move.l  (a0)+,a2
+        move.l  (a0)+,d0
+        move.w  (a0)+,d3
+        move.w  (a0),d4
+        bpl     1f
+        move.l  d0,-(sp)
+        bsr     boot_sum                    | as it was
+        moveq   #0,d4
+        cmpi.w  #0x1234,d0
+        seq     d4
+        move.l  (sp)+,d0
+1:      tst.l   d0
+        bmi     3f
+        cmpi.l  #0xFFFFFF,d0
+        bls     2f
+        jsr     random
+2:      move.b  d0,8(a2)
+        lsr.l   #8,d0
+        move.b  d0,9(a2)
+        lsr.w   #8,d0
+        move.b  d0,10(a2)
+3:      cmpi.w  #3,d3
+        bhi     5f
+        mulu    #19,d3
+        lea     kinds(pc),a0
+        adda.w  d3,a0
+        lea     0x0B(a2),a1
+        moveq   #19-1,d0
+4:      move.b  (a0)+,(a1)+
+        dbra    d0,4b
+5:      bsr     boot_sum
+        move.w  #0x1234,d1
+        sub.w   d0,d1                       | what is missing from a sector that is started
+        tst.w   d4
+        bne     6f
+        tst.w   d1
+        bne     8f
+        moveq   #1,d1
+6:      add.b   d1,511(a2)
+        bcc     7f
+        addq.b  #1,510(a2)
+7:      lsr.w   #8,d1
+        add.b   d1,510(a2)
+8:      movem.l (sp)+,d3-d4/a2
+        rts
+
+| The sum of the words of a sector at a2, also at an odd address.  -> d0.w     changes d1-d2/a0
+boot_sum:
+        move.l  a2,a0
+        moveq   #0,d0
+        move.w  #256-1,d2
+1:      move.b  (a0)+,d1
+        lsl.w   #8,d1
+        move.b  (a0)+,d1
+        add.w   d1,d0
+        dbra    d2,1b
+        rts
+
+        | From byte 11 on: bytes in a sector, sectors in a cluster, before the FATs, FATs, names,
+        | sectors, kind, in a FAT, in a track, sides, hidden; low bytes first
+        .macro  DISK cluster,names,sectors,kind,fat,sides
+        .byte   0,2, \cluster, 1,0, 2, \names,0, \sectors&255,\sectors>>8, \kind, \fat,0, 9,0, \sides,0, 0,0
+        .endm
+kinds:  DISK    1,64,360,0xFC,2,1
+        DISK    2,112,720,0xFD,2,2
+        DISK    2,112,720,0xF8,5,1
+        DISK    2,112,1440,0xF9,5,2
+        .balign 2
+
 | int Floprate(int drive, int rate)         step rate of both drives; -1 asks
 floprate:
         moveq   #0,d0
@@ -902,4 +1205,5 @@ do_bpb: cmpi.w  #2,4(sp)
         .lcomm  single,2                    | there is only one: it is A and B
         .lcomm  disk_in,2                   | then: which of them is in it
         .lcomm  bpbs,64
+        .lcomm  order,MOST_SECTORS          | of the sectors in a track
         .comm   disk_buffer,1024

@@ -42,6 +42,8 @@ return with nothing done.
 | | 5 | Setscreen | a new resolution clears the screen and resets the console |
 | | 6, 7 | Setpalette, Setcolor | 12-bit STE colors |
 | | 8, 9, 19, 41 | Floprd, Flopwr, Flopver, Floprate | |
+| | 10 | Flopfmt | up to 10 sectors in a track; takes an interleave, or a list with the order |
+| | 18 | Protobt | |
 | | 42, 43 | Dmaread, Dmawrite | devices 0 to 7, on the ACSI port |
 | | 12, 25 | Midiws, Ikbdws | |
 | | 13 | Mfpint | |
@@ -321,7 +323,17 @@ without the AES gets the error at once.
 
 With a single floppy drive, A and B are two disks for it, as Atari has it. If the other one
 is needed, the same handler is called with -17, and the alert asks for the disk. Floprd,
-Flopwr and Flopver do not ask: they take the disk that is in.
+Flopwr, Flopver and Flopfmt do not ask: they take the disk that is in.
+
+### Formatting
+
+Flopfmt writes a track from scratch and reads every sector back. That takes two turns of the
+disk, and the next track can begin right after them: about 64 seconds for 80 tracks with two
+sides. The buffer comes back with the list of bad sectors, ending with 0, and the call then
+gives -16. To the rest of the system there is another disk in the drive afterwards.
+
+The desktop formats 720 KB, or 360 KB on one side. Clusters with a bad sector are marked in
+the FAT and never used. The boot sector has what PCs look for.
 
 ### File selector
 

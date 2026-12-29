@@ -20,7 +20,7 @@ _start: move.l  4(sp),a5
         trap    #1
         lea     12(sp),sp
         move.l  a5,-(sp)
-        bsr     main
+        jsr     main
         move.w  d0,-(sp)
         move.w  #0x4C,-(sp)         | Pterm
         trap    #1

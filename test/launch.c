@@ -242,7 +242,7 @@ static int desktop(const struct act *what, char *command)
     return ok;
 }
 
-static struct act *a;                       /* room for 56 */
+static struct act *a;                       /* room for 72 */
 static short n;
 
 static __attribute__((noinline)) void step(u16 after, char what, u16 value, short x, short y)
@@ -381,16 +381,76 @@ static int dragged(void)
     return ok & (Frename("A:\\FOLDER\\EMPTY.DAT", "A:\\EMPTY.DAT") == 0);
 }
 
+enum { K_CONTROL = 0x1D, K_ESC = 0x01, K_F2 = 0x3C };
+
+static void with_control(u16 after, u16 k)
+{
+    step(after, 's', K_CONTROL, 0, 0);
+    step(5, 'k', k, 0, 0);
+    step(5, 's', K_CONTROL | 0x80, 0, 0);
+}
+
+/* Without anything chosen, the nth item becomes the one. */
+static void go_right(u16 after, short times)
+{
+    step(after, 'k', K_RIGHT, 0, 0);
+    while (--times > 0)
+        step(20, 'k', K_RIGHT, 0, 0);
+}
+
+/* A new folder gets another name at once, and one more after a click on it; what is taken, or
+   given up with Esc, changes nothing.  Then a file becomes "read only". */
+static int managed(void)
+{
+    short high = Getrez() == 2, wide = Getrez() ? 640 : 320, cell = high ? 104 : 80;
+    short x = wide == 640 ? 60 + 1 + (cell >> 1) : 61, y = high ? 108 : 58, left = (wide - 272) >> 1, top = high ? 137 : 69;
+    char command[128];
+    int ok;
+
+    n = 0;
+    step(1200, 'k', K_ESC, 0, 0);           /* nothing is chosen */
+    with_control(400, 0x31);                /* ^N */
+    step(600, 'k', 0x2D, 0, 0);             /* X, instead of all of FOLDER_2 */
+    step(10, 'k', 0x15, 0, 0);              /* Y */
+    step(10, 'k', K_BACK, 0, 0);
+    step(10, 'k', K_RETURN, 0, 0);
+    step(600, 'k', K_F2, 0, 0);
+    step(60, 'k', 0x15, 0, 0);
+    step(10, 'k', K_ESC, 0, 0);             /* it is still X */
+    click_at(60, x + cell, y + (high ? 14 : 13));               /* its name: another way to change it */
+    step(100, 'k', K_RIGHT, 0, 0);          /* behind the X */
+    for (short i = 0; i < 9; i++)           /* 1, seven times: no more than eight letters */
+        step(10, 'k', 0x02, 0, 0);
+    step(10, 'k', K_LEFT, 0, 0);
+    step(10, 'k', K_BACK, 0, 0);
+    step(10, 'k', 0x15, 0, 0);              /* X11111Y1 */
+    step(10, 'k', K_RETURN, 0, 0);
+    /* EMPTY.DAT */
+    step(600, 'k', K_ESC, 0, 0);
+    go_right(400, 6);
+    with_control(20, 0x17);                 /* ^I */
+    click_at(200, left + 24, top + (high ? 91 : 47));
+    step(20, 'k', K_RETURN, 0, 0);
+    step(100, 'k', K_ESC, 0, 0);
+    go_right(400, 5);
+    step(20, 'k', K_RETURN, 0, 0);          /* CHILD.PRG */
+    ok = desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
+    ok &= Fattrib("A:\\X11111Y1", 0, 0) == 0x10 && Ddelete("A:\\X11111Y1") == 0;
+    ok &= Fattrib("A:\\EMPTY.DAT", 0, 0) == 0x21 && Fattrib("A:\\EMPTY.DAT", 1, 0x20) >= 0;
+    return ok;
+}
+
 /* void test_launch(void): called in user mode. */
 void test_launch(void)
 {
-    int next, keeps, resource, start, all, drag;
+    int next, keeps, resource, start, all, drag, manage;
 
     first = (u32 *)Malloc(96000L);
-    a = (struct act *)Malloc(56L * sizeof *a);
+    a = (struct act *)Malloc(72L * sizeof *a);
     Supexec(hook);
     all = first && whole_way();
     drag = first && dragged();
+    manage = first && managed();
     next = next_program();
     aes(10);
     keeps = kept();
@@ -409,5 +469,6 @@ void test_launch(void)
     check("loading, with progress", watched());
     check("the desktop", all);
     check("the desktop, dragging", drag);
+    check("the desktop, names and information", manage);
     check("the shell starts it", start);
 }

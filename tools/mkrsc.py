@@ -256,7 +256,7 @@ def desktop():
     r, p = Resource(), pictures()
     number = r.menu([("Desk", ["About NobuOS..."]),
                      ("File", ["Open       ^O", "Close      ^W", "Folder up", "Select all ^A", None, "Drives     ^D", None,
-                               ("Get info...", DISABLED), ("New folder...", DISABLED), ("Move to trash", DISABLED), ("Empty trash", DISABLED)]),
+                               "New folder ^N", "Rename     F2", "Get info...^I", "Format...", None, ("Move to trash", DISABLED), ("Empty trash", DISABLED)]),
                      ("View", [("By name", CHECKED), "By kind", "By size", "By date"]),
                      ("Options", ["Menus on hover"])])
     blue = lambda rows: ["".join({"Y": "B", "L": "S", "W": "S"}.get(c, c) for c in row) for row in rows]
@@ -283,11 +283,19 @@ def desktop():
     r.tree(BOX, 0, 0, 34, 9, 0x00011100, 0, OUTLINED)
     r.add(0, BOXTEXT, 0, 0, 34, 1, r.info("", length=20, color=colors(1, 0, 0, 7, 1), justify=2), dh=3)
     for y in 2, 3, 4:
-        r.add(0, STRING, 2, y, 30, 1, ("s", r.string("")), dy=-1)
+        r.add(0, STRING, 2, y, 30, 1, ("s", r.string("")), dy=y + (y < 4) - 5)
     r.add(0, BOX, 2, 5, 2, 1, 0x00011100, TOUCHEXIT, dy=2, dh=2)
     r.add(0, STRING, 4, 5, 13, 1, ("s", r.string(" Apply to All")), TOUCHEXIT, dy=2, dh=2)
     for i in range(3):
         r.add(0, BUTTON, 2 + i * 10, 7, 9, 1, ("s", r.string("Cancel")), SELECTABLE | EXIT | (LASTOB if i == 2 else 0), dx=i * 4, dh=4)
+    # Formatting: title, a line, two formats, Cancel and Format
+    r.tree(BOX, 0, 0, 34, 9, 0x00011100, 0, OUTLINED)
+    r.add(0, BOXTEXT, 0, 0, 34, 1, r.info("", length=20, color=colors(1, 0, 0, 7, 1), justify=2), dh=3)
+    r.add(0, STRING, 2, 2, 30, 1, ("s", r.string("Everything on the disk is lost.")), dy=-1)
+    for i, s in enumerate(("720 KB, 2 sides", "360 KB, 1 side")):
+        r.add(0, BUTTON, 2 + i * 15, 4, 15, 1, ("s", r.string(s)), SELECTABLE | RBUTTON, SELECTED if not i else 0, dh=4)
+    r.add(0, BUTTON, 12, 7, 9, 1, ("s", r.string("Cancel")), SELECTABLE | EXIT | DEFAULT, dh=4)
+    r.add(0, BUTTON, 23, 7, 9, 1, ("s", r.string("Format")), SELECTABLE | EXIT | LASTOB, dh=4)
     return r, number
 
 

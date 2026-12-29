@@ -11,14 +11,14 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 20.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 140 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+**Status: milestone 21.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 142 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
 them, those in the AUTO folder first. The AES gives them events and messages, resource
 files, objects, a menu bar, dialogs, alerts, a file selector and windows, with desk
 accessories beside them. A desktop with a dock shows the drives and what is on them, and
-starts programs. Files and folders are copied and moved with the mouse. It cannot rename or
-delete yet. See
+starts programs. Files and folders are copied and moved with the mouse, and renamed in
+place; it makes folders and formats floppies. It cannot delete yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -85,6 +85,7 @@ screen turns a solid color:
 | `src/forms.c`, `src/selector.c` | AES: dialogs and alerts, the file selector |
 | `src/windows.c` | AES: windows |
 | `programs/copy.h` | copying and moving, without the screen: the desktop and the tests use it |
+| `programs/format.h` | formatting floppies, in the same way |
 | `src/shell.c` | AES: AUTO programs, accessories, the desktop and what it starts |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |
@@ -157,6 +158,10 @@ and 68030), checks every system call, compares all drawing pixel by pixel, and
 compares the console with a simple model after hundreds of random strings. The floppies
 that were written are then checked on the host: no damage, and the right contents in
 every file. Everything is tested in low, medium and high resolution.
+
+Hatari cannot write whole tracks to a disk image, so formatting is only tested with a Hatari
+that has [web/hatari.patch](web/hatari.patch), like the one on the page. `HATARI=` names the
+program to use; build.sh in the same folder says which version the patch is for.
 
     python3 tools/mkdisk.py disk.st PROGRAM.PRG   # a floppy image with your files
     python3 tools/checkdisk.py disk.st            # what is on it, and is it damaged?

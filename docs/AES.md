@@ -113,4 +113,12 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
   asks: Retry, Skip or Cancel. A move deletes a file only when its copy is complete.
 - **Questions about several files** have a box "Apply to All": replace or skip, and skip after
   an error.
+- **A name is changed where it is:** click on the name of what is chosen already, or press F2.
+  The part before the point is selected. Return or a click elsewhere takes it, Esc gives up.
+  A new folder is there at once and can be named right away.
+- **Information** is the name, the size and the date, and for a file a box "Read only". For a
+  folder, or for several things, it is how many files there are, and their size.
+- **Formatting** offers 720 KB with two sides, the default, and 360 KB with one. No denser
+  formats: some drives cannot read them reliably.
+- **Context menus** on files, with the right button, are an idea for a later desktop.
 - **Dragging over the folder in the dock** and staying there brings the drives to the front.
