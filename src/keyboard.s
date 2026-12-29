@@ -71,6 +71,14 @@ keyboard_init:
         move.l  a0,0x118.w
         bset    #6,MFP_IMRB.w
         bset    #6,MFP_IERB.w
+        | A byte that came before, such as the key that ended the RAM test being let go,
+        | keeps the interrupt line low.  The MFP waits for it to fall: there would never be
+        | another interrupt.
+        moveq   #100,d1
+1:      tst.b   KBD_DATA.w
+        tst.b   MIDI_DATA.w
+        btst    #4,MFP_GPIP.w
+        dbne    d1,1b
         moveq   #0x08,d0            | relative mouse packets
         bra     send_ikbd
 ignore: rts
