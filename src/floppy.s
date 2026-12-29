@@ -48,6 +48,7 @@
         .equ    EWRPRO,     -13
         .equ    E_CHNG,     -14
         .equ    EUNDEV,     -15
+        .equ    EOTHER,     -17             | another disk, please
 
 | void floppy_vectors(void)                 the hooks hard disk drivers use too
 floppy_vectors:
@@ -64,6 +65,8 @@ floppy_vectors:
         move.w  #3,seekrate.w
         move.w  #1,_fverify.w
         clr.w   _nflops.w
+        clr.w   single
+        clr.w   disk_in
         clr.w   _bootdev.w
         st      flock.w                     | nothing to watch yet
         lea     state,a0
@@ -100,8 +103,51 @@ floppy_init:
 2:      addq.w  #1,d3
         cmpi.w  #2,d3
         bne     1b
-        clr.w   flock.w
+        cmpi.w  #1,_nflops.w
+        bne     3f
+        move.w  #1,single                   | drive B is another disk in the same drive
+        ori.l   #3,_drvbits.w
+3:      clr.w   flock.w
         movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+| d0 = drive 0 or 1 as programs count them.  With a single drive both are the same one, and
+| somebody has to change the disk if the other one is in it.
+| -> d0 = 0 or an error (flags set)         changes d1/a0-a1
+disk_for:
+        tst.w   single
+        bne     1f
+        cmp.w   _nflops.w,d0
+        bhs     8f
+        moveq   #0,d0
+        rts
+1:      cmp.w   disk_in,d0
+        beq     3f
+        move.w  d0,-(sp)
+        move.w  d0,-(sp)
+        move.w  #EOTHER,-(sp)
+        move.l  etv_critic.w,a0
+        jsr     (a0)
+        addq.l  #4,sp
+        move.w  (sp)+,d1
+        cmpi.l  #0x10000,d0
+        bne     7f
+        move.w  d1,disk_in
+        lea     state,a0                    | the head stays where it is; all else is to
+        lea     STATE(a0),a1                |   be looked at
+        tst.w   d1
+        bne     2f
+        exg     a0,a1
+2:      move.w  T_TRACK(a0),T_TRACK(a1)
+        move.w  #1,T_PROTECT(a1)
+        move.l  _hz_200.w,d0
+        subi.l  #1000,d0
+        move.l  d0,T_USED(a1)
+3:      moveq   #0,d0
+        rts
+7:      moveq   #EOTHER,d0
+        rts
+8:      moveq   #EUNDEV,d0
         rts
 
 | d3 = drive -> a5 = what is known of it
@@ -110,6 +156,12 @@ drive_state:
         tst.w   d3
         beq     1f
         lea     STATE(a5),a5
+1:      rts
+
+| d3 = drive as the hardware counts -> whose disk is in it
+real:   tst.w   single
+        beq     1f
+        move.w  disk_in,d3
 1:      rts
 
 | -------------------------------------------------------------- controller ---
@@ -139,7 +191,10 @@ fdc_status:
 
 | Select drive d3, side d4.                 changes d0-d1
 select: moveq   #2,d1
+        tst.w   single
+        bne     1f
         lsl.w   d3,d1                       | lines are active low: bit 1 = A, 2 = B
+1:
         eori.w  #7,d1
         move.w  d4,d0
         eor.w   d0,d1                       | bit 0: 1 = first side
@@ -462,6 +517,7 @@ floppy_tick:
         andi.w  #1,d3                       | one drive, then the other
         cmp.w   _nflops.w,d3
         bhs     8f
+        bsr     real
         moveq   #0,d4
         bsr     select
         bsr     drive_state
@@ -492,6 +548,7 @@ flopwr: lea     write_track(pc),a1
         movem.w 6(a0),d4/d7
         cmp.w   _nflops.w,d3
         bhs     1f
+        bsr     real
         move.w  a4,d0
         btst    #0,d0
         bne     1f
@@ -521,6 +578,7 @@ flopver:
         movem.w 6(a0),d4/d7
         cmp.w   _nflops.w,d3
         bhs     8f
+        bsr     real
         move.w  d7,a6                       | read_track wants a count of 1 in d7
         bra     3f
 1:      moveq   #1,d7
@@ -589,8 +647,9 @@ do_mediach:
         move.w  4(sp),d0
         cmpi.w  #2,d0
         bhs     hard_mediach
-        cmp.w   _nflops.w,d0
-        bhs     3f
+        bsr     disk_for
+        bmi     3f
+        move.w  4(sp),d0
         move.l  a5,-(sp)
         move.l  d3,-(sp)
         move.w  d0,d3
@@ -609,8 +668,7 @@ do_mediach:
 2:      move.l  (sp)+,d3
         move.l  (sp)+,a5
         rts
-3:      moveq   #EUNDEV,d0
-        rts
+3:      rts
 
 | void floppy_same(int drive)               it was looked at: no change after all
 floppy_same:
@@ -626,11 +684,11 @@ floppy_same:
 do_rw:  move.w  14(sp),d0
         cmpi.w  #2,d0
         bhs     hard_rw
-        cmp.w   _nflops.w,d0
-        bhs     8f
+        bsr     disk_for
+        bmi     8f
         btst    #1,5(sp)
         bne     1f
-        move.w  d0,-(sp)
+        move.w  14(sp),-(sp)
         bsr     do_mediach
         addq.l  #2,sp
         subq.l  #2,d0
@@ -714,9 +772,7 @@ do_rw:  move.w  14(sp),d0
 50:     movem.l (sp)+,d2-d7/a2-a6
         rts
 6:      moveq   #E_CHNG,d0
-        rts
-8:      moveq   #EUNDEV,d0
-        rts
+8:      rts
 
         | Numbers in the boot sector have their low byte first.  Leaves eq if it is 0.
         .macro  LITTLE at,reg
@@ -806,8 +862,9 @@ do_bpb: cmpi.w  #2,4(sp)
         bhs     hard_bpb
         movem.l d2-d7/a2-a6,-(sp)
         move.w  44+4(sp),d3
-        cmp.w   _nflops.w,d3
-        bhs     8f
+        move.w  d3,d0
+        bsr     disk_for
+        bmi     8f
         bsr     drive_state
         clr.w   T_SECTORS(a5)
         clr.w   T_PROTECT(a5)
@@ -842,5 +899,7 @@ do_bpb: cmpi.w  #2,4(sp)
 
         .lcomm  state,STATE*2
         .lcomm  last_drive,2
+        .lcomm  single,2                    | there is only one: it is A and B
+        .lcomm  disk_in,2                   | then: which of them is in it
         .lcomm  bpbs,64
         .comm   disk_buffer,1024

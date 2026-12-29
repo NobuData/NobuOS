@@ -111,3 +111,6 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
   question comes before anything is written: copy what fits, or Cancel.
 - **An error in the middle** removes the incomplete file, keeps those that are finished, and
   asks: Retry, Skip or Cancel. A move deletes a file only when its copy is complete.
+- **Questions about several files** have a box "Apply to All": replace or skip, and skip after
+  an error.
+- **Dragging over the folder in the dock** and staying there brings the drives to the front.

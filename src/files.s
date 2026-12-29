@@ -150,12 +150,14 @@ drive:  move.l  changed_drive,d1            | changes on another one: write them
         lea     drives,a5
         adda.w  d1,a5
         move.w  d0,D_NUMBER(a5)
-        tst.w   D_READY(a5)
-        beq     mount
         move.w  d0,-(sp)
         move.l  hdv_mediach.w,a0
         jsr     (a0)
         addq.l  #2,sp
+        tst.l   d0
+        bmi     9f
+        tst.w   D_READY(a5)
+        beq     mount
         tst.l   d0
         beq     9f
 
@@ -1839,7 +1841,7 @@ fdelete:
         rts
 
 | long Frename(int unused, const char *from, const char *to)
-| Files may move to another folder of the same drive; folders stay where they are.
+| Files and folders may move to another folder of the same drive, but no folder into itself.
 frename:
         movem.l d3-d7/a3-a6,-(sp)
         move.l  6(a0),a4                    | a4 = new path
@@ -1895,10 +1897,26 @@ frename:
 
         | Another folder: a new entry there with all the rest of the old one
         btst    #A_FOLDER,old_entry+E_ATTR
-        bne     8f
+        bne     21f
         bsr     in_use
         bne     8f
+        bra     23f
+21:     LITTLE  old_entry+E_CLUSTER,d5      | d5 = the folder that moves
         move.w  d6,d3
+        moveq   #64,d7
+22:     tst.w   d3                          | from the new place up to the root folder:
+        beq     23f                         |   it must not be on the way
+        cmp.w   d3,d5
+        beq     8f
+        subq.w  #1,d7
+        beq     8f                          | a damaged disk: it goes in circles
+        moveq   #1,d4                       | ".."
+        bsr     entry
+        bmi     9f
+        bne     8f
+        LITTLE  E_CLUSTER(a0),d3
+        bra     22b
+23:     move.w  d6,d3
         bsr     free_entry
         bmi     5f
         lea     old_entry,a1
@@ -1907,7 +1925,17 @@ frename:
 3:      move.l  (a1)+,(a2)+
         dbra    d0,3b
         bsr     put_name
-        move.l  a6,entry_sector
+        btst    #A_FOLDER,old_entry+E_ATTR
+        beq     31f
+        move.w  d5,d3                       | its ".." leads to the new place
+        moveq   #1,d4
+        bsr     entry
+        bmi     5f
+        bne     5f
+        ror.w   #8,d6
+        move.w  d6,E_CLUSTER(a0)
+        bsr     changed
+31:     move.l  a6,entry_sector
         move.w  old_offset,entry_offset
         bsr     same_entry
         bmi     5f

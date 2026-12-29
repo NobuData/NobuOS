@@ -110,6 +110,7 @@ extern void test_asking(void);
 extern void test_frames(void);
 extern void test_beside(void);
 extern void test_launch(void);
+extern void test_copying(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

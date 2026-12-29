@@ -11,13 +11,14 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 19.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 20.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 140 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
 them, those in the AUTO folder first. The AES gives them events and messages, resource
 files, objects, a menu bar, dialogs, alerts, a file selector and windows, with desk
 accessories beside them. A desktop with a dock shows the drives and what is on them, and
-starts programs. It cannot copy, rename or delete yet. See
+starts programs. Files and folders are copied and moved with the mouse. It cannot rename or
+delete yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -83,6 +84,7 @@ screen turns a solid color:
 | `src/objects.c`, `src/resources.c`, `src/menu.c` | AES: objects, resource files, the menu bar |
 | `src/forms.c`, `src/selector.c` | AES: dialogs and alerts, the file selector |
 | `src/windows.c` | AES: windows |
+| `programs/copy.h` | copying and moving, without the screen: the desktop and the tests use it |
 | `src/shell.c` | AES: AUTO programs, accessories, the desktop and what it starts |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |

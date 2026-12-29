@@ -27,7 +27,7 @@ return with nothing done.
 | | 0x3D, 0x3E, 0x3F, 0x42 | Fopen, Fclose, Fread, Fseek | up to 40 open files; CON: AUX: PRN: too |
 | | 0x40 | Fwrite | fewer bytes than asked for if the disk is full; -36 (EACCDN) if the file was opened for reading |
 | | 0x43, 0x57 | Fattrib, Fdatime | |
-| | 0x56 | Frename | files also into another folder; folders stay where they are |
+| | 0x56 | Frename | files and folders also into another folder of the same drive |
 | | 0x45, 0x46 | Fdup, Fforce | |
 | | 0x4E, 0x4F | Fsfirst, Fsnext | |
 | | 0x48, 0x49, 0x4A | Malloc, Mfree, Mshrink | up to 256 blocks |
@@ -319,6 +319,10 @@ Cancel gives them the error, Retry repeats the access. Nobody else runs meanwhil
 program that takes over the vector at $404 still decides for itself, and a program
 without the AES gets the error at once.
 
+With a single floppy drive, A and B are two disks for it, as Atari has it. If the other one
+is needed, the same handler is called with -17, and the alert asks for the disk. Floprd,
+Flopwr and Flopver do not ask: they take the disk that is in.
+
 ### File selector
 
 Folders come first, and names are sorted. Every drive has a button. Files are listed with
@@ -501,6 +505,21 @@ and uses only calls that every program has.
 | arrows | choose the next thing |
 | Esc | read the window again, after another disk was put in |
 | Control-W | close the window |
+| Shift and click | one more, or one less |
+| drag from an empty place | choose what the rectangle touches; with Shift the rest stays |
+| Control-A | choose everything |
+| drag what is chosen | move it on the same drive, copy it to another one |
+| the same with Control or Alternate | copy it; a "+" beside the mouse says that it will be a copy |
+| hold it over the folder in the dock | the drives come to the front |
+
+Before anything is copied, everything that belongs to it is counted: folders with all they
+have, clusters, and names in a root folder. Files that are there already are asked about one
+by one, "Replace", "Skip" or "Cancel", with a box "Apply to All" for the others. If there is
+not enough room, the choice is "Copy what fits" or "Cancel"; a move is all or nothing. Files
+are read as many at once as memory can hold, and then written. An existing file is replaced
+only when the new one is complete, if the disk has room for both. An error in the middle
+offers "Retry", "Skip" or "Cancel". A move deletes a file when its copy is complete. On one
+drive nothing is copied for a move: only the entries change.
 
 To start a program it calls shel_put with its open windows and shel_write with the name, and
 ends. So the program gets all of the memory that the desktop had. A box shows how much of

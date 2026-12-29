@@ -367,7 +367,7 @@ static int refused(void)
     ok &= Ddelete("OLD") == -36 && Ddelete("NOTHERE") == -34 && Ddelete("LOCKED.TXT") == -34;
     ok &= Frename("LOCKED.TXT", "FREE.TXT") == -36 && Frename("NOTHERE.TXT", "X.TXT") == -33 &&
           Frename("SCATTER.BIN", "LOCKED.TXT") == -36 && Frename("SCATTER.BIN", "\\NOWHERE\\X") == -34 &&
-          Frename("SCATTER.BIN", "OLD") == -36 && Frename("OLD", "OLD\\OLDER") == -36;
+          Frename("SCATTER.BIN", "OLD") == -36 && Frename("OLD", "OLD\\OLDER") == -36 && Frename("OLD", "NOWHERE\\OLD") == -34;
     return ok && free_clusters() == room;
 }
 
@@ -396,6 +396,28 @@ static int writing_folders(void)
     return ok;
 }
 
+/* Folders go into others with all they have, and out again; ".." leads to the new place. */
+static int moving_folders(void)
+{
+    char path[40];
+    long room = free_clusters();
+    int ok = Dcreate("\\ONE") == 0 && Dcreate("\\ONE\\TWO") == 0 && Dcreate("\\ONE\\TWO\\THREE") == 0 &&
+             make("\\ONE\\TWO\\THREE\\DEEP.X", 2000, 5);
+
+    ok &= Frename("\\ONE\\TWO", "\\NEW\\TWO") == 0 && read_all("\\NEW\\TWO\\THREE\\DEEP.X", 2000, 5) &&
+          Fopen("\\ONE\\TWO\\THREE\\DEEP.X", 0) == -34 && Dsetpath("\\NEW\\TWO\\THREE") == 0;
+    ok &= Dgetpath(path, 0) == 0 && equal(path, "\\NEW\\TWO\\THREE") && Dsetpath("..\\..") == 0 && Dgetpath(path, 0) == 0 &&
+          equal(path, "\\NEW") && Dsetpath("\\") == 0;
+    /* into itself, one it contains, a name that is taken */
+    ok &= Frename("\\NEW\\TWO", "\\NEW\\TWO\\X") == -36 && Frename("\\NEW\\TWO", "\\NEW\\TWO\\THREE\\X") == -36 &&
+          Dcreate("\\ONE\\TWO") == 0 && Frename("\\NEW\\TWO", "\\ONE\\TWO") == -36 && Ddelete("\\ONE\\TWO") == 0;
+    /* into the root folder, with another name */
+    ok &= Frename("\\NEW\\TWO\\THREE", "\\TOP") == 0 && read_all("\\TOP\\DEEP.X", 2000, 5) && Dsetpath("\\TOP\\..") == 0 &&
+          Dgetpath(path, 0) == 0 && !path[0];
+    ok &= Fdelete("\\TOP\\DEEP.X") == 0 && Ddelete("\\TOP") == 0 && Ddelete("\\NEW\\TWO") == 0 && Ddelete("\\ONE") == 0;
+    return ok && free_clusters() == room;
+}
+
 static int renaming(void)
 {
     int ok = make("FIRST.TXT", 3000, 11) && Frename("FIRST.TXT", "second.txt") == 0 &&
@@ -406,6 +428,7 @@ static int renaming(void)
           read_all("\\NEW\\MOVED.TXT", 3000, 11) && free_clusters() == room;
     ok &= Frename("\\NEW\\MOVED.TXT", "\\NEW\\MOVED.TXT") == 0 && Frename("\\NEW", "\\NEWER") == 0 &&
           read_all("\\NEWER\\MOVED.TXT", 3000, 11) && Frename("\\NEWER", "\\NEW") == 0;
+    ok &= moving_folders();
     /* a file keeps its new name when it is closed */
     h = Fcreate("OPEN.TXT", 0);
     ok &= put(h, 0, 600, 12) && Frename("OPEN.TXT", "NEW\\OPEN.TXT") == -36 && Frename("OPEN.TXT", "NAMED.TXT") == 0 &&

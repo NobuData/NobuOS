@@ -13,24 +13,27 @@
 #include "vdi.h"
 #include "aes.h"
 #include "objects.h"
+#include "copy.h"
 
 typedef unsigned short u16;
 typedef unsigned long u32;
 
 /* As tools/mkrsc.py numbers them when it makes desktop.rsc */
-enum { ABOUT = 6, OPEN = 9, CLOSE, UP, DRIVES = 13, BY_NAME = 21, HOVER = 27 };
-enum { MENU, ICONS, ASK };                  /* trees */
+enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, BY_NAME = 22, HOVER = 28 };
+enum { MENU, ICONS, ASK, PROGRESS, QUESTION };          /* trees */
 enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT };       /* in ICONS */
 enum { ASK_NAME = 1, ASK_TEXT = 3, ASK_CANCEL, ASK_OK };
+enum { P_TITLE = 1, P_NAME, P_COUNT, P_PERCENT, P_FRAME, P_BAR, P_CANCEL };    /* in PROGRESS */
+enum { Q_TITLE = 1, Q_LINES, Q_CHECK = 5, Q_LABEL, Q_FIRST, Q_SKIP, Q_CANCEL };  /* in QUESTION */
 enum { ROOT, DOCK, DOCK_FOLDER, DOCK_LINE, DOCK_TRASH, DESK_OBJECTS };  /* the desktop itself */
 
 struct rect { short x, y, w, h; };
-struct dta { char system[21], attribute; u16 time, date; u32 size; char name[14]; };
 
 /* Something in a window */
 struct item {
     char name[14];
     short kind;                             /* one of ICONS */
+    short was;                              /* chosen before the rubber band or the drag */
     u16 time, date;
     u32 size;
     struct color_icon_block icon;
@@ -39,7 +42,7 @@ enum { MOST = 7, KIND = 0x1FF };          /* name, close, full, move, info, size
 
 struct view {
     short handle;                           /* 0: free */
-    short n, top, columns, chosen;          /* top: a row; chosen: -1 for none */
+    short n, top, columns, chosen;          /* top: a row; chosen: the last one, -1 for none */
     struct item **items;                    /* in their order */
     struct object *tree;                    /* a white box, then the items */
     struct rect before;                     /* full size */
@@ -58,7 +61,7 @@ enum { MAGIC = 0x4E4F4255 };
 
 static short width, height, small, bar, screen;     /* small: the height of an icon's name */
 static short cell_w, cell_h, sort, ending;
-static struct object *menu, *icons, *ask_tree;
+static struct object *menu, *icons, *ask_tree, *progress, *question;
 static struct object desk[DESK_OBJECTS];
 static struct rect room;                    /* the desktop without the bar; full windows end above the dock */
 
@@ -93,11 +96,40 @@ static void wind_update(short what)
     aes(107);
 }
 
-static short alert(const char *text)
+static short alert_with(short standard, const char *text)
 {
-    aes_in[0] = 1;
+    aes_in[0] = standard;
     aes_from[0] = (void *)text;
     return aes(52);
+}
+
+static short alert(const char *text)
+{
+    return alert_with(1, text);
+}
+
+/* Begin (0) or end (3) a dialog there. */
+static void dial(short what, const struct rect *r)
+{
+    aes_in[0] = what;
+    aes_set(1, r->x, r->y, r->w, r->h, r->x);
+    aes_in[6] = r->y;
+    aes_in[7] = r->w;
+    aes_in[8] = r->h;
+    aes(51);
+}
+
+/* Draw a tree inside `r`, or only its object n where that is */
+static void draw_form(struct object *tree, short n, const struct rect *r)
+{
+    struct rect at = { tree[0].x + tree[n].x, tree[0].y + tree[n].y, tree[n].w, tree[n].h };
+
+    if (!r)
+        r = &at;
+    aes_set(0, 0, 8, r->x, r->y, r->w);
+    aes_in[5] = r->h;
+    aes_from[0] = tree;
+    aes(42);
 }
 
 static short find(struct object *tree, short x, short y)
@@ -126,23 +158,6 @@ static int common(const struct rect *a, struct rect *b)
 
 /* ------------------------------------------------------------------- words --- */
 
-static short length(const char *s)
-{
-    short n = 0;
-
-    while (s[n])
-        n++;
-    return n;
-}
-
-static char *append(char *to, const char *s)
-{
-    while (*s)
-        *to++ = *s++;
-    *to = 0;
-    return to;
-}
-
 /* A long number: there is no 32-bit division without libgcc. */
 static char *append_number(char *to, u32 n)
 {
@@ -159,7 +174,7 @@ static char *append_number(char *to, u32 n)
         digits[--k] = '0' + (low >> 16);
         n = high << 16 | (low & 0xFFFF);
     } while (n);
-    return append(to, digits + k);
+    return copy_text(to, digits + k);
 }
 
 /* A size in KB, or in MB with one decimal */
@@ -167,12 +182,12 @@ static char *append_size(char *to, u32 kb)
 {
     if (kb < 10000) {
         to = append_number(to, kb);
-        return append(to, " KB");
+        return copy_text(to, " KB");
     }
     to = append_number(to, kb >> 10);
     *to++ = '.';
     to = append_number(to, ((kb & 1023) * 10) >> 10);
-    return append(to, " MB");
+    return copy_text(to, " MB");
 }
 
 static int ends_with(const char *name, const char *end)
@@ -261,7 +276,7 @@ static void put(struct object *o, u16 type, long spec, short x, short y, short w
 /* Give an item its picture and its name below. */
 static void dress(struct item *it)
 {
-    short wide = length(it->name) * (small == 8 ? 8 : 6) + 4;
+    short wide = copy_length(it->name) * (small == 8 ? 8 : 6) + 4;
 
     it->icon = *(struct color_icon_block *)icons[it->kind].spec;
     it->icon.mono.text = it->name;
@@ -378,24 +393,55 @@ static void update_menu(void)
     enable(OPEN, v && v->chosen >= 0);
     enable(CLOSE, v != 0);
     enable(UP, v && v->path[0]);
+    enable(ALL, v && v->n);
 }
 
-static void choose(struct view *v, short i)
+static int is_chosen(const struct view *v, short i)
 {
-    short was = v->chosen;
+    return v->tree[i + 1].state & SELECTED;
+}
 
-    if (was == i)
-        return;
-    v->chosen = i;
-    if (was >= 0) {
-        v->tree[was + 1].state = 0;
-        draw_item(v, was);
-    }
-    if (i >= 0) {
-        v->tree[i + 1].state = SELECTED;
+static void set_chosen(struct view *v, short i, short on)
+{
+    if (!is_chosen(v, i) != !on) {
+        v->tree[i + 1].state ^= SELECTED;
         draw_item(v, i);
     }
+}
+
+static short count_chosen(const struct view *v)
+{
+    short n = 0;
+
+    for (short i = 0; i < v->n; i++)
+        n += is_chosen(v, i);
+    return n;
+}
+
+/* One, and none else; -1 for none */
+static void choose(struct view *v, short i)
+{
+    for (short k = 0; k < v->n; k++)
+        set_chosen(v, k, k == i);
+    v->chosen = i;
     update_menu();
+}
+
+/* Some have come or gone: `chosen` has to be one of them. */
+static void chosen_changed(struct view *v, short last)
+{
+    if (last < 0 || !is_chosen(v, last))
+        for (last = v->n - 1; last >= 0 && !is_chosen(v, last); last--)
+            ;
+    v->chosen = last;
+    update_menu();
+}
+
+static void choose_all(struct view *v)
+{
+    for (short i = 0; i < v->n; i++)
+        set_chosen(v, i, 1);
+    chosen_changed(v, v->chosen);
 }
 
 /* Read what the window is to show.  -> 0 if the folder is gone, -1 if there is no memory for
@@ -414,7 +460,7 @@ static int read_view(struct view *v, const char *path)
     if (path[0]) {
         long r;
 
-        append(append(all, path), "*.*");
+        copy_text(copy_text(all, path), "*.*");
         for (r = Fsfirst(all, 0x10); r == 0; r = Fsnext())
             count += d.name[0] != '.';
         if (r != -33 && r != -49)
@@ -433,7 +479,7 @@ static int read_view(struct view *v, const char *path)
         for (long r = Fsfirst(all, 0x10); r == 0 && n < count; r = Fsnext()) {
             if (d.name[0] == '.')
                 continue;
-            append(it->name, d.name);
+            copy_text(it->name, d.name);
             it->kind = kind_of(&d);
             it->time = d.time;
             it->date = d.date;
@@ -444,7 +490,7 @@ static int read_view(struct view *v, const char *path)
     } else {
         for (short i = 0; i < 16; i++)
             if (drives >> i & 1) {
-                to = append(it->name, i < 2 ? "Floppy " : "Disk ");
+                to = copy_text(it->name, i < 2 ? "Floppy " : "Disk ");
                 *to++ = 'A' + i;
                 *to = 0;
                 it->kind = i < 2 ? FLOPPY : HARD_DISK;
@@ -459,7 +505,7 @@ static int read_view(struct view *v, const char *path)
     v->top = 0;
     v->chosen = -1;
     if (path != v->path)
-        append(v->path, path);
+        copy_text(v->path, path);
     put(tree, G_BOX, BOX_SPEC(0, 0, COLORS(0, 1, 0, 7, 0)), 0, 0, 0, 0);
     tree[0].next = -1;
     tree[0].flags = n ? 0 : LASTOB;
@@ -476,7 +522,7 @@ static int read_view(struct view *v, const char *path)
         tree[n].flags |= LASTOB;
 
     to = append_number(v->info, n);
-    to = append(to, path[0] ? n == 1 ? " item" : " items" : " drives");
+    to = copy_text(to, path[0] ? n == 1 ? " item" : " items" : n == 1 ? " drive" : " drives");
     if (path[0]) {
         u32 space[4];
 
@@ -490,7 +536,7 @@ static int read_view(struct view *v, const char *path)
                 kb <<= 1;
             for (u32 k = space[2]; k < 1024; k <<= 1)
                 kb >>= 1;
-            to = append(append_size(append(to, ", "), kb), " free");
+            to = copy_text(append_size(copy_text(to, ", "), kb), " free");
         }
     }
     return 1;
@@ -645,37 +691,26 @@ static void start(const char *path, const char *name)
         struct rect r;
         short button;
 
-        append(((struct text_info *)ask_tree[ASK_NAME].spec)->text, name);
+        copy_text(((struct text_info *)ask_tree[ASK_NAME].spec)->text, name);
         t->text[0] = 0;
         ask_tree[ASK_OK].state = ask_tree[ASK_CANCEL].state = 0;
         aes_from[0] = ask_tree;
         aes(54);
         r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
-        for (short i = 0; i < 2; i++) {
-            aes_in[0] = i ? 3 : 0;
-            aes_set(1, r.x, r.y, r.w, r.h, r.x);
-            aes_in[6] = r.y;
-            aes_in[7] = r.w;
-            aes_in[8] = r.h;
-            aes(51);
-            if (i)
-                break;
-            aes_set(0, 0, 8, r.x, r.y, r.w);
-            aes_in[5] = r.h;
-            aes_from[0] = ask_tree;
-            aes(42);
-            aes_in[0] = ASK_TEXT;
-            aes_from[0] = ask_tree;
-            button = aes(50) & 0x7FFF;
-        }
+        dial(0, &r);
+        draw_form(ask_tree, 0, &r);
+        aes_in[0] = ASK_TEXT;
+        aes_from[0] = ask_tree;
+        button = aes(50) & 0x7FFF;
+        dial(3, &r);
         if (button != ASK_OK)
             return;
-        append(tail + 1, t->text);
+        copy_text(tail + 1, t->text);
     } else {
         tail[1] = 0;
     }
-    tail[0] = length(tail + 1);
-    append(append(command, path), name);
+    tail[0] = copy_length(tail + 1);
+    copy_text(copy_text(command, path), name);
     aes_set(0, 1, !text, 1, 0, 0);
     aes_from[0] = command;
     aes_from[1] = tail;
@@ -690,7 +725,7 @@ static void open_item(struct view *v, short i)
     const struct item *it = v->items[i];
 
     if (!v->path[0]) {
-        path[0] = it->name[length(it->name) - 1];
+        path[0] = it->name[copy_length(it->name) - 1];
         path[1] = ':';
         path[2] = '\\';
         path[3] = 0;
@@ -698,9 +733,9 @@ static void open_item(struct view *v, short i)
         return;
     }
     if (it->kind == FOLDER) {
-        if (length(v->path) + length(it->name) > 125)
+        if (copy_length(v->path) + copy_length(it->name) > 125)
             return;
-        append(append(append(path, v->path), it->name), "\\");
+        copy_text(copy_text(copy_text(path, v->path), it->name), "\\");
         go_to(v, path);
     } else if (it->kind == PROGRAM) {
         start(v->path, it->name);
@@ -713,15 +748,15 @@ static void open_item(struct view *v, short i)
 static void go_up(struct view *v)
 {
     char path[128], left[14];
-    short n = length(v->path) - 1, k = 0;
+    short n = copy_length(v->path) - 1, k = 0;
 
     if (n <= 2)
         return;
-    append(path, v->path);
+    copy_text(path, v->path);
     path[n] = 0;
     while (path[n - 1] != '\\')
         n--;
-    append(left, path + n);
+    copy_text(left, path + n);
     path[n] = 0;
     go_to(v, path);
     for (; k < v->n; k++)                   /* where it came from is chosen */
@@ -818,10 +853,10 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = append(text, "[4][NobuOS, milestone 19|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 20|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
-    append(to, " of memory free][ OK ]");
+    copy_text(to, " of memory free][ OK ]");
     alert(text);
 }
 
@@ -842,6 +877,10 @@ static void chosen_from_menu(short item)
     case UP:
         if (v)
             go_up(v);
+        break;
+    case ALL:
+        if (v)
+            choose_all(v);
         break;
     case DRIVES: show_drives(); break;
     case HOVER: {
@@ -887,6 +926,8 @@ static void key(u16 k)
         chosen_from_menu(OPEN);
     else if (c == 23)
         chosen_from_menu(CLOSE);
+    else if (c == 1)
+        chosen_from_menu(ALL);
     else if (c == 4)
         show_drives();
     else if (!v)
@@ -910,18 +951,11 @@ static void key(u16 k)
 /* Does another click follow, while the first one already shows? */
 static int click_again(void)
 {
-    short what;
-
-    aes_in[0] = 0;
-    aes_in[1] = 1;
-    aes_set(2, 0, 0, 0, 0, 0);
-    aes(21);                                /* let go */
     aes_in[0] = MU_BUTTON | MU_TIMER;
     aes_in[1] = aes_in[2] = aes_in[3] = 1;
     aes_in[14] = 250;
     aes_in[15] = 0;
-    what = aes(25);
-    return what & MU_BUTTON;
+    return aes(25) & MU_BUTTON;
 }
 
 static void wait_release(void)
@@ -930,15 +964,760 @@ static void wait_release(void)
     aes(21);
 }
 
-static void click(short x, short y)
+/* The button is down at x, y.  -> 1 if the mouse goes away with it, 0 if it is let go */
+static int pulls(short x, short y)
 {
-    struct view *v;
-    short n;
+    aes_in[0] = MU_BUTTON | MU_M1;
+    aes_set(1, 1, 1, 0, 1, x - 3);
+    aes_in[6] = y - 3;
+    aes_in[7] = aes_in[8] = 7;
+    return !(aes(25) & MU_BUTTON);
+}
 
+/* What is at x, y: the picture or the name, not the space around them.  -1 for nothing */
+static short item_at(const struct view *v, short x, short y)
+{
+    short n = find(v->tree, x, y) - 1;
+    const struct icon_block *b;
+
+    if (n < 0)
+        return -1;
+    b = &v->items[n]->icon.mono;
+    x -= v->tree[0].x + v->tree[n + 1].x;
+    y -= v->tree[0].y + v->tree[n + 1].y;
+    return (y < b->text_y ? x >= b->x && x < b->x + 32 : x >= b->text_x && x < b->text_x + b->text_w && y < b->text_y + b->text_h)
+               ? n : -1;
+}
+
+static struct view *view_at(short x, short y)
+{
     aes_in[0] = x;
     aes_in[1] = y;
-    n = aes(106);
-    if (!n) {
+    return view_of(aes(106));
+}
+
+/* ------------------------------------------------------------- rubber band --- */
+
+/* Draw it, or take it away again. */
+static void draw_band(const struct rect *r)
+{
+    short x2 = r->x + r->w, y2 = r->y + r->h;
+
+    corners(r->x, r->y, x2, r->y);
+    ptsin[4] = x2;
+    ptsin[5] = y2;
+    ptsin[6] = r->x;
+    ptsin[7] = y2;
+    ptsin[8] = r->x;
+    ptsin[9] = r->y;
+    vdi(6, 5, 0);
+}
+
+/* From x, y on, everything that the rectangle touches is chosen.  With `keep`, what was
+   chosen before stays, and what is touched changes. */
+static void rubber_band(struct view *v, short x, short y, int keep)
+{
+    struct rect in = wind_get(v->handle, 4), r = { x, y, 0, 0 };
+    short what, at_x = x, at_y = y;         /* the mouse */
+
+    for (short i = 0; i < v->n; i++)
+        v->items[i]->was = keep && is_chosen(v, i);
+    if (!keep)
+        choose(v, -1);
+    wind_update(1);
+    wind_update(3);
+    corners(in.x, in.y, in.x + in.w - 1, in.y + in.h - 1);
+    intin[0] = 1;
+    vdi(129, 2, 1);
+    vdi1(32, 3);                            /* XOR */
+    vdi1(15, 3);                            /* dots */
+    graf_mouse(256);
+    draw_band(&r);
+    graf_mouse(257);
+    do {
+        short to_x, to_y;
+
+        aes_in[0] = MU_BUTTON | MU_M1;
+        aes_set(1, 1, 1, 0, 1, at_x);
+        aes_in[6] = at_y;
+        aes_in[7] = aes_in[8] = 1;
+        what = aes(25);
+        at_x = aes_out[1];
+        at_y = aes_out[2];
+        to_x = most(in.x, least(at_x, in.x + in.w - 1));
+        to_y = most(in.y, least(at_y, in.y + in.h - 1));
+        Vsync();
+        graf_mouse(256);
+        draw_band(&r);
+        r = (struct rect){ least(x, to_x), least(y, to_y), to_x < x ? x - to_x : to_x - x, to_y < y ? y - to_y : to_y - y };
+        for (short i = 0; i < v->n; i++) {
+            const struct icon_block *b = &v->items[i]->icon.mono;
+            struct rect at = { in.x + v->tree[i + 1].x + b->x, in.y + v->tree[i + 1].y, 32, b->text_y + b->text_h }, box = r;
+
+            box.w++;
+            box.h++;
+            set_chosen(v, i, common(&at, &box) ? !v->items[i]->was : v->items[i]->was);
+        }
+        if (!(what & MU_BUTTON))
+            draw_band(&r);
+        graf_mouse(257);
+    } while (!(what & MU_BUTTON));
+    intin[0] = 0;
+    corners(0, 0, 0, 0);
+    vdi(129, 2, 1);
+    vdi1(32, 1);
+    wind_update(2);
+    wind_update(0);
+    chosen_changed(v, -1);
+}
+
+/* ---------------------------------------------------------------- dragging --- */
+
+/* The arrow with a plus: letting go makes a copy */
+static const short plus_shape[37] = { 1, 1, 1, 0, 1,
+    0xE000, 0xF000, 0xF800, 0xFC00, 0xFE00, 0xFF00, 0xFF80, 0xFFC0, 0xFFDC, 0xFFDC, 0xFF7F, 0xFFFF, 0xFFFF, 0xEF9C, 0x079C, 0x0700,
+    0x0000, 0x4000, 0x6000, 0x7000, 0x7800, 0x7C00, 0x7E00, 0x7F00, 0x7F80, 0x7C08, 0x7E08, 0x663E, 0x4708, 0x0308, 0x0200, 0x0000 };
+
+/*
+ * The picture that goes along with the mouse.  Each step is put together in memory: what the
+ * screen has at the new place, without the picture where it was, and the picture over that.
+ * So nothing on the screen is ever empty, and nothing flickers.
+ */
+static struct {
+    struct object tree;
+    struct item item;
+    struct raster image, mask, work, below[2];      /* below[0]: what is under it now */
+    struct rect at;                         /* where it is, also outside the screen */
+    void *memory;
+} ghost;
+static const struct raster on_screen;
+
+/* Copy a rectangle whose corners are fx, fy and tx, ty there and here. */
+static void blit(short how, const struct raster *from, short fx, short fy, const struct raster *to, short tx, short ty, short w, short h)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    corners(fx, fy, fx + w - 1, fy + h - 1);
+    ptsin[4] = tx;
+    ptsin[5] = ty;
+    ptsin[6] = tx + w - 1;
+    ptsin[7] = ty + h - 1;
+    set_raster(7, from);
+    set_raster(9, to);
+    intin[0] = how;
+    vdi(109, 4, 1);
+}
+
+/* Everything that belongs to the mask, or does not, becomes empty. */
+static void clear_by_mask(const struct raster *to, int inside)
+{
+    corners(0, 0, ghost.at.w - 1, ghost.at.h - 1);
+    ptsin[4] = ptsin[5] = 0;
+    ptsin[6] = ghost.at.w - 1;
+    ptsin[7] = ghost.at.h - 1;
+    set_raster(7, &ghost.mask);
+    set_raster(9, to);
+    intin[0] = inside ? 2 : 4;
+    intin[1] = intin[2] = 0;
+    vdi(121, 4, 3);
+}
+
+/* The part of the picture at x, y that is on the screen, seen from its corner */
+static struct rect ghost_part(short x, short y)
+{
+    struct rect all = { 0, 0, width, height }, r = { x, y, ghost.at.w, ghost.at.h };
+
+    if (!common(&all, &r))
+        r.w = r.h = 0;
+    r.x -= x;
+    r.y -= y;
+    return r;
+}
+
+static void ghost_begin(short x, short y)
+{
+    const struct icon_block *b = &ghost.item.icon.mono;
+    short planes = height == 400 ? 1 : width == 640 ? 2 : 4, words = (cell_w + 15) >> 4, h = 20 + small + 2;
+    u16 size = (u16)words * (u16)(h << 1);
+    struct raster picture = { b->mask, 32, 20, 2, 0, 1, 0, 0, 0 }, *all[5];
+    char *at;
+
+    ghost.at = (struct rect){ x, y, cell_w, h };
+    ghost.memory = at = (char *)Malloc((long)(u16)(size * (u16)(4 * planes + 1)));
+    if (!at)
+        return;                             /* then there is no picture */
+    all[0] = &ghost.image;
+    all[1] = &ghost.work;
+    all[2] = &ghost.below[0];
+    all[3] = &ghost.below[1];
+    all[4] = &ghost.mask;
+    for (short i = 0; i < 5; i++) {
+        *all[i] = (struct raster){ at, words << 4, h, words, 0, i == 4 ? 1 : planes, 0, 0, 0 };
+        at += (u16)(size * (u16)planes);
+    }
+    blit(0, &ghost.mask, 0, 0, &ghost.mask, 0, 0, cell_w, h);
+    blit(3, &picture, 0, 0, &ghost.mask, b->x, 0, 32, 20);
+    blit(15, &ghost.mask, b->text_x, b->text_y, &ghost.mask, b->text_x, b->text_y, b->text_w, b->text_h);
+
+    /* The AES draws it once, where it begins; from there it is taken. */
+    put(&ghost.tree, G_CICON, (long)&ghost.item.icon, x, y, cell_w, h);
+    ghost.tree.next = -1;
+    ghost.tree.flags = LASTOB;
+    blit(3, &on_screen, x, y, &ghost.below[0], 0, 0, cell_w, h);
+    aes_set(0, 0, 0, x, y, cell_w);
+    aes_in[5] = h;
+    aes_from[0] = &ghost.tree;
+    aes(42);
+    blit(3, &on_screen, x, y, &ghost.image, 0, 0, cell_w, h);
+    clear_by_mask(&ghost.image, 0);
+}
+
+/* Take it off the screen. */
+static void ghost_hide(void)
+{
+    struct rect r = ghost_part(ghost.at.x, ghost.at.y);
+
+    if (ghost.memory)
+        blit(3, &ghost.below[0], r.x, r.y, &on_screen, ghost.at.x + r.x, ghost.at.y + r.y, r.w, r.h);
+}
+
+/* Put it on the screen where it is not yet. */
+static void ghost_show(short x, short y)
+{
+    struct rect r = ghost_part(x, y);
+
+    ghost.at.x = x;
+    ghost.at.y = y;
+    if (!ghost.memory)
+        return;
+    blit(3, &on_screen, x + r.x, y + r.y, &ghost.below[0], r.x, r.y, r.w, r.h);
+    blit(3, &ghost.below[0], 0, 0, &ghost.work, 0, 0, ghost.at.w, ghost.at.h);
+    clear_by_mask(&ghost.work, 1);
+    blit(7, &ghost.image, 0, 0, &ghost.work, 0, 0, ghost.at.w, ghost.at.h);
+    blit(3, &ghost.work, r.x, r.y, &on_screen, x + r.x, y + r.y, r.w, r.h);
+}
+
+static void ghost_move(short x, short y)
+{
+    short old_x = ghost.at.x, old_y = ghost.at.y, dx = x - old_x, dy = y - old_y, w = ghost.at.w, h = ghost.at.h;
+    struct rect r = ghost_part(x, y), was = ghost_part(old_x, old_y), both = { old_x + was.x, old_y + was.y, was.w, was.h };
+    struct rect now = { x + r.x, y + r.y, r.w, r.h };
+    void *swap;
+
+    if (!ghost.memory || !common(&now, &both)) {
+        ghost_hide();
+        ghost_show(x, y);
+        return;
+    }
+    blit(3, &on_screen, now.x, now.y, &ghost.below[1], r.x, r.y, r.w, r.h);
+    blit(3, &ghost.below[0], both.x - old_x, both.y - old_y, &ghost.below[1], both.x - x, both.y - y, both.w, both.h);
+    blit(3, &ghost.below[1], 0, 0, &ghost.work, 0, 0, w, h);
+    clear_by_mask(&ghost.work, 1);
+    blit(7, &ghost.image, 0, 0, &ghost.work, 0, 0, w, h);
+
+    blit(3, &ghost.work, r.x, r.y, &on_screen, now.x, now.y, r.w, r.h);
+    /* what it has left: a strip at one side, and one above or below */
+    if (dx > 0)
+        blit(3, &ghost.below[0], was.x, was.y, &on_screen, old_x + was.x, old_y + was.y, now.x - old_x - was.x, was.h);
+    else
+        blit(3, &ghost.below[0], now.x + now.w - old_x, was.y, &on_screen, now.x + now.w, old_y + was.y,
+             old_x + was.x + was.w - now.x - now.w, was.h);
+    if (dy > 0)
+        blit(3, &ghost.below[0], was.x, was.y, &on_screen, old_x + was.x, old_y + was.y, was.w, now.y - old_y - was.y);
+    else
+        blit(3, &ghost.below[0], was.x, now.y + now.h - old_y, &on_screen, old_x + was.x, now.y + now.h, was.w,
+             old_y + was.y + was.h - now.y - now.h);
+    swap = ghost.below[0].address;
+    ghost.below[0].address = ghost.below[1].address;
+    ghost.below[1].address = swap;
+    ghost.at.x = x;
+    ghost.at.y = y;
+}
+
+/* Where the mouse is with what it carries */
+struct target {
+    struct view *v;                         /* 0: no window */
+    short item;                             /* a folder or drive in it, or -1 */
+    short dock;                             /* or the folder or the trash can in the dock, or 0 */
+    char path[128];                         /* "": it cannot go there */
+};
+
+static void find_target(const struct view *from, short x, short y, struct target *t)
+{
+    const struct item *it;
+
+    t->v = 0;
+    t->item = -1;
+    t->path[0] = 0;
+    aes_in[0] = x;
+    aes_in[1] = y;
+    if (!aes(106)) {
+        t->dock = find(desk, x, y);
+        if (t->dock != DOCK_FOLDER && t->dock != DOCK_TRASH)
+            t->dock = 0;
+        return;
+    }
+    t->dock = 0;
+    t->v = view_at(x, y);
+    if (!t->v)
+        return;
+    t->item = item_at(t->v, x, y);
+    it = t->item < 0 ? 0 : t->v->items[t->item];
+    if (!t->v->path[0]) {                   /* the drives */
+        if (it) {
+            t->path[0] = it->name[copy_length(it->name) - 1];
+            copy_text(t->path + 1, ":\\");
+        }
+        return;
+    }
+    if (it && (it->kind != FOLDER || (t->v == from && it->was)))
+        t->item = -1;                       /* it falls beside that */
+    if (copy_length(t->v->path) + 14 > 126)
+        return;
+    copy_text(t->path, t->v->path);
+    if (t->item >= 0)
+        copy_text(copy_text(t->path + copy_length(t->path), it->name), "\\");
+    /* a folder over itself: nothing */
+    if (t->v == from && it && it->was)
+        t->path[0] = 0;
+}
+
+/* Light up the folder that would get it, or put it out. */
+static void light_target(const struct target *t, int on)
+{
+    static short was;
+
+    if (t->dock)
+        light(t->dock, on);
+    if (t->item < 0)
+        return;
+    if (on)
+        was = is_chosen(t->v, t->item);
+    set_chosen(t->v, t->item, on || was);
+}
+
+/* Control or Alternate, or another drive: copy.  Else it moves. */
+static int copies(const struct view *from, const struct target *t, short keys)
+{
+    return t->path[0] && (keys & 12 || t->path[0] != from->path[0]);
+}
+
+static void carry(struct view *from, const char *to, int copy);
+static void draw_waiting(void);
+
+/* Carry what is chosen, as long as the button is down.  It was taken at item i. */
+static void drag(struct view *v, short i, short x, short y, short keys)
+{
+    static struct target targets[2];
+    struct target *target = &targets[0], *now = &targets[1], *other;
+    short n = count_chosen(v), what, shape = 0, rests = 0;
+    short off_x = v->tree[0].x + v->tree[i + 1].x - x, off_y = v->tree[0].y + v->tree[i + 1].y - y;
+
+    ghost.item.kind = v->items[i]->kind;
+    if (n > 1)
+        copy_text(append_number(ghost.item.name, n), " items");
+    else
+        copy_text(ghost.item.name, v->items[i]->name);
+    dress(&ghost.item);
+    for (short k = 0; k < v->n; k++)
+        v->items[k]->was = is_chosen(v, k);
+    wind_update(1);
+    wind_update(3);
+    find_target(v, x, y, target);
+    graf_mouse(256);
+    light_target(target, 1);
+    ghost_begin(x + off_x, y + off_y);
+    graf_mouse(257);
+    do {
+        short want = copies(v, target, keys);
+        int differs;
+
+        if (want != shape) {
+            aes_in[0] = want ? 255 : 0;
+            aes_from[0] = (void *)plus_shape;
+            aes(78);
+            shape = want;
+        }
+        aes_in[0] = MU_BUTTON | MU_M1 | MU_TIMER;       /* the timer: a key may change */
+        aes_set(1, 1, 1, 0, 1, x);
+        aes_in[6] = y;
+        aes_in[7] = aes_in[8] = 1;
+        aes_in[14] = 60;
+        aes_in[15] = 0;
+        what = aes(25);
+        keys = aes_out[4];
+        if (aes_out[1] == x && aes_out[2] == y) {
+            if (target->dock == DOCK_FOLDER && what == MU_TIMER && ++rests == 8) {
+                graf_mouse(256);            /* half a second over the folder: here are the drives */
+                ghost_hide();
+                show_drives();
+                draw_waiting();
+                ghost_show(x + off_x, y + off_y);
+                graf_mouse(257);
+            }
+            continue;
+        }
+        rests = 0;
+        x = aes_out[1];
+        y = aes_out[2];
+        find_target(v, x, y, now);
+        differs = now->v != target->v || now->item != target->item || now->dock != target->dock;
+        Vsync();
+        graf_mouse(256);
+        if (differs) {
+            ghost_hide();
+            light_target(target, 0);
+            light_target(now, 1);
+            ghost_show(x + off_x, y + off_y);
+        } else {
+            ghost_move(x + off_x, y + off_y);
+        }
+        other = target;
+        target = now;
+        now = other;
+        graf_mouse(257);
+    } while (!(what & MU_BUTTON));
+    graf_mouse(256);
+    ghost_hide();
+    light_target(target, 0);
+    graf_mouse(257);
+    if (shape)
+        graf_mouse(0);
+    if (ghost.memory)
+        Mfree(ghost.memory);
+    wind_update(2);
+    wind_update(0);
+    if (target->dock == DOCK_TRASH)
+        use_dock(DOCK_TRASH);
+    else if (target->path[0])
+        carry(v, target->path, copies(v, target, keys));
+}
+
+/* --------------------------------------------------------- copying, moving --- */
+
+static struct copying job;
+
+static void draw_progress(short n) { draw_form(progress, n, 0); }
+
+/* Name and number of the file, and how far everything is.  -> 1 if it is cancelled */
+static short show_progress(struct copying *c, const char *name)
+{
+    static u16 file, percent;
+    static const char *shown;
+    u32 all = c->bytes << 1, done = c->done;
+    u16 now;
+
+    if (!name || file != c->file || shown != name) {
+        file = c->file;
+        shown = name;
+        copy_text((char *)progress[P_NAME].spec, name ? name : "");
+        append_number(copy_text(append_number((char *)progress[P_COUNT].spec, file), " of "), c->files);
+        if (name) {
+            draw_progress(P_NAME);
+            draw_progress(P_COUNT);
+        }
+    }
+    while (all >= 0x10000 >> 1) {
+        all >>= 1;
+        done >>= 1;
+    }
+    now = 100;
+    if (all) {
+        u32 part = done * 100U;
+
+        __asm__("divu.w %1,%0" : "+d"(part) : "d"((u16)all) : "cc");
+        now = part;
+    }
+    if (now > 100)
+        now = 100;
+    if (!name || now != percent) {
+        char *to = (char *)progress[P_PERCENT].spec;
+
+        percent = now;
+        for (short i = now < 10 ? 2 : now < 100; i > 0; i--)
+            *to++ = ' ';
+        copy_text(append_number(to, now), "%");
+        progress[P_BAR].w = (u16)((u16)(progress[P_FRAME].w - 2) * now) / 100;
+        if (name) {
+            draw_progress(P_PERCENT);
+            draw_progress(P_BAR);
+        }
+    }
+    if (!name)
+        return 0;
+    aes_in[0] = MU_KEYBD | MU_BUTTON | MU_TIMER;
+    aes_in[1] = aes_in[2] = aes_in[3] = 1;
+    aes_in[14] = aes_in[15] = 0;
+    now = aes(25);
+    return (now & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || aes_out[5] == 0x6100)) ||
+           (now & MU_BUTTON && find(progress, aes_out[1], aes_out[2]) == P_CANCEL);
+}
+
+/* Show the box, or take it away. */
+static void progress_box(int on)
+{
+    static struct rect r;
+
+    if (on) {
+        copy_text(((struct text_info *)progress[P_TITLE].spec)->text, job.move ? "Moving" : "Copying");
+        progress[P_BAR].x = progress[P_FRAME].x + 1;
+        progress[P_BAR].y = progress[P_FRAME].y + 1;
+        progress[P_BAR].h = progress[P_FRAME].h - 2;
+        show_progress(&job, 0);
+        aes_from[0] = progress;
+        aes(54);
+        r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
+        wind_update(1);
+        wind_update(3);
+    }
+    dial(on ? 0 : 3, &r);
+    if (on) {
+        draw_form(progress, 0, &r);
+    } else {
+        wind_update(2);
+        wind_update(0);
+    }
+}
+
+/* What is wrong, in lines divided by |; `drive` may be 0 */
+static char *reason(char *to, const char *name, long error, char drive)
+{
+    if (error == -36 || error == -33 || error == -34 || error == COPY_LONG || error == COPY_INSIDE)
+        return copy_text(copy_text(to, name), error == -36 ? "|is protected, or the name|is taken." : error == COPY_LONG ? "|would have a path that|is too long."
+                                              : error == COPY_INSIDE ? "|cannot be put into itself." : "|is not there any more.");
+    if (error == COPY_MEMORY)
+        return copy_text(to, "There is not enough memory.");
+    to = copy_text(copy_text(to, name), "|Drive ");
+    if (drive) {
+        *to++ = drive;
+        *to++ = ' ';
+        *to = 0;
+    }
+    return copy_text(to, error == COPY_FULL ? "is full." : error == -13 ? "is protected." : "empty|or read error.");
+}
+
+/*
+ * A question about one of several files, with up to three lines divided by |.  `all` comes
+ * back as 1 if the answer is for the others, too; 0 for it: there are no others.
+ * -> 1 for the first answer, COPY_SKIP or COPY_CANCEL
+ */
+static short ask_each(char *text, const char *first_answer, short standard, short *all)
+{
+    static char empty[1];
+    short button;
+    struct rect r;
+
+    copy_text(((struct text_info *)question[Q_TITLE].spec)->text, job.move ? "Moving" : "Copying");
+    for (short i = 0; i < 3; i++) {
+        question[Q_LINES + i].spec = (long)(*text ? text : empty);
+        while (*text && *text != '|')
+            text++;
+        if (*text)
+            *text++ = 0;
+    }
+    question[Q_FIRST].spec = (long)first_answer;
+    question[Q_SKIP].spec = (long)"Skip";
+    for (short i = 0; i < 3; i++) {
+        question[Q_FIRST + i].state = 0;
+        question[Q_FIRST + i].flags = SELECTABLE | EXIT | (i + 1 == standard ? DEFAULT : 0) | (i == 2 ? LASTOB : 0);
+    }
+    for (short i = Q_CHECK; i <= Q_LABEL; i++)
+        question[i].flags = all ? TOUCHEXIT : HIDETREE;
+    question[Q_CHECK].state = 0;
+
+    aes_from[0] = question;
+    aes(54);
+    r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
+    dial(0, &r);
+    draw_form(question, 0, &r);
+    for (;;) {
+        aes_in[0] = 0;
+        aes_from[0] = question;
+        button = aes(50) & 0x7FFF;
+        if (button != Q_CHECK && button != Q_LABEL)
+            break;
+        question[Q_CHECK].state ^= CHECKED;
+        *all = question[Q_CHECK].state != 0;
+        draw_form(question, Q_CHECK, 0);
+        wait_release();
+    }
+    dial(3, &r);
+    return button - Q_FIRST + 1;
+}
+
+/* An error in the middle.  -> COPY_RETRY, COPY_SKIP or COPY_CANCEL */
+static short skip_all, skipped;             /* the answer was for all; how many without a question */
+
+static short ask_copy(struct copying *c, const char *name, long error, char drive)
+{
+    static char text[140];
+    short all = 0, answer;
+
+    if (skip_all) {
+        skipped++;
+        return COPY_SKIP;
+    }
+    reason(text, name, error, drive);
+    answer = ask_each(text, "Retry", COPY_RETRY, c->n > 1 ? &all : 0);
+    skip_all = answer == COPY_SKIP && all;
+    return answer;
+}
+
+/* Read a window again: something has changed on its drive. */
+static void reload(struct view *v)
+{
+    short top = v->top;
+    int ok = read_view(v, v->path);
+
+    if (!ok) {
+        close_view(v);
+    } else if (ok > 0) {
+        name_view(v);
+        v->top = top;
+        arrange(v);
+        draw_all(v);
+        update_menu();
+    }
+}
+
+static void reload_drive(char drive)
+{
+    for (short i = 0; i < MOST; i++)
+        if (views[i].handle && views[i].path[0] == drive)
+            reload(&views[i]);
+}
+
+/* What did not fit */
+static void tell_left(void)
+{
+    static char text[140];
+    char *to = append_number(copy_text(text, "[1]["), job.left);
+    short shown = 0, most_shown = job.left > 4 ? 3 : 4;
+
+    to = copy_text(to, job.left == 1 ? " file did not fit:" : " files did not fit:");
+    for (short i = 0; i < job.n && shown < most_shown; i++)
+        if (job.list[i].state == C_LEFT && !(job.list[i].attribute & 0x10)) {
+            to = copy_text(copy_text(to, "|"), job.list[i].name);
+            shown++;
+        }
+    if (job.left > shown)
+        to = copy_text(append_number(copy_text(to, "|and "), job.left - shown), " more");
+    copy_text(to, "][ OK ]");
+    alert(text);
+}
+
+/* The questions before anything is written.  -> 1 to go on */
+static int agreed(void)
+{
+    static char text[160];
+    char *to;
+    short answer;
+
+    for (short i = copy_next(&job, 0), after; i >= 0; i = after) {
+        short all = 0;
+
+        after = copy_next(&job, i + 1);
+        copy_text(copy_text(text, job.list[i].name), "|is there already.|Replace it?");
+        answer = ask_each(text, "Replace", COPY_CANCEL, after >= 0 ? &all : 0);
+        if (answer == COPY_CANCEL)
+            return 0;
+        if (answer == 1)
+            copy_replace(&job, i, all);
+        if (all)
+            break;
+    }
+    if (copy_fits(&job))
+        return 1;
+    if (job.need > job.room) {
+        to = append_size(copy_text(text, "[1][This needs "), job.shift > 10 ? (u32)job.need << (job.shift - 10) : (u32)job.need >> (10 - job.shift));
+        to = copy_text(to, ", but|drive ");
+        *to++ = job.to[0];
+        to = append_size(copy_text(to, " has "), job.shift > 10 ? job.room << (job.shift - 10) : job.room >> (10 - job.shift));
+        to = copy_text(to, " free.");
+    } else {
+        to = copy_text(text, "[1][The root folder of drive ");
+        *to++ = job.to[0];
+        to = copy_text(to, "|has room for ");
+        to = copy_text(append_number(to, job.names_room), " more names.");
+    }
+    copy_text(to, job.move ? "][Cancel]" : "][Copy what fits|Cancel]");
+    answer = alert_with(job.move ? 1 : 2, text);
+    job.fits = 1;
+    return !job.move && answer == 1;
+}
+
+/* Copy or move what is chosen in a window to the folder `to`. */
+static void carry(struct view *from, const char *to, int copy)
+{
+    char here = from->path[0], there = to[0];
+    long r;
+    int go = 0;
+
+    if (!copy && copy_equal(from->path, to))
+        return;                             /* it is there */
+    copy_text(job.from, from->path);
+    copy_text(job.to, to);
+    job.move = !copy;
+    job.ask = ask_copy;
+    job.show = show_progress;
+    graf_mouse(2);
+    r = copy_begin(&job);
+    for (short i = 0; i < from->n && !r; i++)
+        if (is_chosen(from, i))
+            r = copy_list(&job, from->items[i]->name);
+    if (!r)
+        r = copy_check(&job);
+    graf_mouse(0);
+    if (r) {
+        static char text[140];
+
+        copy_text(reason(copy_text(text, "[1]["), job.trouble, r, 0), "][ OK ]");
+        copy_end(&job);
+        alert(text);
+        return;
+    }
+    skip_all = skipped = 0;
+    if (agreed()) {
+        go = 1;
+        if (job.same)
+            graf_mouse(2);
+        else
+            progress_box(1);
+        copy_go(&job);
+        if (job.same)
+            graf_mouse(0);
+        else
+            progress_box(0);
+        if (job.left)
+            tell_left();
+        if (skipped) {
+            static char text[80];
+
+            copy_text(append_number(copy_text(text, "[1]["), skipped), skipped == 1 ? " more was skipped because|of an error.][ OK ]"
+                                                                                       : " more were skipped because|of errors.][ OK ]");
+            alert(text);
+        }
+    }
+    copy_end(&job);
+    if (!go)
+        return;
+    graf_mouse(2);
+    if (!copy && here != there)
+        reload_drive(here);
+    reload_drive(there);
+    graf_mouse(0);
+}
+
+static void click(short x, short y, short keys)
+{
+    struct view *v = view_at(x, y);
+    short n, alone;
+
+    if (!v) {
+        aes_in[0] = x;
+        aes_in[1] = y;
+        if (aes(106))
+            return;
         n = find(desk, x, y);
         if (n == DOCK_FOLDER || n == DOCK_TRASH) {
             wait_release();
@@ -946,18 +1725,32 @@ static void click(short x, short y)
         }
         return;
     }
-    v = view_of(n);
-    if (!v)
-        return;
-    n = find(v->tree, x, y);
-    if (n <= 0) {
-        choose(v, -1);
+    n = item_at(v, x, y);
+    if (n < 0) {
+        rubber_band(v, x, y, keys & 3);
         return;
     }
-    choose(v, n - 1);
-    wait_release();
+    if (keys & 3) {                         /* one more, or one less */
+        set_chosen(v, n, !is_chosen(v, n));
+        chosen_changed(v, n);
+        wait_release();
+        return;
+    }
+    alone = is_chosen(v, n) && count_chosen(v) > 1;     /* the others go only if it is not dragged */
+    if (!is_chosen(v, n))
+        choose(v, n);
+    v->chosen = n;
+    if (pulls(x, y)) {
+        if (v->path[0])
+            drag(v, n, x, y, keys);
+        else
+            wait_release();                 /* a drive stays where it is */
+        return;
+    }
+    if (alone)
+        choose(v, n);
     if (click_again())
-        open_item(v, n - 1);
+        open_item(v, n);
 }
 
 static void message(const short *m)
@@ -1047,7 +1840,7 @@ static void leave_state(void)
         state.view[i].top = v->top;
         state.view[i].n = v->n;
         state.view[i].chosen = v->chosen;
-        append(state.view[i].path, v->path);
+        copy_text(state.view[i].path, v->path);
     }
     aes_in[0] = sizeof state;
     aes_from[0] = &state;
@@ -1093,7 +1886,6 @@ long main(struct page *page)
     open_vdi(100);
     width = intout[0] + 1;
     height = intout[1] + 1;
-    vdi(101, 0, 0);
     small = height == 400 ? 8 : 6;
     cell_w = height == 400 ? 104 : 80;
     cell_h = 20 + small + 2 + 5;
@@ -1103,10 +1895,17 @@ long main(struct page *page)
     menu = tree_of(MENU);
     icons = tree_of(ICONS);
     ask_tree = tree_of(ASK);
+    progress = tree_of(PROGRESS);
+    question = tree_of(QUESTION);
     if (height == 200) {                    /* the title is blue */
         short blue = width == 320 ? 4 : 2;
 
         ((struct text_info *)ask_tree[ASK_NAME].spec)->colors = COLORS(blue, 0, 0, 7, blue);
+        ((struct text_info *)progress[P_TITLE].spec)->colors = COLORS(blue, 0, 0, 7, blue);
+        ((struct text_info *)question[Q_TITLE].spec)->colors = COLORS(blue, 0, 0, 7, blue);
+        progress[P_BAR].spec = BOX_SPEC(0, 0, COLORS(blue, 1, 0, 7, blue));
+    } else {
+        progress[P_BAR].spec = BOX_SPEC(0, 0, COLORS(1, 1, 0, 7, 1));
     }
     build_desk();
     aes_in[0] = 1;
@@ -1134,9 +1933,10 @@ long main(struct page *page)
         if (what & MU_KEYBD)
             key(aes_out[5]);
         else if (what & MU_BUTTON && !(what & MU_MESAG))
-            click(aes_out[1], aes_out[2]);
+            click(aes_out[1], aes_out[2], aes_out[4]);
     }
     leave_state();
+    vdi(101, 0, 0);
     aes_in[0] = 0;
     aes_from[0] = menu;
     aes(30);

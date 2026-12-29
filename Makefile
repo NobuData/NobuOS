@@ -31,7 +31,7 @@ AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o blit.o vdi.o line.o mouse.o gem.o traps.o irq.o \
           keyboard.o console.o bconio.o memory.o process.o files.o cache.o hard.o floppy.o clock.o programs.o \
           aes.o objects.o resources.o menu.o forms.o selector.o windows.o shell.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o beside-test.o launch-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o beside-test.o launch-test.o copying-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf $(if $(TESTS),$(B)/test.st)
@@ -109,6 +109,9 @@ $(B)/frames-test.o: test/frames.c test/draw.h test/child.h programs/objects.h pr
 $(B)/beside-test.o: test/beside.c test/child.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(B)/copying-test.o: test/copying.c programs/copy.h test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(B)/launch-test.o: test/launch.c test/child.h programs/objects.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -136,7 +139,7 @@ $(B)/%.rsc: tools/mkrsc.py tools/icons.txt | $(B)
 	python3 tools/mkrsc.py $@
 
 # The desktop has its pictures and menus inside.
-$(B)/desktop.prg: $(B)/desktop.rsc
+$(B)/desktop.prg: $(B)/desktop.rsc programs/copy.h
 
 vpath %.c programs test
 $(B)/%.prg: %.c programs/start.s programs/vdi.h programs/aes.h programs/objects.h programs/page.h test/trap.h tools/mkprg.py | $(B)

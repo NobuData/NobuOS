@@ -21,7 +21,7 @@ RUNS = {
     "STE 4 MB": ["--machine", "ste", "--memsize", "4"],
     "STE 512 KB": ["--machine", "ste", "--memsize", "512"],
     "STE mono": ["--machine", "ste", "--memsize", "1", "--monitor", "mono"],
-    "Mega STE": ["--machine", "megaste", "--memsize", "4"],
+    "Mega STE": ["--machine", "megaste", "--memsize", "4", "--drive-b", "off"],
     "Mega STE mono": ["--machine", "megaste", "--memsize", "4", "--monitor", "mono"],
     "STE 68010": ["--machine", "ste", "--memsize", "1", "--cpulevel", "1"],
     "STE 68030": ["--machine", "ste", "--memsize", "1", "--cpulevel", "3"],
