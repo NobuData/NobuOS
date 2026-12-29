@@ -49,7 +49,7 @@ struct process {
     char name[8];
     struct object *menu;                    /* its menu bar, or 0 */
     u16 first, waiting;                     /* bytes in the pipe */
-    u8 pipe[256];
+    u8 *pipe;                               /* 256 bytes */
 };
 extern short number_of(const struct process *p);
 extern struct process *by_number(short n);
@@ -85,12 +85,14 @@ extern void menu_show(struct process *p, struct object *tree);
 extern void menu_watch(struct process *p);
 extern int menu_owns(const struct process *p, short y);
 extern void menu_forget(short id);
+extern void menu_closing(void);
 extern void menu_icheck(struct object *tree, short item, short on);
 extern void menu_ienable(struct object *tree, u16 item, short on, int shown);
 extern void menu_tnormal(struct object *tree, short title, short normal, int shown);
 extern void menu_text(struct object *tree, short item, const char *text);
 extern short menu_click(short click, short set);
 extern short menu_register(short id, const char *name);
+extern const char *menu_name(short id, short after);
 
 /* windows.c */
 extern void wind_init(void);

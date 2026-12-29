@@ -5,6 +5,7 @@
  */
 #include "boot.h"
 #include "../test/trap.h"
+#include "../programs/page.h"
 
 static u32 cookies[16];             /* name, value pairs; a zero name ends it */
 extern u16 blit_state;              /* traps.s */
@@ -124,19 +125,131 @@ static void copy_name(char *to, const char *from)
         ;
 }
 
-/* Start every program in the AUTO folder of the current drive, as TOS does. */
-static void run_auto(void)
+/* A line of its own for a file that is being loaded: what it prints comes below. */
+static void announce(const char *what, const char *name)
+{
+    Cconws("\033q\033v\r\033p");
+    Cconws(what);
+    Cconws("\033q ");
+    Cconws(name);
+    Cconws("\r\n");
+}
+
+/* Why a file could not be loaded */
+static void complain(long error)
+{
+    Cconws(error == -39 ? "  Not enough memory" : error == -66 ? "  Not a program, or damaged"
+                                                                : "  It could not be loaded");
+    Cconws(" (-");
+    number(-error);
+    Cconws(").\r\n");
+}
+
+/* Every program in the AUTO folder of the current drive, in the order of the folder, as TOS
+   does.  -> how many there were */
+static u16 run_auto(void)
 {
     static struct dta found;
     static char path[24];
+    u16 n = 0;
 
     Fsetdta(&found);
-    for (long r = Fsfirst("\\AUTO\\*.PRG", 7); r == 0; r = Fsnext()) {
+    for (long r = Fsfirst("\\AUTO\\*.PRG", 7); r == 0; r = Fsnext(), n++) {
+        long result;
+
+        announce(" AUTO ", found.name);
         copy_name(path, "\\AUTO\\");
         copy_name(path + 6, found.name);
-        Pexec(0, path, "", 0L);
+        result = Pexec(0, path, "", 0L);
         Fsetdta(&found);
+        if (result < 0) {
+            complain(result);
+        } else if (result) {
+            Cconws("\r  It ended with ");
+            Cconws((short)result == -32 ? "Control-C.\r\n" : "an error.\r\n");
+        }
     }
+    return n;
+}
+
+/*
+ * long accessory(...): load an accessory and start it.  It keeps its base page, text, data
+ * and bss, and half a kilobyte for those that do not bring a stack; the rest of memory stays
+ * free.   -> its number in the AES, or an error
+ */
+long accessory(const char *path)
+{
+    struct page *page = (struct page *)Pexec(3, path, "", 0L);
+    u8 *room;
+    long size, number;
+
+    if ((long)page < 0)
+        return (long)page;
+    size = 256 + page->text_size + page->data_size + page->bss_size + 512;
+    size = (size + 3) & ~3;
+    Mshrink(page, size);
+    page->high = (char *)page + size;
+    room = (u8 *)Malloc((long)AES_ROOM);
+    number = -39;
+    if (room) {
+        accessory_page(page, room);
+        number = aes_start(page, room);
+        if (number >= 0)
+            return number;
+        number = -39;
+        Mfree(room);
+    }
+    Mfree(page->environment);
+    Mfree(page);
+    return number;
+}
+
+/* Every accessory in the root folder.  Each one runs until it waits for something, so what it
+   prints is below its name, and the first menu has it.  -> how many there were */
+static u16 load_accessories(void)
+{
+    static struct dta found;
+    static char path[20];
+    u16 n = 0;
+
+    Fsetdta(&found);
+    for (long r = Fsfirst("\\*.ACC", 7); r == 0; r = Fsnext(), n++) {
+        long result;
+
+        announce(" ACC  ", found.name);
+        copy_name(path, "\\");
+        copy_name(path + 1, found.name);
+        result = accessory(path);
+        Fsetdta(&found);
+        if (result < 0) {
+            complain(result);
+        } else {
+            const char *name;
+
+            aes_turn();
+            Cconws("\033q\033v");
+            name = aes_named(result, -1);
+            if (name) {
+                while (*name == ' ')
+                    name++;
+                Cconws("  In the N menu: ");
+                Cconws(name);
+                Cconws("\r\n");
+            }
+        }
+    }
+    return n;
+}
+
+/* Wait, in 5 ms, or until a key is pressed. */
+static void pause(u16 time)
+{
+    u32 until = REG32(0x4BA) + time;
+
+    while (REG32(0x4BA) < until && !Cconis())
+        ;
+    while (Cconis())
+        Cnecin();
 }
 
 /* Say how the last program ended. */
@@ -163,8 +276,9 @@ static void ended(long result)
 }
 
 /*
- * Stands in for a desktop: runs the AUTO folder of drive C, or of A if there is no
- * hard disk, then shows the programs on that drive and starts the one that is picked.
+ * Stands in for a desktop: runs the AUTO folder and loads the accessories of drive C, or of A
+ * if there is no hard disk, then shows the programs on that drive and starts the one that is
+ * picked.
  */
 void shell(void)
 {
@@ -185,7 +299,12 @@ void shell(void)
         *(volatile u16 *)0x446 = 2;
         Dsetdrv(2);
     }
-    run_auto();
+    if (REG8(REG32(0xE00024)) & 4) {        /* Control held: nothing but the ROM */
+        Cconws("Control is held: AUTO programs and\r\naccessories are left out.\r\n");
+        pause(400);
+    } else if (run_auto() + load_accessories()) {
+        pause(300);                         /* long enough to read the end of it */
+    }
     for (;;) {
         u16 count = 0, drive = Dgetdrv();
         long result = -33;

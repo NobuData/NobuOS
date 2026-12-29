@@ -182,7 +182,7 @@ objects, menus, dialogs and windows. Calls that are missing return 0.
 | 112, 113 | rsrc_gaddr, rsrc_saddr | |
 | 114 | rsrc_obfix | |
 
-Up to eight programs share the machine and take turns while they wait. When nobody has
+Up to 24 programs share the machine and take turns while they wait. When nobody has
 anything to do, the processor stops until the next interrupt, 5 milliseconds at most.
 Keys and clicks go to the program in front.
 
@@ -192,6 +192,27 @@ once. If it waits for two, a single click is reported after the time for a doubl
 As on TOS, a button that is still held counts again: wait until it is let go.
 
 d0 = 201 lets the other programs go on without waiting for anything.
+
+### Accessories
+
+At boot, every `*.ACC` in the root folder of the boot drive is loaded, after the programs in
+the AUTO folder. There is no limit of six; the first menu has room for 16 names. Each
+accessory runs until it waits for the first time, so the screen shows its name, what it
+prints, and what it has put in the menu.
+
+- It starts as Atari documents it: the base page in a0, no parent, and memory only up to
+  the end of its bss. There are 512 bytes behind that for one that does not set a stack.
+- The system adds 4 KB for its messages and for the calls it makes.
+- It keeps running while programs come and go, but only while some program uses the AES.
+- AC_OPEN (40) comes when its name is chosen. AC_CLOSE (41) comes when the last program
+  ends, once for each name, with the number of the name in words 3 and 4. Its windows
+  are gone then, and must not be closed again.
+- What it takes with Malloc is its own, and stays. On TOS it belonged to the program that
+  was running.
+- If it ends, its memory, windows and names go. appl_exit alone takes the windows and
+  names, and it goes on.
+
+`programs/clock.c` is one. `programs/accstart.s` starts it as an accessory or as a program.
 
 ### Objects
 
@@ -463,13 +484,20 @@ in or out covers it. Then the start of the disk is compared with what was there 
 If it is another disk, the cache, open files and current folders of the old one are
 dropped.
 
+### At boot
+
+Every `*.PRG` in the folder `\AUTO` is started, in the order of the folder, then every
+accessory is loaded. The screen shows the name of each file, and below it what it prints,
+or why it could not be loaded. The last lines stay for a second and a half, or until a key
+is pressed. Hold Control to leave out both.
+
 ### Hard disks
 
 Drives C to P are the partitions of hard disks and memory cards on the ACSI port. The
 driver is in the ROM, so nothing has to be loaded from the disk first. It looks for the
 devices 0 to 7 at boot and gives one that is still starting ten seconds. If there is a
-drive C, its AUTO folder runs instead of that of drive A, and it becomes the current
-drive. Hold Alternate during boot to leave the hard disks alone.
+drive C, its AUTO folder and accessories are loaded instead of those of drive A, and it
+becomes the current drive. Hold Alternate during boot to leave the hard disks alone.
 
 | Partition table | Types |
 |---|---|

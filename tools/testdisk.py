@@ -54,6 +54,8 @@ inside, c = d.folder(r, "FOLDER", entries=64, step=5)
 deep, c2 = d.folder(inside, "DEEP", c)
 deeper, c3 = d.folder(deep, "DEEPER", c2)
 d.file(deeper, "LAST.TXT", b"found me")
+d.file(deeper, "GUEST.ACC", pathlib.Path(sys.argv[3]).read_bytes())
+d.file(deeper, "BROKEN.ACC", b"not a program at all, but long enough")
 for i in (n * 17 % 40 for n in range(40)):     # not in the order of the alphabet
     d.file(inside, f"NAME{i:02}.DAT", pattern(i * 10, i))
 d.file(r, "CHILD.PRG", child, step=3)
