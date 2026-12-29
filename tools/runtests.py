@@ -45,9 +45,12 @@ def as_named(name, content):
 def damage(d, rounds):
     """What is wrong with the disks in folder d after the tests?"""
     out = []
-    for name, original in ("1", disk), ("2", f"{disk}.2.st"):
-        if (d / f"disk{name}.st").read_bytes() != pathlib.Path(original).read_bytes():
-            out.append(f"FAIL disk {name} was written to")
+    if (d / "disk2.st").read_bytes() != pathlib.Path(f"{disk}.2.st").read_bytes():
+        out.append("FAIL disk 2 was written to")
+    # The desktop has copied and moved on this one, and everything went back to its place.
+    before, after = check(pathlib.Path(disk).read_bytes()), check((d / "disk1.st").read_bytes())
+    if after[:2] != before[:2] or after[2]:
+        out.append(f"FAIL disk 1 is not as it was: {', '.join(after[2]) or 'other files'}")
     before = check(pathlib.Path(f"{disk}.3.st").read_bytes())[0]
     for r in range(rounds):
         files, folders, bad = check((d / f"disk3-{r}.st").read_bytes())
