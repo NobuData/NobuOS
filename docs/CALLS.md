@@ -181,6 +181,9 @@ objects, menus, dialogs and windows. Calls that are missing return 0.
 | 110, 111 | rsrc_load, rsrc_free | the memory belongs to the program |
 | 112, 113 | rsrc_gaddr, rsrc_saddr | |
 | 114 | rsrc_obfix | |
+| 115 | rsrc_rcfix | a resource file that is in memory already, such as one inside a program |
+| 120, 121 | shel_read, shel_write | what to start when this program has ended |
+| 122, 123 | shel_get, shel_put | 4 KB; -1 as the length for shel_get asks for the size |
 
 Up to 24 programs share the machine and take turns while they wait. When nobody has
 anything to do, the processor stops until the next interrupt, 5 milliseconds at most.
@@ -483,6 +486,37 @@ A changed disk is noticed by its write protection sensor, as on TOS: sliding a d
 in or out covers it. Then the start of the disk is compared with what was there before.
 If it is another disk, the cache, open files and current folders of the old one are
 dropped.
+
+### The desktop
+
+The desktop comes after the AUTO programs and accessories, and whenever a program ends. It
+is an ordinary GEM program (`programs/desktop.c`) that is loaded from the ROM into memory
+and uses only calls that every program has.
+
+| | |
+|---|---|
+| folder in the dock, Control-D | the drives |
+| double click, Return, Control-O | open a drive or folder, or start a program |
+| Backspace | the folder above |
+| arrows | choose the next thing |
+| Esc | read the window again, after another disk was put in |
+| Control-W | close the window |
+
+To start a program it calls shel_put with its open windows and shel_write with the name, and
+ends. So the program gets all of the memory that the desktop had. A box shows how much of
+the file is loaded; it goes when the program begins. Afterwards the windows are open again
+as before. A program can do the same to start another one: shel_write, then end.
+
+| Name ends with | Runs |
+|---|---|
+| PRG, APP | with the mouse, on an empty background |
+| TOS | on an empty text screen |
+| TTP | the same, and the desktop asks for its parameters first |
+
+If a program has made no AES call, its last screen stays until a key is pressed. A program
+runs in its own folder. Colors and resolution are put back when it has ended.
+
+The trash does not work yet, and documents do not open their programs yet.
 
 ### At boot
 

@@ -197,6 +197,30 @@ static int sound(const struct header *h, u32 size)
            INSIDE(image_table, n_free_images, u32) && INSIDE(trees, n_trees, u32);
 }
 
+/* A file that is ready to be used becomes the program's. */
+static void take_over(u8 *p, long size, short *global)
+{
+    connect(p, size);
+    keep(global + FILE, p);
+    global[SIZE] = size;
+    keep(global + TREES, p + ((struct header *)p)->trees);
+}
+
+/* short rsrc_rcfix(...): a resource file that is already in memory, such as one inside a
+   program.  It stays where it is.  -> 0 if it is none */
+short rsrc_rcfix(void *file, short *global)
+{
+    const struct header *h = file;
+    u32 size = h->size;
+
+    if (h->version & 4)                     /* with color icons the real size stands behind */
+        size = *(const u32 *)((const u8 *)file + h->size);
+    if (!sound(h, size))
+        return 0;
+    take_over(file, size, global);
+    return 1;
+}
+
 /* short rsrc_load(...): the memory belongs to the program.  -> 0 if it cannot be loaded */
 short rsrc_load(const char *name, short *global)
 {
@@ -216,10 +240,7 @@ short rsrc_load(const char *name, short *global)
     Fclose(file);
     if (!p)
         return 0;
-    connect(p, size);
-    keep(global + FILE, p);
-    global[SIZE] = size;
-    keep(global + TREES, p + ((struct header *)p)->trees);
+    take_over(p, size, global);
     return 1;
 }
 

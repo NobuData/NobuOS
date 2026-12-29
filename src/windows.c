@@ -258,10 +258,10 @@ static const u16 right_picture[7] = { 0x8000, 0xC000, 0xE000, 0xF000, 0xE000, 0x
 /* Light gray where there is one, otherwise a few dots */
 static void light(short x, short y, short w, short h)
 {
-    if (REG8(0x44C))
+    if (REG8(0x44C) == 2)
         aes_rect(x, y, w, h, 1, 2, REPLACE);
     else
-        aes_rect(x, y, w, h, 8, SOLID, REPLACE);
+        aes_rect(x, y, w, h, REG8(0x44C) ? 3 : 8, SOLID, REPLACE);
 }
 
 static void edges(short x, short y, short w, short h, u16 pen)
@@ -315,7 +315,7 @@ static void draw_info(const struct window *w)
 {
     short y = w->now.y + (w->kind & TITLE ? title_height() : 1), h = info_height(), n;
 
-    if (REG8(0x44C))
+    if (REG8(0x44C) == 2)
         aes_rect(w->now.x + 1, y, w->now.w - 2, h - 1, 0, SOLID, REPLACE);
     else
         light(w->now.x + 1, y, w->now.w - 2, h - 1);
@@ -454,10 +454,26 @@ static void draw_desk(const struct rect *r)
     set_clip(r->x, r->y, r->w, r->h);
     if (desk.tree)
         objc_draw(desk.tree, desk.first, 8);
-    else if (REG8(0x44C))
+    else if (REG8(0x44C) == 2)
         aes_rect(r->x, r->y, r->w, r->h, 1, HALF, REPLACE);
     else
-        aes_rect(r->x, r->y, r->w, r->h, 8, SOLID, REPLACE);
+        aes_rect(r->x, r->y, r->w, r->h, REG8(0x44C) ? 3 : 8, SOLID, REPLACE);
+}
+
+/* void wind_blank(...): between two programs: the background, and a bar with a name in it */
+void wind_blank(const char *name)
+{
+    struct rect all = room();
+    short n = text_length(name);
+
+    aes_hide();
+    desk.tree = 0;
+    draw_desk(&all);
+    set_clip(0, 0, width(), all.y);
+    aes_rect(0, 0, width(), all.y - 1, 0, SOLID, REPLACE);
+    aes_rect(0, all.y - 1, width(), 1, 1, SOLID, REPLACE);
+    draw_letters((width() - n * 8) >> 1, 1, name, n, 1, OVER);
+    aes_show(1);
 }
 
 /* ------------------------------------------------- what programs must draw --- */
@@ -662,7 +678,7 @@ static void move(struct window *w, const struct rect *to)
     seen_of(&old, w);                       /* what is above has not changed */
     without(to);
     refresh_pieces(w);
-    if (REG8(0x44C) && (dx | dy) & 3)       /* the dots of the bars stand elsewhere now */
+    if (REG8(0x44C) == 2 && (dx | dy) & 3)       /* the dots of the bars stand elsewhere now */
         draw_parts(w, P_LEVEL_WAY | P_UPRIGHT_WAY);
 }
 
@@ -1193,14 +1209,19 @@ void wind_forget(struct process *p, int all)
     aes_show(1);
 }
 
-/* int wind_refresh(...): draw a part of the screen again, if there are windows.
-   -> 0 if there are none */
+/* int wind_refresh(...): draw a part of the screen again, if there are windows or if the
+   program has given a desktop.  -> 0 if there are neither */
 int wind_refresh(short x, short y, short w, short h)
 {
     struct rect r = { x, y, w, h };
 
-    if (!desk.seen)
-        return 0;
+    if (!desk.seen) {
+        struct rect all = room();
+
+        if (!desk.tree)
+            return 0;
+        desk.seen = x <= 0 && y <= all.y && x + w >= all.w && y + h >= all.y + all.h;
+    }
     aes_hide();
     refresh(&r, 0);
     aes_show(1);

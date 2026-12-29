@@ -44,9 +44,15 @@ extern void aes_end(const struct page *page);
 enum { AES_ROOM = 4096 };           /* what an accessory needs besides its own memory */
 extern short aes_start(const struct page *page, u8 *room);
 extern void aes_turn(void);
+extern short aes_say(const char *text);
+extern void aes_draws(void);
+extern u16 aes_used;
+extern void (*load_watch)(u32 done, u32 total);     /* process.s: called while a program is loaded */
 extern const char *aes_named(short number, short after);
 extern void note_call(int call);
 extern void floppy_vectors(void);
+extern void shell_init(void);
+extern void shell_start(void);
 extern void floppy_init(void);
 extern void hard_init(void);
 extern void cache_init(void);
@@ -103,6 +109,7 @@ extern void test_menus(void);
 extern void test_asking(void);
 extern void test_frames(void);
 extern void test_beside(void);
+extern void test_launch(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

@@ -17,12 +17,18 @@ work=$root/build/web
 emulator=$work/emulator
 mkdir -p "$work"
 
-programs="panes dialogs menus show watch notes bench"
+programs="panes dialogs menus show watch"
+texts="notes bench"                             # these want a text screen: .TOS
 files=""
 for p in $programs; do files="$files build/$p.prg"; done
 files="$files build/clock.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
 make build/nobuos.img
 make $files build/memory.prg
+for p in $texts; do
+    make "build/$p.prg"
+    cp "build/$p.prg" "build/web/$p.tos"
+    files="$files build/web/$p.tos"
+done
 python3 tools/mkdisk.py "$work/disk.st" $files AUTO/=build/memory.prg
 
 # A hard disk with the same and more: a PC partition table, and one partition of 16 MB

@@ -92,11 +92,12 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
 9. The trash
 10. Starting programs, and keeping settings
 
-## Still to be decided
+## Decided
 
-- **Is the trash a place or an end?** Suggested: on a hard disk, things move to a hidden
-  folder and stay there until the trash is emptied. On a floppy there is little room, so
-  they are deleted at once, after a question.
-- **Does the dock stay while a program runs?** Suggested: no. The program gets the whole
-  screen, and the dock is back when it ends. On the desktop, windows at full size end
-  above the dock.
+- **The trash is a place.** On a hard disk, things move to a hidden folder and stay there
+  until the trash is emptied, also from a menu that a right click on it opens. On a floppy
+  there is little room, so they are deleted at once, after a question.
+- **The dock goes while a program runs.** The program gets the whole screen, and the dock is
+  back when it ends. On the desktop, windows at full size end above the dock.
+- **A box shows the progress** while a program is loaded, from 0 to 100 %, and goes when the
+  program begins.

@@ -67,7 +67,7 @@ u16 line_height(void)
 /* The pen for what is active or selected */
 u16 accent_pen(void)
 {
-    return REG8(0x44C) ? 1 : 4;
+    return REG8(0x44C) == 2 ? 1 : REG8(0x44C) ? 2 : 4;
 }
 
 /* The hardware color of a pen */

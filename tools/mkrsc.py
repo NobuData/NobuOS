@@ -13,6 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parent
 SELECTABLE, DEFAULT, EXIT, EDITABLE, RBUTTON, LASTOB, TOUCHEXIT, HIDETREE = (1 << i for i in range(8))
 SELECTED, CROSSED, CHECKED, DISABLED, OUTLINED, SHADOWED = (1 << i for i in range(6))
 # the value on the screen for each letter of tools/icons.txt; see set_palette in system.c
+# and with only four colors: white, blue, light gray, black
+MEDIUM = {".": 0, "W": 0, "K": 3, "Y": 2, "B": 1, "S": 2, "L": 2, "M": 1}
 VALUE = {".": 0, "W": 0, "K": 15, "Y": 3, "B": 4, "S": 12, "L": 7, "M": 8}
 
 
@@ -79,9 +81,10 @@ class Resource:
                            max(length, len(text)) + 1, len(form) + 1))
         return "t", len(self.texts) - 1
 
-    def color_icon(self, rows, label="", box=(0, 0, 0, 0), dark=None, at=(0, 0)):
-        """An icon in 16 colors and in black and white.  rows: letters of icons.txt"""
-        self.icons.append((rows, label, box, dark, at))
+    def color_icon(self, rows, label="", box=(0, 0, 0, 0), dark=None, at=(0, 0), medium=False):
+        """An icon in 16 colors and in black and white, and in 4 colors if `medium`.
+        rows: letters of icons.txt"""
+        self.icons.append((rows, label, box, dark, at, medium))
         return "i", len(self.icons) - 1
 
     def picture(self, data):
@@ -163,16 +166,17 @@ class Resource:
         if not self.icons:
             return body
         more = b""
-        for rows, label, box, dark, at in self.icons:
+        for rows, label, box, dark, at, medium in self.icons:
             w, h = len(rows[0]), len(rows)
             mask = plane(rows, lambda c: c != ".")
-            more += struct.pack(">IIIHhhhhhhhhhh", 0, 0, 0, 0x1000, 0, 0, *at, w, h, *box) + struct.pack(">I", 1)
+            more += struct.pack(">IIIHhhhhhhhhhh", 0, 0, 0, 0x1000, 0, 0, *at, w, h, *box) + struct.pack(">I", 2 if medium else 1)
             more += plane(rows, lambda c: c == "K") + mask + label.encode().ljust(12, b"\0")
-            value = lambda c: c if isinstance(c, int) else VALUE[c]
-            deep = lambda r: b"".join(plane(r, lambda c, p=p: value(c) >> p & 1) for p in range(4))
-            more += struct.pack(">hIIIII", 4, 0, 0, 1 if dark else 0, 0, 0) + deep(rows) + mask
-            if dark:
-                more += deep(dark) + plane(dark, lambda c: c != ".")
+            for planes, table in ((4, VALUE), (2, MEDIUM))[:2 if medium else 1]:
+                value = lambda c: c if isinstance(c, int) else table[c]
+                deep = lambda r: b"".join(plane(r, lambda c, p=p: value(c) >> p & 1) for p in range(planes))
+                more += struct.pack(">hIIIII", planes, 0, 0, 1 if dark else 0, 0, 0) + deep(rows) + mask
+                if dark:
+                    more += deep(dark) + plane(dark, lambda c: c != ".")
         list_at = size + 12
         total = list_at + 4 * (len(self.icons) + 1) + len(more)
         return body + struct.pack(">III", total, list_at, 0) + bytes(4 * len(self.icons)) + b"\xff" * 4 + more
@@ -247,9 +251,31 @@ def panes():
                       ("Window", ["New text", "New drawing", "Close", None, "Quit"])])
 
 
+def desktop():
+    """What programs/desktop.c has inside"""
+    r, p = Resource(), pictures()
+    number = r.menu([("Desk", ["About NobuOS..."]),
+                     ("File", ["Open       ^O", "Close      ^W", "Folder up", None, "Drives     ^D", None,
+                               ("Get info...", DISABLED), ("New folder...", DISABLED), ("Move to trash", DISABLED), ("Empty trash", DISABLED)]),
+                     ("View", [("By name", CHECKED), "By kind", "By size", "By date"]),
+                     ("Options", ["Menus on hover"])])
+    blue = lambda rows: ["".join({"Y": "B", "L": "S", "W": "S"}.get(c, c) for c in row) for row in rows]
+    r.tree(IBOX, 0, 0, 40, 10)
+    for name in "folder", "trash", "floppy", "harddisk", "program", "document":
+        r.add(0, CICON, 0, 0, 4, 3, r.color_icon(p[name], dark=blue(p[name]), medium=True), SELECTABLE)
+    r.objects[-1][4] |= LASTOB
+    r.tree(BOX, 0, 0, 36, 9, 0x00011100, 0, OUTLINED)
+    r.add(0, BOXTEXT, 0, 0, 36, 1, r.info("", length=20, color=colors(1, 0, 0, 7, 1), justify=2), dh=3)
+    r.add(0, STRING, 2, 2, 11, 1, ("s", r.string("Parameters:")), dy=2)
+    r.add(0, FTEXT, 2, 4, 32, 1, r.info("", "________________________________", "X", 32, color=colors(1, 1, 1)), EDITABLE)
+    r.add(0, BUTTON, 12, 6, 9, 1, ("s", r.string("Cancel")), SELECTABLE | EXIT, dh=4, dy=5)
+    r.add(0, BUTTON, 23, 6, 9, 1, ("s", r.string("OK")), SELECTABLE | EXIT | DEFAULT | LASTOB, dh=4, dy=5)
+    return r, number
+
+
 if __name__ == "__main__":
     out = pathlib.Path(sys.argv[1])
-    makers = {"menus": menus, "dialogs": dialogs, "panes": panes}
+    makers = {"menus": menus, "dialogs": dialogs, "panes": panes, "desktop": desktop}
     if out.stem in makers:
         r, number = makers[out.stem]()
         for name, n in number.items():

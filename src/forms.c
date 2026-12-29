@@ -859,7 +859,7 @@ long aes_critical(short error, short drive)
     case -13: what = " is protected.|Allow writing, try again."; break;
     case -14: what = " has another disk.|Put the first one back."; break;
     case -17: what = ": please change|the disk."; break;
-    case -2: case -7: case -16: what = " cannot be read.|Is the right disk in it?"; break;
+    case -2: case -4: case -6: case -7: case -8: case -11: case -16: what = " empty|or read error."; break;
     default: what = " has a problem.|The disk may be damaged.";
     }
     n = append(text, 0, "[5][Drive ");
