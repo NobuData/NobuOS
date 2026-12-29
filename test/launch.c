@@ -242,7 +242,7 @@ static int desktop(const struct act *what, char *command)
     return ok;
 }
 
-static struct act a[56];
+static struct act *a;                       /* room for 56 */
 static short n;
 
 static __attribute__((noinline)) void step(u16 after, char what, u16 value, short x, short y)
@@ -332,46 +332,53 @@ static void drag_from(short x, short y, short to_x, short to_y)
     step(10, 'b', 2, 0, 0);
     step(5, 'm', 2, to_x + 20, to_y);
     step(20, 'm', 2, to_x, to_y);
+    step(5, 'm', 2, to_x + 1, to_y);        /* it is lit now, and still the target */
     step(20, 'b', 0, 0, 0);
 }
 
-/* Two programs are dragged into the folder, with Control: copies.  Then once more: a
-   question, whose answer is for both.  Then one without Control: it moves, and there is a
-   question again.  The windows are open from whole_way. */
+static int make_small(const char *path)
+{
+    long h = Fcreate(path, 0);
+
+    return Fwrite(h, 5L, path) == 5 && Fclose(h) == 0;
+}
+
+/* Two programs are dragged into the folder, with Control: copies.  It has files with these
+   names, so there is a question, whose answer is for both.  Then an empty file without
+   Control: it moves.  The windows are open from whole_way. */
 static int dragged(void)
 {
     short high = Getrez() == 2, wide = Getrez() ? 640 : 320, cell = high ? 104 : 80;
     short x = wide == 640 ? 60 + 1 + (cell >> 1) : 61, y = high ? 108 : 58, left = (wide - 272) >> 1, top = high ? 137 : 69;
     short x3 = wide == 640 ? x + 3 * cell : x, y3 = wide == 640 ? y : y + 33;       /* CHILD.PRG */
     char command[128];
-    int ok = size_of("A:\\BAD.PRG") == 600 && size_of("A:\\FOLDER\\BAD.PRG") < 0;
+    int ok = size_of("A:\\BAD.PRG") == 600 && make_small("A:\\FOLDER\\BAD.PRG") && make_small("A:\\FOLDER\\CHILD.PRG");
 
     n = 0;
     snapshot = first;
     step(1200, 's', 0x01, 0, 0);            /* nothing is chosen */
     step(1, 's', 0x81, 0, 0);
-    for (short k = 0; k < 2; k++) {
-        click_at(k ? 1500 : 400, x + cell, y);
-        step(60, 's', 0x2A, 0, 0);          /* Shift: both */
-        click_at(5, x3, y3);
-        step(5, 's', 0xAA, 0, 0);
-        step(5, 's', 0x1D, 0, 0);           /* Control */
-        drag_from(x3, y3, x, y);
-        step(5, 's', 0x9D, 0, 0);
-    }
+    click_at(400, x + cell, y);
+    step(60, 's', 0x2A, 0, 0);              /* Shift: both */
+    click_at(5, x3, y3);
+    step(5, 's', 0xAA, 0, 0);
+    step(5, 's', 0x1D, 0, 0);               /* Control */
+    drag_from(x3, y3, x, y);
+    step(5, 's', 0x9D, 0, 0);
     click_at(500, left + 24, top + (high ? 91 : 47));           /* Apply to All */
     click_at(20, left + 52, top + (high ? 122 : 62));           /* Replace */
     step(1500, 'b', 0, 0, 0);
-    drag_from(x + cell, y, x, y);
-    click_at(500, left + 52, top + (high ? 122 : 62));
-    step(1500, 'k', K_RIGHT, 0, 0);
-    step(10, 'k', K_RIGHT, 0, 0);
-    step(10, 'k', K_RIGHT, 0, 0);
-    step(20, 'k', K_RETURN, 0, 0);          /* CHILD.PRG is the third now */
+    drag_from(x3 + cell, y3, x, y);         /* EMPTY.DAT */
+    step(1000, 'k', K_RIGHT, 0, 0);
+    for (short k = 0; k < 3; k++)
+        step(10, 'k', K_RIGHT, 0, 0);
+    step(20, 'k', K_RETURN, 0, 0);
     ok &= desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
-    ok &= size_of("A:\\BAD.PRG") < 0 && size_of("A:\\FOLDER\\BAD.PRG") == 600 &&
-          size_of("A:\\CHILD.PRG") > 0 && size_of("A:\\FOLDER\\CHILD.PRG") == size_of("A:\\CHILD.PRG");
-    return ok & (Fdelete("A:\\FOLDER\\CHILD.PRG") == 0 && Frename("A:\\FOLDER\\BAD.PRG", "A:\\BAD.PRG") == 0);
+    ok &= size_of("A:\\BAD.PRG") == 600 && size_of("A:\\FOLDER\\BAD.PRG") == 600 && size_of("A:\\CHILD.PRG") > 5 &&
+          size_of("A:\\FOLDER\\CHILD.PRG") == size_of("A:\\CHILD.PRG");
+    ok &= size_of("A:\\EMPTY.DAT") < 0 && size_of("A:\\FOLDER\\EMPTY.DAT") == 0;
+    ok &= Fdelete("A:\\FOLDER\\CHILD.PRG") == 0 && Fdelete("A:\\FOLDER\\BAD.PRG") == 0;
+    return ok & (Frename("A:\\FOLDER\\EMPTY.DAT", "A:\\EMPTY.DAT") == 0);
 }
 
 /* void test_launch(void): called in user mode. */
@@ -380,6 +387,7 @@ void test_launch(void)
     int next, keeps, resource, start, all, drag;
 
     first = (u32 *)Malloc(96000L);
+    a = (struct act *)Malloc(56L * sizeof *a);
     Supexec(hook);
     all = first && whole_way();
     drag = first && dragged();
@@ -394,6 +402,7 @@ void test_launch(void)
     Dsetpath("\\");
     if (first)
         Mfree(first);
+    Mfree(a);
     check("shel_write _read", next);
     check("shel_put _get", keeps);
     check("rsrc_rcfix", resource);

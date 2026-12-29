@@ -18,6 +18,7 @@ static const char *const inside[] = { "", "\\SUB", "\\SUB\\DEEP", "\\SUB\\NONE" 
 enum { FILES = 7, FOLDERS = 4, STAMP_TIME = 13 << 11 | 14 << 5 | 15, STAMP_DATE = 41 << 9 | 5 << 5 | 17 };
 
 static struct copying *c;
+static char path[60];
 static u8 *data;                            /* 4 KB */
 static short asked, answer, shown, cancel_at, unlock;
 static long asked_for;
@@ -54,7 +55,6 @@ static char *join(char *to, const char *a, const char *b, const char *d)
 
 static int make(const char *root, u8 more)
 {
-    static char path[60];
     int ok = 1;
 
     for (u16 i = 0; i < FOLDERS; i++) {
@@ -86,7 +86,6 @@ static int make(const char *root, u8 more)
 /* Is file i there, and as it should be? */
 static int file_right(const char *root, u16 i, u8 more)
 {
-    static char path[60];
     long h, got;
     u32 at = 0;
     int ok;
@@ -109,7 +108,6 @@ static int file_right(const char *root, u16 i, u8 more)
 
 static int right(const char *root, u8 more)
 {
-    static char path[60];
     int ok = 1;
 
     for (u16 i = 0; i < FILES; i++)
@@ -129,7 +127,6 @@ static int right(const char *root, u8 more)
 /* All of that away, as far as it is there.  -> was it all there? */
 static int unmake(const char *root)
 {
-    static char path[60];
     int ok = 1;
 
     for (u16 i = 0; i < FILES; i++) {
@@ -211,6 +208,20 @@ static int once_more(void)
     copy_replace(c, copy_next(c, 0), 1);
     unlock = 1;
     ok &= go() == 0 && asked == 1 && right("D:\\DST\\SRC", 50) && free_on(4) == before;
+    return ok;
+}
+
+/* What was not copied is not deleted: neither what was skipped, nor what had an error. */
+static int not_moved(void)
+{
+    int ok = prepare("C:\\", "SRC", "D:\\DST\\", 1, 0) == 0 && c->there == FILES && go() == 0;
+
+    ok &= Dcreate("C:\\SRC\\SUB\\NONE") == 0 && right("C:\\SRC", 50);     /* it was empty, and both had it */
+    Fattrib("D:\\DST\\SRC\\ONE.X", 1, 1);
+    ok &= prepare("C:\\SRC\\", "ONE.X", "D:\\DST\\SRC\\", 1, 0) == 0;
+    copy_replace(c, copy_next(c, 0), 1);
+    ok &= go() == 0 && asked == 1 && right("C:\\SRC", 50);
+    Fattrib("D:\\DST\\SRC\\ONE.X", 1, 0);
     return ok;
 }
 
@@ -350,7 +361,7 @@ static long floppies(void) { return *(volatile u16 *)0x4A6; }
 void test_copying(void)
 {
     long most = Malloc(-1L);
-    int tree, small, more, stop, same, two, room;
+    int tree, small, more, stay, stop, same, two, room;
     long c_was = free_on(3), d_was = free_on(4);
 
     c = (struct copying *)Malloc((long)sizeof *c);
@@ -359,6 +370,7 @@ void test_copying(void)
     tree &= whole_tree(0);
     small = unmake("D:\\DST\\SRC") && whole_tree(30000);
     more = once_more();
+    stay = not_moved();
     stop = cancelled();
     same = same_drive();
     two = beside();
@@ -366,6 +378,7 @@ void test_copying(void)
     check("copy a tree", tree);
     check("copy with little memory", small);
     check("copy: skip, replace, retry", more);
+    check("move: what is skipped stays", stay);
     check("move: cancel, go on", stop);
     check("move on one drive", same);
     check("copy beside itself", two);
