@@ -39,6 +39,7 @@ def resource():
 d = Disk()
 r = d.root
 child = pathlib.Path(sys.argv[2]).read_bytes()
+assert len(child) <= 3072, "test/programs.c keeps a copy in TEST_BUFFER"
 r.append(entry(b"NOBUOS TEST", 0x08))
 d.file(r, "SMALL.TXT", b"Hello, disk.\r\n")
 r.append(b"\xE5" + entry("GONE.TXT", 0, 5, 100)[1:])

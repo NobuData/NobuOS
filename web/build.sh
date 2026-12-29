@@ -17,10 +17,10 @@ work=$root/build/web
 emulator=$work/emulator
 mkdir -p "$work"
 
-programs="dialogs menus show watch notes bench"
+programs="panes dialogs menus show watch notes bench"
 files=""
 for p in $programs; do files="$files build/$p.prg"; done
-files="$files build/dialogs.rsc build/menus.rsc build/show.rsc"
+files="$files build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
 make build/nobuos.img
 make $files
 python3 tools/mkdisk.py "$work/disk.st" $files

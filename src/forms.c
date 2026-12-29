@@ -92,6 +92,7 @@ static void catch_up(void)
     if (!(seen & 1) && buttons & 1) {
         buttons_out = buttons_in;
         seen = buttons;
+        clicker = 0;
     }
 }
 
@@ -120,6 +121,57 @@ static void outline(short x, short y, short w, short h)
     aes_rect(x, y + 1, 1, h - 2, 1, SOLID, INVERT);
     aes_rect(x + w - 1, y + 1, 1, h - 2, 1, SOLID, INVERT);
     aes_show(1);
+}
+
+/* void graf_rubberbox(...): an outline from x, y to the mouse, until the button is up */
+void graf_rubberbox(short x, short y, short least_w, short least_h, short *w, short *h)
+{
+    short at_x = mouse_x[0], at_y = mouse_x[1], down;
+
+    catch_up();
+    *w = *h = 0;
+    do {
+        short to_w, to_h;
+
+        down = mouse_held(&at_x, &at_y);
+        to_w = at_x - x + 1 < least_w ? least_w : at_x - x + 1;
+        to_h = at_y - y + 1 < least_h ? least_h : at_y - y + 1;
+        if (to_w == *w && to_h == *h)
+            continue;
+        if (*w)
+            outline(x, y, *w, *h);
+        outline(x, y, *w = to_w, *h = to_h);
+    } while (down);
+    outline(x, y, *w, *h);
+}
+
+/* void graf_dragbox(...): an outline follows the mouse inside `bound`, until the button is up */
+void graf_dragbox(short w, short h, short *x, short *y, const short bound[4])
+{
+    short at_x = mouse_x[0], at_y = mouse_x[1], from_x = at_x - *x, from_y = at_y - *y, down;
+
+    catch_up();
+    outline(*x, *y, w, h);
+    do {
+        short to_x, to_y;
+
+        down = mouse_held(&at_x, &at_y);
+        to_x = at_x - from_x;
+        to_y = at_y - from_y;
+        if (to_x > bound[0] + bound[2] - w)
+            to_x = bound[0] + bound[2] - w;
+        if (to_y > bound[1] + bound[3] - h)
+            to_y = bound[1] + bound[3] - h;
+        if (to_x < bound[0])
+            to_x = bound[0];
+        if (to_y < bound[1])
+            to_y = bound[1];
+        if (to_x == *x && to_y == *y)
+            continue;
+        outline(*x, *y, w, h);
+        outline(*x = to_x, *y = to_y, w, h);
+    } while (down);
+    outline(*x, *y, w, h);
 }
 
 /* short graf_slidebox(...): the outline of an object follows the mouse inside its parent,
@@ -521,8 +573,10 @@ void form_dial(short what, const short area[4], const struct page *page)
             }
             return;                         /* begun twice: the first is what was below */
         }
-    if (what)
+    if (what) {                             /* nothing was kept: draw it again */
+        wind_refresh(area[0], area[1], area[2], area[3]);
         return;
+    }
     for (u16 i = 0; i < 4; i++)
         if (!kept[i].page) {
             if (below_save(&kept[i].below, area, 0, 0, 1)) {
@@ -674,6 +728,7 @@ static short ask(short standard, const char *text, int memory)
     pointer_borrow(room);
     buttons_out = buttons_in;               /* earlier clicks are no answer */
     seen = buttons;
+    clicker = 0;
     mouse_up();
     below_save(&below, area, screen_room, SCREEN_ROOM, memory);
     aes_hide();

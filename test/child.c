@@ -148,6 +148,21 @@ long main(const struct page *page)
         aes(51);
         to->block = aes_out[0];
         return 13;
+    case 'y':                               /* end with two windows open */
+        aes(10);
+        for (short i = 0; i < 2; i++) {
+            short handle;
+
+            aes_in[0] = 0xFEF;
+            aes_set(1, 0, 20, 320, 180, 0);
+            aes_in[0] = handle = aes(100);
+            aes_set(1, 30 + 60 * i, 40 + 30 * i, 150, 90, 0);
+            aes(101);
+            to->block = handle;
+        }
+        aes_in[0] = 1;
+        aes(107);
+        return 14;
     case 'v':                               /* leave a vector pointing here */
         Setexc(0x102, (long)read_sr);
         Setexc(0x101, (long)read_sr);

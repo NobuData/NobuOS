@@ -96,6 +96,7 @@ extern void test_objects(void);
 extern void test_resources(void);
 extern void test_menus(void);
 extern void test_asking(void);
+extern void test_frames(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

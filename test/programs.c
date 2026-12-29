@@ -5,6 +5,7 @@
  */
 #include "../src/boot.h"
 #include "trap.h"
+#include "room.h"
 #include "child.h"
 
 #define Bconstat(d) T_ww(13, 1, d)
@@ -100,7 +101,7 @@ static int workload(u32 most)
     return ok && Malloc(-1L) == (long)most;
 }
 
-extern u8 buffer[2048];                     /* of files.c; one test at a time */
+#define buffer (*(u8 (*)[3072])TEST_BUFFER)     /* as in files.c; one test at a time */
 
 /* Take small blocks until no more can be had; the list must survive. */
 static int run_out(u32 most)

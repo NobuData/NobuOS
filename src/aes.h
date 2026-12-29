@@ -30,6 +30,7 @@ extern short text_length(const char *s);
 /* Letters of the system font */
 extern void draw_letters(short x, short y, const char *s, short n, u16 pen, u16 how);
 extern void screen_copy(u16 *room, short x, short y, short w, short h, int back);
+extern void screen_move(short x, short y, short w, short h, short to_x, short to_y);
 extern void objc_offset(const struct object *tree, short number, short *x, short *y);
 extern void objc_draw(struct object *tree, short start, short depth);
 extern short objc_find(const struct object *tree, short start, short depth, short at_x, short at_y);
@@ -53,6 +54,12 @@ struct process {
 extern short number_of(const struct process *p);
 extern struct process *by_number(short n);
 extern int post(struct process *p, const short message[8]);
+extern int may_run(const struct process *p);
+extern struct process *front(void);
+extern void aes_yield(void);
+extern void aes_busy(void);
+extern struct process nobody;               /* takes the clicks that are for the AES itself */
+extern struct process *clicker;             /* whose click the button that is down belongs to; 0: anybody's */
 
 /* Written by the mouse interrupt; see aes_button in gem.s. */
 struct button_event {
@@ -75,7 +82,7 @@ extern void aes_rest(void);
 extern void menu_init(void);
 extern void menu_draw(struct object *tree);
 extern void menu_show(struct process *p, struct object *tree);
-extern void menu_watch(struct process *p, int wants_clicks);
+extern void menu_watch(struct process *p);
 extern int menu_owns(const struct process *p, short y);
 extern void menu_forget(short id);
 extern void menu_icheck(struct object *tree, short item, short on);
@@ -84,6 +91,27 @@ extern void menu_tnormal(struct object *tree, short title, short normal, int sho
 extern void menu_text(struct object *tree, short item, const char *text);
 extern short menu_click(short click, short set);
 extern short menu_register(short id, const char *name);
+
+/* windows.c */
+extern void wind_init(void);
+extern struct process *wind_holder(void);
+extern struct process *wind_front(void);
+extern struct process *wind_clicked(short x, short y);
+extern void wind_click(short x, short y);
+extern void wind_watch(struct process *p);
+extern int wind_message(struct process *p, short message[8]);
+extern void wind_forget(struct process *p, int all);
+extern int wind_refresh(short x, short y, short w, short h);
+extern short wind_create(struct process *p, u16 kind, const short full[4]);
+extern short wind_open(struct process *p, short handle, const short at[4]);
+extern short wind_close(struct process *p, short handle);
+extern short wind_delete(struct process *p, short handle);
+extern short wind_get(short handle, short field, short out[4]);
+extern short wind_set(struct process *p, short handle, short field, const short in[4]);
+extern short wind_find(short x, short y);
+extern short wind_update(struct process *p, u16 what);
+extern short wind_calc(short what, u16 kind, const short in[4], short out[4]);
+extern void wind_new(struct process *p);
 
 /* aes.c: waiting */
 enum { KEY = 1, BUTTON = 2, MOUSE1 = 4, MOUSE2 = 8, MESSAGE = 0x10, TIMER = 0x20 };
@@ -129,6 +157,8 @@ extern void mouse_up(void);
 extern int second_click(void);
 extern short graf_watchbox(struct object *tree, short number, u16 in, u16 out);
 extern short graf_slidebox(const struct object *tree, short parent, short number, short vertical);
+extern void graf_rubberbox(short x, short y, short least_w, short least_h, short *w, short *h);
+extern void graf_dragbox(short w, short h, short *x, short *y, const short bound[4]);
 extern short form_keybd(struct object *tree, short field, u16 key, short *next, u16 *letter);
 extern short form_button(struct object *tree, short number, short clicks, short *next);
 extern short form_do(struct object *tree, short field);
