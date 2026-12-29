@@ -19,7 +19,7 @@
 #include "../programs/objects.h"
 #include "aes.h"
 
-enum { MN_SELECTED = 10, AC_OPEN = 40 };
+enum { MN_SELECTED = 10, AC_OPEN = 40, AC_CLOSE = 41 };
 enum { NAMES = 16, SHADOW = 2 };
 
 /* Where the mouse is, x in the upper word: both at the same moment */
@@ -489,6 +489,27 @@ void menu_forget(short id)
     for (short i = 0; i < NAMES; i++)
         if (names[i].id == id)
             names[i].text = 0;
+}
+
+/* void menu_closing(void): the program has ended.  Whoever has a name here is told, once for
+   each, with the number of the name. */
+void menu_closing(void)
+{
+    for (short i = 0; i < NAMES; i++) {
+        short message[8] = { AC_CLOSE, names[i].id, 0, i, i, 0, 0, 0 };
+
+        if (names[i].text && by_number(names[i].id))
+            post(by_number(names[i].id), message);
+    }
+}
+
+/* const char *menu_name(...): what a program has registered, behind place `after`; 0 for none */
+const char *menu_name(short id, short after)
+{
+    while (++after < NAMES)
+        if (names[after].text && names[after].id == id)
+            return names[after].text;
+    return 0;
 }
 
 /* short menu_register(...): a name in the first menu.  -> its number, -1 if it is full */

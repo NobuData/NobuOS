@@ -1,6 +1,6 @@
 # The AES and the desktop
 
-This is the plan. Steps 1 to 5 below exist, and [CALLS.md](CALLS.md) describes them; the
+This is the plan. Steps 1 to 6 below exist, and [CALLS.md](CALLS.md) describes them; the
 rest does not yet. The pictures are mockups, drawn
 by `tools/mockup.py` with the pixels, fonts and colors an STE has.
 

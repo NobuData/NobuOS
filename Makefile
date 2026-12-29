@@ -31,7 +31,7 @@ AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o blit.o vdi.o line.o mouse.o gem.o traps.o irq.o \
           keyboard.o console.o bconio.o memory.o process.o files.o cache.o hard.o floppy.o clock.o programs.o \
           aes.o objects.o resources.o menu.o forms.o selector.o windows.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o beside-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf $(if $(TESTS),$(B)/test.st)
@@ -106,6 +106,9 @@ $(B)/asking-test.o: test/asking.c programs/objects.h programs/aes.h test/script.
 $(B)/frames-test.o: test/frames.c test/draw.h test/child.h programs/objects.h programs/vdi.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(B)/beside-test.o: test/beside.c test/child.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(B)/events-test.o: test/events.c test/script.h programs/aes.h programs/page.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -113,8 +116,8 @@ $(B)/files-test.o: test/files.c test/child.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # The disk the file tests read
-$(B)/test.st: tools/testdisk.py tools/mkrsc.py tools/icons.txt tools/mkdisk.py tools/mkhard.py $(B)/child.prg
-	python3 tools/testdisk.py $@ $(B)/child.prg
+$(B)/test.st: tools/testdisk.py tools/mkrsc.py tools/icons.txt tools/mkdisk.py tools/mkhard.py $(B)/child.prg $(B)/guest.acc
+	python3 tools/testdisk.py $@ $(B)/child.prg $(B)/guest.acc
 	python3 tools/mkhard.py $@.h0 $@.h1
 
 $(B)/child.o: $(B)/child.prg | $(B)
@@ -136,6 +139,14 @@ $(B)/%.prg: %.c programs/start.s programs/vdi.h programs/aes.h programs/objects.
 	@! grep -nE $(ODD) $(B)/$*-prg.s || { echo "$<: word access at an odd address"; exit 1; }
 	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*-prg.s -o $(B)/$*-prg.o
 	python3 tools/mkprg.py $(CROSS) $@ $(B)/start-prg.o $(B)/$*-prg.o
+
+# A desk accessory: only its start is another one
+$(B)/%.acc: %.c programs/accstart.s programs/vdi.h programs/aes.h programs/objects.h programs/page.h test/trap.h tools/mkprg.py | $(B)
+	$(CC) $(AFLAGS) -c programs/accstart.s -o $(B)/start-acc.o
+	$(CC) $(filter-out -flto,$(CFLAGS)) -fno-reorder-functions -S $< -o $(B)/$*-acc.s
+	@! grep -nE $(ODD) $(B)/$*-acc.s || { echo "$<: word access at an odd address"; exit 1; }
+	$(CROSS)as -m68000 --register-prefix-optional $(B)/$*-acc.s -o $(B)/$*-acc.o
+	python3 tools/mkprg.py $(CROSS) $@ $(B)/start-acc.o $(B)/$*-acc.o
 
 build/tables.inc: tools/mktables.py tools/mouse.txt tools/logo.txt tools/alerts.txt tools/font6x6.txt tools/font8x8.txt tools/font8x16.txt
 	python3 $<

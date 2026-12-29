@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The NobuOS Authors
-"""Put the page together:  mkpage.py OUT ROM.img DISK.st HATARI.js HATARI.wasm COMMIT
+"""Put the page together:  mkpage.py OUT ROM.img DISK.st HARD.img HATARI.js HATARI.wasm COMMIT
 
 OUT is a folder for a web server, or a name that ends in .html for one page with everything
 inside, which works without a server.
@@ -9,10 +9,10 @@ inside, which works without a server.
 import base64, gzip, hashlib, pathlib, sys
 
 
-def main(out, rom, disk, js, wasm, commit):
+def main(out, rom, disk, hard, js, wasm, commit):
     out = pathlib.Path(out)
     data = {name: gzip.compress(pathlib.Path(f).read_bytes(), 9, mtime=0)
-            for name, f in dict(rom=rom, disk=disk, js=js, wasm=wasm).items()}
+            for name, f in dict(rom=rom, disk=disk, hard=hard, js=js, wasm=wasm).items()}
     page = (pathlib.Path(__file__).resolve().parent / "index.html").read_text()
     inside = ""
     if out.suffix == ".html":

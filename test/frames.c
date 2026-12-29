@@ -882,9 +882,9 @@ static long start_second(void)
     for (u16 i = 0; i < sizeof second; i++)
         p[i] = 0;
     second.low = (char *)&second;
-    second.high = (char *)(second_stack + 768);
+    second.high = (char *)(second_stack + AES_ROOM / 4 + 256);
     second.text = (char *)guest;
-    aes_start(&second, second_stack + 512);
+    aes_start(&second, (u8 *)second_stack);
     return 0;
 }
 static long end_second(void)
@@ -904,7 +904,7 @@ static int two_programs(void)
     /* one that ends while it has the screen for itself: the next in its place has not */
     ok = run_child('y', 0, "A:\\CHILD.PRG") == 14;
     aes(10);
-    second_stack = (u32 *)Malloc(3072L);
+    second_stack = (u32 *)Malloc(AES_ROOM + 1024L);
     Supexec(start_second);
     pump(60);
     ok &= guest_handle > 0 && get(0, 10, &s) && s.x == guest_handle && s.y != aes_global[2] && guest_redraws == 1;

@@ -27,7 +27,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-14-m68k-linux-gnu emscripten cmake
+          sudo apt-get install -y --no-install-recommends gcc-14-m68k-linux-gnu emscripten cmake dosfstools mtools
       - name: Keep the emulator between runs
         uses: actions/cache@v6
         with:

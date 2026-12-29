@@ -278,7 +278,7 @@ static void echo(void)
 }
 
 static struct page second;
-static u32 *second_stack, *second_user;     /* 2 KB and 1 KB */
+static u32 *second_stack, *second_user;     /* AES_ROOM and 1 KB */
 static short second_id;
 
 static long start_second(void)
@@ -292,7 +292,7 @@ static long start_second(void)
     second.text = (char *)echo;
     for (u16 i = 0; i < 4; i++)
         second.more[0x30 + i] = "ECHO"[i];
-    second_id = aes_start(&second, second_stack + 512);
+    second_id = aes_start(&second, (u8 *)second_stack);
     return 0;
 }
 static long end_second(void)
@@ -307,8 +307,8 @@ static int two_programs(void)
     long turns;
     int ok;
 
-    second_stack = (u32 *)Malloc(3072L);
-    second_user = second_stack + 512;
+    second_stack = (u32 *)Malloc(AES_ROOM + 1024L);
+    second_user = second_stack + AES_ROOM / 4;
     Supexec(start_second);
     aes_from[0] = (void *)"ECHO";
     ok = second_id >= 0 && second_id != me && aes(13) == second_id;

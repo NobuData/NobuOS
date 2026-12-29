@@ -10,7 +10,7 @@
         .include "src/hw.inc"
         .text
         .globl  process_init,pexec,pterm0,pterm,ptermres,load_image,control_c
-        .globl  run,root_page
+        .globl  run,root_page,accessory_page
 
         | Base page, as documented
         .equ    P_LOWTPA,   0x00
@@ -191,7 +191,10 @@ finish: lea     root_page,a0
         bsr     mem_release
         move.l  a3,d0
         bsr     vdi_release
-        move.l  P_PARENT(a3),run
+        move.l  P_PARENT(a3),d0
+        bne     1f
+        jmp     aes_leave                   | an accessory: nobody waits for its result
+1:      move.l  d0,run
         move.l  P_SAVED(a3),sp
         moveq   #0,d0
         move.w  d3,d0
@@ -207,6 +210,22 @@ finish: lea     root_page,a0
 control_c:
         moveq   #EINVFN,d0
         bra     finish
+
+| void accessory_page(struct page *page, void *room)
+| Make a page that Pexec has loaded that of an accessory: without a parent, and the owner of
+| its memory, its environment and `room`.
+accessory_page:
+        move.l  4(sp),a0
+        move.l  P_ENV(a0),d0
+        clr.l   P_PARENT(a0)
+        move.l  a0,d1
+        bsr     mem_give
+        move.l  4(sp),d0
+        move.l  d0,d1
+        bsr     mem_give
+        move.l  8(sp),d0
+        move.l  4(sp),d1
+        bra     mem_give
 
 | ------------------------------------------------------------- base page ---
 | d0 = command line or 0, d1 = environment or 0 -> d0 = base page or an error

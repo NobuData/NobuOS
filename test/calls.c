@@ -360,6 +360,7 @@ static void test_all(void)
     test_menus();
     test_asking();
     test_frames();
+    test_beside();
     test_files();
 #endif
 }

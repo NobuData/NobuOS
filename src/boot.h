@@ -41,7 +41,10 @@ extern void aes_init(void);
 extern void aes_call(const struct aes_block *b);
 extern void aes_yield(void);
 extern void aes_end(const struct page *page);
-extern short aes_start(const struct page *page, u32 *top);
+enum { AES_ROOM = 4096 };           /* what an accessory needs besides its own memory */
+extern short aes_start(const struct page *page, u8 *room);
+extern void aes_turn(void);
+extern const char *aes_named(short number, short after);
 extern void note_call(int call);
 extern void floppy_vectors(void);
 extern void floppy_init(void);
@@ -83,6 +86,8 @@ extern void clear_line(u16 y);
 extern void system_init(void);
 extern void set_palette(void);
 extern void shell(void);
+extern long accessory(const char *path);
+extern void accessory_page(struct page *page, void *room);
 extern void crash_screen(int vector);
 extern void run_tests(void);
 extern void test_blitter(void);
@@ -97,6 +102,7 @@ extern void test_resources(void);
 extern void test_menus(void);
 extern void test_asking(void);
 extern void test_frames(void);
+extern void test_beside(void);
 extern void check(const char *name, int ok);
 
 /* ------------------------------------------------ register-call wrappers --- */

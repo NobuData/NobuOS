@@ -10,6 +10,10 @@ The workflow in `.github/workflows/web.yml` builds the page for every pull reque
 publishes it to GitHub Pages when something is merged into `main`. For that, "Source" under
 Settings, Pages has to be "GitHub Actions".
 
+The emulated machine starts from a hard disk of 16 MB with an AUTO program, an accessory and
+all demo programs. `build.sh` makes it; nothing of it is in the repository. Visitors can
+turn it off, or use disk images of their own: floppies (`.st`) and ACSI hard disks (`.img`).
+
 | File | Contents |
 |---|---|
 | `index.html` | the page |

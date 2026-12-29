@@ -33,7 +33,8 @@
     <div><h1>NobuOS</h1><p>A from-scratch OS for the Atari STE</p></div>
     <div class="tools">
       <button id="color">Color</button><button id="mono">Monochrome</button>
-      <label class="file">Use a disk image<input id="disk" type="file" accept=".st"></label>
+      <button id="hard">Hard disk</button>
+      <label class="file">Use a disk image<input id="disk" type="file" accept=".st,.img"></label>
       <button id="full">Full screen</button>
     </div>
   </header>
@@ -41,7 +42,9 @@
   <p id="status" role="status">This is the real ROM image, in an emulated STE with 4 MB.</p>
   <dl>
     <dt>Mouse</dt><dd>Click the screen to use the mouse in it. Esc gives it back.</dd>
-    <dt>Programs</dt><dd>After the RAM test, press the letter of a program. Any key skips the test.</dd>
+    <dt>Programs</dt><dd>After the RAM test, press the letter of a program. Any key skips the test. Accessories are in the N menu.</dd>
+    <dt>Disks</dt><dd>Drive C is a hard disk, drive A a floppy; Tab goes from one to the other. You can use your own: floppies as .st,
+      ACSI hard disks as .img. A hard disk has to be chosen before turning it on. Your files stay in this browser.</dd>
     <dt>Changes</dt><dd>Nothing is saved: closing the page is like pulling the plug.</dd>
   </dl>
   <footer>NobuOS: <a href="https://github.com/NobuData/NobuOS">github.com/NobuData/NobuOS</a>, Apache 2.0.
@@ -52,7 +55,7 @@
 @INSIDE@<script>
 var version = "@VERSION@";
 var $ = function (id) { return document.getElementById(id); };
-var mono = /mono/.test(location.hash), running = false, ownDisk = null;
+var mono = /mono/.test(location.hash), running = false, started = false, hard = true, ownDisk = null, ownHard = null;
 var say = function (t) { $('status').textContent = t; };
 // Everything is compressed.  It is either in the page, as base64, or in a file beside it.
 function load(name) {
@@ -74,12 +77,25 @@ $('color').setAttribute('aria-pressed', !mono); $('mono').setAttribute('aria-pre
 function monitor(m) { if (m !== mono) { location.hash = m ? 'mono' : ''; location.reload(); } }
 $('color').onclick = function () { monitor(false); };
 $('mono').onclick = function () { monitor(true); };
+function useHard(on) { hard = on; $('hard').setAttribute('aria-pressed', on); }
+useHard(true);
+$('hard').onclick = function () {
+  if (started) { say('A hard disk is there from the start or not at all. Reload the page to change that.'); return; }
+  useHard(!hard); say(hard ? 'It starts from the hard disk, drive C.' : 'It starts from the floppy, drive A.');
+};
 $('full').onclick = function () { $('screen').requestFullscreen(); $('canvas').focus(); };
 $('disk').onchange = function (e) {
   var f = e.target.files[0]; if (!f) return;
+  e.target.value = '';
+  if (/\.img$/i.test(f.name)) {
+    if (started) { say('A hard disk has to be chosen before turning it on. Reload the page, and choose ' + f.name + ' first.'); return; }
+    f.arrayBuffer().then(function (b) { ownHard = new Uint8Array(b); useHard(true); say(f.name + ' is the hard disk.'); })
+      .catch(function () { say(f.name + ' is too large for this browser.'); });
+    return;
+  }
   f.arrayBuffer().then(function (b) {
     ownDisk = new Uint8Array(b);
-    if (!running) { say(f.name + ' is in drive A.'); return; }
+    if (!running) { if (!started) useHard(false); say(f.name + ' is in drive A, and it starts from there.'); return; }
     FS.writeFile('/own.st', ownDisk);
     Module.ccall('Floppy_SetDiskFileName', 'string', ['number', 'string', 'string'], [0, '/own.st', null]);
     Module.ccall('Floppy_InsertDiskIntoDrive', 'boolean', ['number'], [0]);
@@ -87,10 +103,10 @@ $('disk').onchange = function (e) {
   });
 };
 $('start').onclick = function () {
-  $('start').remove(); say('Starting\u2026');
-  Promise.all(['wasm', 'rom', 'disk', 'js'].map(load)).then(function (d) {
+  $('start').remove(); started = true; say('Starting\u2026');
+  Promise.all(['wasm', 'rom', 'disk', 'js'].concat(hard && !ownHard ? 'hard' : []).map(load)).then(function (d) {
     window.nobuMonitor = mono ? 'mono' : 'rgb';
-    window.nobuFiles = { rom: d[1], disk: ownDisk || d[2] };
+    window.nobuFiles = { rom: d[1], disk: ownDisk || d[2], hard: hard ? ownHard || d[4] : null };
     window.Module = { canvas: $('canvas'), wasmBinary: d[0], print: console.log, printErr: console.log,
       onRuntimeInitialized: function () { running = true; say('Click the screen to use the mouse in it. Esc gives it back.'); $('canvas').focus(); },
       onAbort: function (e) { say('The emulator has stopped: ' + e); } };

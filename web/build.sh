@@ -7,7 +7,7 @@
 #   build/web/nobuos.html   the same in one file, which can be opened without a server
 #
 # Needs what the ROM needs, and git, cmake and emscripten.  On Ubuntu 24.04:
-#   sudo apt install gcc-14-m68k-linux-gnu emscripten cmake
+#   sudo apt install gcc-14-m68k-linux-gnu emscripten cmake dosfstools mtools
 set -eu
 HATARI=7deb4ff4c41bfafcf0cd5f0da0281d5e10269ef1
 
@@ -20,10 +20,23 @@ mkdir -p "$work"
 programs="panes dialogs menus show watch notes bench"
 files=""
 for p in $programs; do files="$files build/$p.prg"; done
-files="$files build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
+files="$files build/clock.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
 make build/nobuos.img
-make $files
-python3 tools/mkdisk.py "$work/disk.st" $files
+make $files build/memory.prg
+python3 tools/mkdisk.py "$work/disk.st" $files AUTO/=build/memory.prg
+
+# A hard disk with the same and more: a PC partition table, and one partition of 16 MB
+rm -rf "$work/hard" "$work/hard.img"
+mkdir -p "$work/hard/AUTO"
+cp build/memory.prg "$work/hard/AUTO/MEMORY.PRG"
+for f in $files; do cp "$f" "$work/hard/$(basename "$f" | tr a-z A-Z)"; done
+sed 's/$/\r/' LICENSE > "$work/hard/LICENSE.TXT"
+truncate -s 17M "$work/hard.img"
+# type 6, from sector 2048 on, 32768 sectors
+printf '\000\000\000\000\006\000\000\000\000\010\000\000\000\200\000\000' | dd of="$work/hard.img" bs=1 seek=446 conv=notrunc status=none
+printf '\125\252' | dd of="$work/hard.img" bs=1 seek=510 conv=notrunc status=none
+PATH=$PATH:/usr/sbin mkdosfs -F 16 -s 2 -r 512 -h 2048 -n NOBUOS --offset 2048 "$work/hard.img" 16384 > /dev/null
+MTOOLS_SKIP_CHECK=1 mcopy -s -i "$work/hard.img@@1M" "$work/hard/"* ::
 
 # The emulator takes two minutes, so it is only built when something about it changes.
 key="$HATARI $(cat web/hatari.patch web/hatari.js web/build.sh | sha256sum | cut -d' ' -f1)"
@@ -50,6 +63,6 @@ if [ "$(cat "$emulator/built" 2>/dev/null || true)" != "$key" ]; then
 fi
 
 for out in "$work/site" "$work/nobuos.html"; do
-    python3 web/mkpage.py "$out" build/nobuos.img "$work/disk.st" "$emulator/hatari.js" "$emulator/hatari.wasm" "$HATARI"
+    python3 web/mkpage.py "$out" build/nobuos.img "$work/disk.st" "$work/hard.img" "$emulator/hatari.js" "$emulator/hatari.wasm" "$HATARI"
 done
 ls -l "$work/site" "$work/nobuos.html"

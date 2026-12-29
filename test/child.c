@@ -13,6 +13,7 @@ static const char *const words[] = { "relocated", "pointers" };     /* need fixi
 static long nothing[400];
 static struct answer *to;
 
+
 static long quit_inside(void)
 {
     Pterm(31);
@@ -67,6 +68,11 @@ long main(const struct page *page)
         short *screen = (short *)Logbase();
 
         aes(10);
+        aes_in[0] = aes_global[2];              /* a whole pipe to itself, and back */
+        aes_in[1] = 256;
+        aes_from[0] = nothing;
+        aes(12);
+        aes(11);
         aes_in[0] = -1;
         to->block = aes(30) == -1;
         graf_mouse(256);

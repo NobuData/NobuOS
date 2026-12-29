@@ -15,7 +15,7 @@
 #include "../programs/objects.h"
 #include "aes.h"
 
-enum { PROCESSES = 8, PIPE = 256 };
+enum { PROCESSES = 24, PIPE = 256, NESTED = 4 };
 
 extern const struct page *run;              /* the program GEMDOS works for */
 extern const short pointers[8][37];
@@ -24,6 +24,7 @@ extern void aes_switch(struct process *from, struct process *to);
 extern u32 aes_first_stack(u32 *top, const struct page *page);
 
 static struct process processes[PROCESSES], *now;
+static u8 pipes[NESTED][PIPE];              /* for programs; accessories bring their own */
 static u16 station;                         /* the AES's own workstation */
 u16 seen;
 struct process *clicker;
@@ -130,12 +131,21 @@ static struct process *owner_of(short x, short y)
     return p ? p : f;
 }
 
-static struct process *enter(const struct page *page, u16 accessory)
+/* `pipe`: its memory for messages, or 0 for a program, which is no accessory */
+static struct process *enter(const struct page *page, u8 *pipe)
 {
     struct process *p = process_of(0);
+    u16 accessory = pipe != 0;
 
-    if (!p)
+    for (u16 i = 0; i < NESTED && !pipe; i++) {
+        pipe = pipes[i];
+        for (struct process *q = processes; q < processes + PROCESSES; q++)
+            if (q->page && q->pipe == pipe)
+                pipe = 0;
+    }
+    if (!p || !pipe)
         return 0;
+    p->pipe = pipe;
     p->page = page;
     p->accessory = accessory;
     p->menu = 0;
@@ -154,16 +164,67 @@ static void to_front(void)
     aes_show(0);
 }
 
-/* Start a loaded program beside the one that runs now; it gets its first turn when that
-   one waits.  `top` is the end of at least 2 KB for its supervisor stack.  -> its number */
-short aes_start(const struct page *page, u32 *top)
+/* short aes_start(...): start a loaded program beside the others; it gets its first turn when
+   the one that runs now waits.  `room` is for its messages and its supervisor stack, AES_ROOM
+   bytes.  -> its number, or -1 */
+short aes_start(const struct page *page, u8 *room)
 {
-    struct process *p = enter(page, 1);
+    struct process *p = enter(page, room);
 
     if (!p)
         return -1;
-    p->stack = aes_first_stack(top, page);
+    p->stack = aes_first_stack((u32 *)(room + AES_ROOM), page);
     return number_of(p);
+}
+
+/* The workstation the AES draws with.  It belongs to the ROM. */
+static void need_station(void)
+{
+    extern struct page root_page;
+    const struct page *user = run;
+
+    if (station)
+        return;
+    run = &root_page;
+    station = open_station();
+    run = user;
+}
+
+/* void aes_turn(void): while no program runs, let every accessory go on until it waits. */
+void aes_turn(void)
+{
+    struct process *p;
+
+    if (front() && !front()->accessory)
+        return;
+    need_station();
+    p = enter(run, 0);
+    if (!p)
+        return;
+    now = p;
+    aes_yield();
+    p->page = 0;
+    now = 0;
+}
+
+/* void aes_leave(void): an accessory has ended, and its memory is gone.  The next one goes
+   on, on its own stack; there is always one, or this one would not have had a turn. */
+void aes_leave(void)
+{
+    static struct process gone;
+
+    for (struct process *p = processes; p < processes + PROCESSES; p++)
+        if (p->page && may_run(p)) {
+            now = p;
+            aes_switch(&gone, p);
+        }
+}
+
+/* const char *aes_named(...): the names that a program has in the first menu: the first one
+   behind place `after`, or 0 */
+const char *aes_named(short number, short after)
+{
+    return menu_name(number, after);
 }
 
 /* A program ends, or has called appl_exit. */
@@ -194,6 +255,13 @@ void aes_end(const struct page *page)
         }
     }
     wind_forget(p, !p->accessory && front() && !front()->accessory);
+    if (p->accessory || (front() && !front()->accessory))
+        return;
+    /* the last program is gone: accessories close, and wait for the next one */
+    for (struct process *q = processes; q < processes + PROCESSES; q++)
+        if (q->page)
+            wind_forget(q, 0);
+    menu_closing();
 }
 
 /* void aes_busy(void): something is about to happen: do not stop the processor now. */
@@ -234,14 +302,7 @@ static short appl_init(short *global)
     struct process *p = process_of(run);
 
     if (!p) {
-        if (!station) {
-            const struct page *user = run;
-            extern struct page root_page;
-
-            run = &root_page;               /* it belongs to the ROM */
-            station = open_station();
-            run = user;
-        }
+        need_station();
         p = enter(run, 0);
         if (!p)
             return -1;
@@ -640,8 +701,13 @@ void aes_call(const struct aes_block *b)
     case 13:
         out[0] = appl_find(b->from[0]);
         break;
-    case 19:
-        aes_end(run);
+    case 19:                                /* appl_exit */
+        if (now->accessory) {               /* it stays, but nobody sees it any more */
+            menu_forget(number_of(now));
+            wind_forget(now, 0);
+        } else {
+            aes_end(run);
+        }
         out[0] = 1;
         break;
     case 20:                                /* evnt_keybd */

@@ -314,7 +314,7 @@ static void report(void)
     }
     text(COL(1), STATUS_Y, C_TEXT, v_warm ? "RAM kept, warm start" :
          skip ? "RAM not fully tested, skipped" : "RAM OK");
-    text(COL(1), DETAIL_Y, C_DIM, "Nothing to boot yet.");
+    text(COL(1), DETAIL_Y, C_DIM, "Starting from the disk.");
 }
 
 /* Entered from boot.s with a stack and zeroed variables. */
