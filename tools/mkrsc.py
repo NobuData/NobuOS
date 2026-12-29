@@ -240,10 +240,18 @@ def dialogs():
     return r, number
 
 
+def panes():
+    """What programs/panes.c loads"""
+    r = Resource()
+    return r, r.menu([("Desk", ["About windows..."]),
+                      ("Window", ["New text", "New drawing", "Close", None, "Quit"])])
+
+
 if __name__ == "__main__":
     out = pathlib.Path(sys.argv[1])
-    if out.stem in ("menus", "dialogs"):
-        r, number = menus() if out.stem == "menus" else dialogs()
+    makers = {"menus": menus, "dialogs": dialogs, "panes": panes}
+    if out.stem in makers:
+        r, number = makers[out.stem]()
         for name, n in number.items():
             print(f"{n:3} {name}")
     else:

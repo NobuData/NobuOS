@@ -11,6 +11,7 @@
 
 #ifndef PROGRAM
 #include "../src/boot.h"
+#include "draw.h"
 #else
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -18,7 +19,7 @@ typedef unsigned long u32;
 #endif
 
 /* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[3072]; };
+struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[2560]; };
 struct log test_log;
 
 /* Medium resolution gets the same tests, marked in the log. */
@@ -42,7 +43,7 @@ void check(const char *name, int ok)
     put("\r\n");
     test_log.text[test_log.length] = 0;
     Cconws(test_log.text + from);
-    if (ok && from > 2048)
+    if (ok && from > 1536)
         test_log.length = from;
     if (ok)
         test_log.passed++;
@@ -358,6 +359,7 @@ static void test_all(void)
     test_resources();
     test_menus();
     test_asking();
+    test_frames();
     test_files();
 #endif
 }
@@ -400,8 +402,6 @@ void test_main(void)
 /* The ROM's test run: drawing first, then the system calls in user mode. */
 void run_tests(void)
 {
-    static u32 stack[512];
-
     set_palette();
     console_init();
     floppy_init();
@@ -410,7 +410,7 @@ void run_tests(void)
     test_vdi();
     test_objects();
     __asm__ volatile("move.l %0,usp\n\tmove.l %1,a0\n\tmove.w #0x0300,sr\n\tjsr (a0)"
-                     : : "a"(&stack[512]), "g"(test_main) : "d0", CLOBBER);
+                     : : "a"(TEST_STACK), "g"(test_main) : "d0", CLOBBER);
     for (;;)
         ;
 }

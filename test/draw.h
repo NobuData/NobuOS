@@ -8,6 +8,8 @@
 #define EXPECTED 0x28000UL
 #define NOISE    0x30000UL
 
+#include "room.h"
+
 extern const u16 screen_w[], screen_h[], screen_line[];     /* by resolution */
 extern u16 rnd(void);
 extern u16 below(u16 n);                /* 0 to n-1 */

@@ -30,8 +30,8 @@ AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 # Files that call each other stand together: short branches reach 32 KB.
 OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o blit.o vdi.o line.o mouse.o gem.o traps.o irq.o \
           keyboard.o console.o bconio.o memory.o process.o files.o cache.o hard.o floppy.o clock.o programs.o \
-          aes.o objects.o resources.o menu.o forms.o selector.o \
-          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
+          aes.o objects.o resources.o menu.o forms.o selector.o windows.o \
+          ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
           $(if $(PAGE),page.o cputext.o) $(if $(LIST),list.o))
 
 $(B)/nobuos.img: $(B)/nobuos.elf $(if $(TESTS),$(B)/test.st)
@@ -101,6 +101,9 @@ $(B)/menus-test.o: test/menus.c programs/objects.h programs/aes.h programs/page.
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/asking-test.o: test/asking.c programs/objects.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/frames-test.o: test/frames.c test/draw.h test/child.h programs/objects.h programs/vdi.h programs/aes.h test/script.h test/trap.h src/boot.h | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/events-test.o: test/events.c test/script.h programs/aes.h programs/page.h test/trap.h src/boot.h | $(B)

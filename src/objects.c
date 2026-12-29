@@ -163,6 +163,23 @@ void screen_copy(u16 *room, short x, short y, short w, short h, int back)
     draw(109, 4, 1);
 }
 
+/* void screen_move(...): a part of the screen goes to another place on it. */
+void screen_move(short x, short y, short w, short h, short to_x, short to_y)
+{
+    static struct raster screen;
+
+    set_clip(0, 0, 640, 400);
+    set_raster(7, &screen);
+    set_raster(9, &screen);
+    corners(x, y, x + w - 1, y + h - 1);
+    ptsin[4] = to_x;
+    ptsin[5] = to_y;
+    ptsin[6] = to_x + w - 1;
+    ptsin[7] = to_y + h - 1;
+    intin[0] = 3;
+    draw(109, 4, 1);
+}
+
 /* short text_length(...) */
 short text_length(const char *s)
 {

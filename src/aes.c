@@ -26,6 +26,7 @@ extern u32 aes_first_stack(u32 *top, const struct page *page);
 static struct process processes[PROCESSES], *now;
 static u16 station;                         /* the AES's own workstation */
 u16 seen;
+struct process *clicker;
 static u16 double_click;                    /* speed, 0 to 4 */
 static struct process *asked;               /* the one the AES asks something for */
 static u16 asks;                            /* how deep: a disk error in the file selector */
@@ -51,8 +52,10 @@ void aes_init(void)
     buttons_in = buttons_out = 0;
     asked = 0;
     asks = alone = 0;
+    clicker = 0;
     menu_init();
     forms_forget(0);
+    wind_init();
 }
 
 static struct process *process_of(const struct page *page)
@@ -79,8 +82,9 @@ struct process *by_number(short n)
     return n >= 0 && n < PROCESSES && processes[n].page ? &processes[n] : 0;
 }
 
-/* The one that gets keys and clicks: the last that is no accessory */
-static struct process *front(void)
+/* struct process *front(void): the program whose menu is seen, the last that is no accessory.
+   While something is asked it is the one that is asked for. */
+struct process *front(void)
 {
     struct process *found = 0;
 
@@ -90,6 +94,40 @@ static struct process *front(void)
         if (p->page && (!found || !p->accessory))
             found = p;
     return found;
+}
+
+/* int may_run(...): will it get a turn?  Not if it waits for a program that it has started. */
+int may_run(const struct process *p)
+{
+    return p->page && (p->accessory || p == front());
+}
+
+/* The one that gets the keys */
+static struct process *focus(void)
+{
+    struct process *p = asked;
+
+    if (!p)
+        p = wind_holder();
+    if (!p)
+        p = wind_front();
+    return p ? p : front();
+}
+
+/* Whose click is it, if the button goes down at this place?  `nobody` for the AES itself */
+static struct process *owner_of(short x, short y)
+{
+    struct process *p = asked, *f;
+
+    if (!p)
+        p = wind_holder();
+    if (p)
+        return p;
+    f = front();
+    if (f && menu_owns(f, y))
+        return &nobody;
+    p = wind_clicked(x, y);
+    return p ? p : f;
 }
 
 static struct process *enter(const struct page *page, u16 accessory)
@@ -110,6 +148,7 @@ static struct process *enter(const struct page *page, u16 accessory)
 static void to_front(void)
 {
     seen = buttons;
+    clicker = 0;
     buttons_out = buttons_in;
     aes_pointer(pointers[0]);
     aes_show(0);
@@ -143,6 +182,8 @@ void aes_end(const struct page *page)
     }
     if (p == now)
         now = 0;
+    if (p == clicker)
+        clicker = 0;
     if (!p->accessory) {
         if (front() && !front()->accessory) {
             to_front();
@@ -152,6 +193,13 @@ void aes_end(const struct page *page)
             aes_hide();
         }
     }
+    wind_forget(p, !p->accessory && front() && !front()->accessory);
+}
+
+/* void aes_busy(void): something is about to happen: do not stop the processor now. */
+void aes_busy(void)
+{
+    idle = -1;
 }
 
 /* Let the others go on.  Comes back when it is this program's turn again. */
@@ -174,7 +222,7 @@ void aes_yield(void)
         if (++next == processes + PROCESSES)
             next = processes;
         /* a program that waits for a program it has started cannot go on */
-    } while (!next->page || (next != p && !next->accessory && next != front()));
+    } while (next != p && !may_run(next));
     if (next != p) {
         now = next;
         aes_switch(p, next);
@@ -240,14 +288,16 @@ static int take(u8 *to, u16 n)
     return 1;
 }
 
+static void watch(int wants_clicks);
+
 static short appl_read(short id, u16 n, u8 *to)
 {
     if (by_number(id) != now || n > PIPE)
         return 0;
     while (!take(to, n)) {
-        if (now == front())
-            if (!asks)
-                menu_watch(now, 0);
+        if (n == 16 && !now->waiting && wind_message(now, (short *)to))
+            return 1;
+        watch(0);
         aes_yield();
     }
     return 1;
@@ -341,6 +391,8 @@ static int button_ready(struct wait *w)
     u16 at = buttons_out, end = buttons_in, state = seen, count = 0, keep = at;
     u32 limit = 0;
 
+    if (seen ? clicker && clicker != now : now != focus() && at == end)
+        return 0;
 #define FITS(s) ((((s) & w->mask) == target) != (other != 0))
     w->x = mouse_x[0];
     w->y = mouse_x[1];
@@ -356,8 +408,8 @@ static int button_ready(struct wait *w)
 
         if (count && e->time >= limit)
             break;
-        /* it may have come since menu_watch looked, or behind other clicks */
-        if (e->state && !state && !asks && menu_owns(now, e->y)) {
+        /* it may have come since watch looked, or behind other clicks */
+        if (e->state && !state && owner_of(e->x, e->y) != now) {
             end = at;
             break;
         }
@@ -374,8 +426,11 @@ static int button_ready(struct wait *w)
             goto done;
     }
     if (!count) {
-        buttons_out = keep;                 /* nothing in it for anybody */
-        seen = state;
+        if (buttons_out != keep) {          /* nothing in it for anybody */
+            buttons_out = keep;
+            seen = state;
+            clicker = now;
+        }
         return 0;
     }
     if (at == end && clock_now_200() < limit)
@@ -383,6 +438,7 @@ static int button_ready(struct wait *w)
 done:
     buttons_out = keep;
     seen = state;
+    clicker = now;
     w->clicked = count;
     w->state_then = state;
     return 1;
@@ -419,27 +475,70 @@ int ask_alone(int on)
     return 1;
 }
 
+/* A program waits: does the mouse want something from the AES in the meantime?  */
+static void watch(int wants_clicks)
+{
+    if (asks || wind_holder())
+        return;
+    if (!wants_clicks) {
+        /* its own clicks before one for somebody else: nobody will read them */
+        struct process *whose = seen ? clicker : 0;
+        u16 state = seen;
+
+        for (u16 at = buttons_out; at != buttons_in; at = NEXT(at)) {
+            const volatile struct button_event *e = EVENT_AT(at);
+
+            if (e->state && !state) {
+                whose = owner_of(e->x, e->y);
+                if (whose != now) {
+                    if (at != buttons_out) {
+                        buttons_out = at;
+                        seen = 0;
+                    }
+                    break;
+                }
+            } else if (whose && whose != now) {
+                break;
+            }
+            state = e->state;
+        }
+    }
+    if (now == front())
+        menu_watch(now);
+    if (!seen && buttons_out != buttons_in) {
+        const volatile struct button_event *e = EVENT_AT(buttons_out);
+        u16 state = e->state;
+        short x = e->x, y = e->y;
+
+        if (state && owner_of(x, y) == &nobody && !(front() && menu_owns(front(), y))) {
+            seen = state;
+            clicker = &nobody;
+            buttons_out = NEXT(buttons_out);
+            if (state & 1)
+                wind_click(x, y);
+        }
+    }
+    wind_watch(now);
+}
+
 /* u16 wait_for(...): wait until at least one of the things happens.  -> which ones did */
 u16 wait_for(struct wait *w)
 {
     for (;;) {
         u16 came = 0;
 
-        if (now == front()) {
-            if (!asks)
-                menu_watch(now, w->what & BUTTON);
-            if (w->what & KEY && key_waits()) {
-                w->key = key();
-                came |= KEY;
-            }
-            if (w->what & BUTTON && button_ready(w))
-                came |= BUTTON;
+        watch(w->what & BUTTON);
+        if (w->what & KEY && now == focus() && key_waits()) {
+            w->key = key();
+            came |= KEY;
         }
+        if (w->what & BUTTON && button_ready(w))
+            came |= BUTTON;
         if (w->what & MOUSE1 && area_ready(w, 0))
             came |= MOUSE1;
         if (w->what & MOUSE2 && area_ready(w, 1))
             came |= MOUSE2;
-        if (w->what & MESSAGE && take(w->message, 16))
+        if (w->what & MESSAGE && (take(w->message, 16) || (!now->waiting && wind_message(now, w->message))))
             came |= MESSAGE;
         if (w->what & TIMER && (long)(clock_now_200() - w->until) >= 0)
             came |= TIMER;
@@ -627,6 +726,18 @@ void aes_call(const struct aes_block *b)
         set_clip(0, 0, 640, 400);
         out[0] = form_button(b->from[0], in[0], in[1], &out[1]);
         break;
+    case 70:
+        set_clip(0, 0, 640, 400);
+        graf_rubberbox(in[0], in[1], in[2], in[3], &out[1], &out[2]);
+        out[0] = 1;
+        break;
+    case 71:                                /* graf_dragbox */
+        out[1] = in[2];
+        out[2] = in[3];
+        graf_dragbox(in[0], in[1], &out[1], &out[2], in + 4);
+        out[0] = 1;
+        break;
+    case 72:                                /* graf_movebox, too */
     case 73:                                /* graf_growbox, graf_shrinkbox: no boxes, no waiting */
     case 74:
         out[0] = 1;
@@ -714,6 +825,37 @@ void aes_call(const struct aes_block *b)
     case 47:                                /* objc_change */
         set_clip(in[2], in[3], in[4], in[5]);
         objc_change(b->from[0], in[0], in[6], in[7]);
+        out[0] = 1;
+        break;
+    case 100:
+        out[0] = wind_create(now, in[0], in + 1);
+        break;
+    case 101:
+        out[0] = wind_open(now, in[0], in + 1);
+        break;
+    case 102:
+        out[0] = wind_close(now, in[0]);
+        break;
+    case 103:
+        out[0] = wind_delete(now, in[0]);
+        break;
+    case 104:
+        out[0] = wind_get(in[0], in[1], out + 1);
+        break;
+    case 105:
+        out[0] = wind_set(now, in[0], in[1], in + 2);
+        break;
+    case 106:
+        out[0] = wind_find(in[0], in[1]);
+        break;
+    case 107:
+        out[0] = wind_update(now, in[0]);
+        break;
+    case 108:
+        out[0] = wind_calc(in[0], in[1], in + 2, out + 1);
+        break;
+    case 109:
+        wind_new(now);
         out[0] = 1;
         break;
     case 110:

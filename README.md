@@ -11,12 +11,12 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 16.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 122 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+**Status: milestone 17.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 135 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
 them, those in the AUTO folder first. The AES has begun: programs get events and
-messages, load resource files, draw objects, and have a menu bar, dialogs, alerts and a
-file selector, but there are no windows yet. See
+messages, load resource files, draw objects, and have a menu bar, dialogs, alerts, a
+file selector and windows. There is no desktop yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -71,7 +71,7 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the program built into the ROM, a benchmark, a notes program, one that shows events, one that shows objects, one with a menu, and one with dialogs |
+| `programs/` | the program built into the ROM, a benchmark, a notes program, one that shows events, one that shows objects, one with a menu, one with dialogs, and one with windows |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
@@ -81,6 +81,7 @@ screen turns a solid color:
 | `src/gem.s`, `src/aes.c` | AES: programs, messages and events |
 | `src/objects.c`, `src/resources.c`, `src/menu.c` | AES: objects, resource files, the menu bar |
 | `src/forms.c`, `src/selector.c` | AES: dialogs and alerts, the file selector |
+| `src/windows.c` | AES: windows |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |
 | `src/system.c` | system variables, cookie jar, screen placement |
@@ -159,6 +160,7 @@ every file. Everything is tested in low, medium and high resolution.
     make build/show.prg build/show.rsc            # a program that shows the objects
     make build/menus.prg build/menus.rsc          # one with a menu
     make build/dialogs.prg build/dialogs.rsc      # dialogs, alerts, the file selector
+    make build/panes.prg build/panes.rsc          # windows
 
     make tos-test                         # build/calltest.prg
 

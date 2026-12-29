@@ -7,6 +7,7 @@
  */
 #include "../src/boot.h"
 #include "trap.h"
+#include "draw.h"
 #include "child.h"
 #include "../programs/aes.h"
 
@@ -17,7 +18,7 @@ struct dta {
     char name[14];
 };
 
-u8 buffer[2048] __attribute__((aligned(4)));     /* the tests of programs use it too */
+#define buffer (*(u8 (*)[2048])TEST_BUFFER)     /* the tests of programs use it too */
 static struct dta dta;
 
 /* Byte i of a test file */

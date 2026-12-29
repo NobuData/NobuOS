@@ -140,7 +140,7 @@ a program hides the pointer before it draws where the pointer may be.
 ## AES
 
 Trap 2 with d0 = 200 and the parameter block in d1. The AES has events,
-objects, menus and dialogs, but no windows yet. Calls that are missing return 0.
+objects, menus, dialogs and windows. Calls that are missing return 0.
 
 | Number | Call | Notes |
 |---|---|---|
@@ -164,12 +164,20 @@ objects, menus and dialogs, but no windows yet. Calls that are missing return 0.
 | 52, 53 | form_alert, form_error | |
 | 54 | form_center | |
 | 55, 56 | form_keybd, form_button | |
+| 70, 71 | graf_rubberbox, graf_dragbox | |
+| 72 | graf_movebox | draws nothing |
 | 73, 74 | graf_growbox, graf_shrinkbox | draw nothing: they only took time |
 | 75, 76 | graf_watchbox, graf_slidebox | |
 | 77 | graf_handle | |
 | 78 | graf_mouse | eight shapes, drawn for NobuOS, or the program's own |
 | 79 | graf_mkstate | |
 | 90, 91 | fsel_input, fsel_exinput | 91 has a title |
+| 100 to 103 | wind_create, wind_open, wind_close, wind_delete | 16 windows |
+| 104, 105 | wind_get, wind_set | see below |
+| 106 | wind_find | |
+| 107 | wind_update | also with 0x100, which does not wait |
+| 108 | wind_calc | |
+| 109 | wind_new | |
 | 110, 111 | rsrc_load, rsrc_free | the memory belongs to the program |
 | 112, 113 | rsrc_gaddr, rsrc_saddr | |
 | 114 | rsrc_obfix | |
@@ -259,7 +267,8 @@ only for objects where it makes a difference (TOUCHEXIT); other buttons react at
 
 form_dial(0) keeps what is under the dialog, and form_dial(3) puts it back, so the program
 has nothing to redraw and gets no message to do so. The memory for it belongs to the
-program. If there is not enough, or more than four are open, nothing is kept.
+program. If there is not enough, or more than four are open, nothing is kept, and
+form_dial(3) draws the windows and the desktop again.
 
 ### Alerts
 
@@ -309,6 +318,72 @@ Time to open and close, on an 8 MHz STE in Hatari:
 |---|---|---|
 | alert, one picture, two lines, three answers | 50 ms | 32 ms |
 | file selector, 43 entries, disk in the cache | 160 ms | 130 ms |
+
+### Windows
+
+Windows move and change size with their contents. While the button is held, the program
+gets WM_MOVED or WM_SIZED again and again, the next one when it has worked off the last:
+its queue is empty, and nothing is left to redraw. The same goes for the sliders
+(WM_VSLID, WM_HSLID) and the arrows (WM_ARROWED), so programs scroll while the slider
+moves. Programs need nothing new for this; they do what they always did with these
+messages.
+
+- A window that only moves is copied by the Blitter. The program redraws only what was
+  covered or off the screen.
+- If the size changes and the upper left corner stays, so does what is inside, and only
+  new parts are redrawn. Otherwise all of it is.
+- A step begins when the screen has been shown down to the bottom of the window. The copy
+  has the time until the next picture, so half a window is hardly ever seen.
+- What a program has to redraw is kept with the window, as up to four rectangles, and
+  becomes WM_REDRAW when the program has read its other messages. It moves with the
+  window, is put together where rectangles touch, and cannot get lost.
+- Parts that were uncovered are not cleared first: the program draws every pixel, as in GEM.
+
+| Click | |
+|---|---|
+| inside the window at the top, on the desktop | goes to the program |
+| on another window | WM_TOPPED, and nothing else; on its title, it can be dragged at once |
+| on a frame | goes to nobody |
+| any, while the program has wind_update(BEG_MCTRL) | goes to the program |
+
+Keys go to the program whose window is at the top.
+
+| wind_get, wind_set | |
+|---|---|
+| 1 WF_KIND | set only before the window is open |
+| 2, 3 WF_NAME, WF_INFO | the text stays with the program |
+| 4 to 7 WF_WORKXYWH, WF_CURRXYWH, WF_PREVXYWH, WF_FULLXYWH | |
+| 8, 9, 15, 16 sliders and their sizes | size 1000: all is visible, the bar is empty |
+| 10, 25 WF_TOP, WF_BOTTOM | |
+| 11, 12 WF_FIRSTXYWH, WF_NEXTXYWH | |
+| 14 WF_NEWDESK | |
+| 17 WF_SCREEN | 12000 bytes; menus and alerts use them |
+| 20 WF_OWNER | |
+| 24 WF_BEVENT | clicks inside, without coming to the top |
+
+What a frame takes, in pixels. wind_calc knows it, and programs should ask:
+
+| | Low | Medium | High |
+|---|---|---|---|
+| title | 12 | 12 | 20 |
+| info line | 11 | 11 | 19 |
+| bar at the right, or the corner alone | 13 | 17 | 17 |
+| bar below | 13 | 13 | 17 |
+| other sides | 1 | 1 | 1 |
+
+Only the window at the top has a colored title, and the buttons in it. A bar that is too
+short for its arrows has none. The desktop is drawn when the first window opens. When a
+program ends, its windows go, and what they covered is drawn again.
+
+Time on an 8 MHz STE in Hatari, for a window of 200 x 112 with everything, over another:
+
+| | Low | Medium | High |
+|---|---|---|---|
+| move by 16 pixels to the side | 12 ms | 9 ms | 7 ms |
+| move by 3 pixels, and 2 down | 14 ms | 14 ms | 12 ms |
+| 8 pixels wider | 24 ms | 21 ms | 20 ms |
+| to the top | 21 ms | 18 ms | 17 ms |
+| move a slider | 4 ms | 4 ms | 3 ms |
 
 ### Resource files
 

@@ -1,6 +1,7 @@
 # The AES and the desktop
 
-This is a plan, not a description: none of it exists yet. The pictures are mockups, drawn
+This is the plan. Steps 1 to 5 below exist, and [CALLS.md](CALLS.md) describes them; the
+rest does not yet. The pictures are mockups, drawn
 by `tools/mockup.py` with the pixels, fonts and colors an STE has.
 
 The idea is a modern GEM. Programs for GEM keep working, because every call does what its

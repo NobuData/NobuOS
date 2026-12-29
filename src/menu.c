@@ -435,51 +435,32 @@ int menu_owns(const struct process *p, short y)
 }
 
 /* void menu_watch(...): does the mouse want a menu of the program in front, which waits? */
-void menu_watch(struct process *p, int wants_clicks)
+void menu_watch(struct process *p)
 {
     short title;
 
     if (!p->menu)
         return;
-    if (!wants_clicks) {
-        /* nobody will read the clicks before the one on the bar, if there is one */
-        u16 state = seen;
-
-        for (u16 at = buttons_out; at != buttons_in; at = NEXT(at)) {
-            const volatile struct button_event *e = EVENT_AT(at);
-
-            if (e->state && !state && menu_owns(p, e->y)) {
-                buttons_out = at;
-                seen = 0;
-                break;
-            }
-            state = e->state;
-        }
-    }
     if (buttons_out != buttons_in) {
         const volatile struct button_event *e = EVENT_AT(buttons_out);
 
-        if (e->state && !seen && menu_owns(p, e->y)) {
-            title = title_at(p->menu, e->x);
-            if (title >= 0) {
-                run_menu(p, title);
-                return;
-            }
-            while (*(volatile u16 *)&buttons)   /* a click on the bar means nothing */
-                aes_rest();
-            buttons_out = buttons_in;
+        if (!e->state || seen || !menu_owns(p, e->y))
+            return;                         /* somebody else's turn */
+        title = title_at(p->menu, e->x);
+        if (title >= 0) {
+            run_menu(p, title);
             return;
         }
-        if (wants_clicks)
-            return;                         /* the program's turn */
+        while (*(volatile u16 *)&buttons)   /* a click on the bar means nothing */
+            aes_rest();
+        buttons_out = buttons_in;
+        return;
     }
-    if (by_click || *(volatile u16 *)&buttons || mouse_x[1] >= bar_height())
+    if (by_click || seen || *(volatile u16 *)&buttons || mouse_x[1] >= bar_height())
         return;
     title = title_at(p->menu, mouse_x[0]);
     if (title < 0)
         return;
-    buttons_out = buttons_in;
-    seen = 0;
     run_menu(p, title);
 }
 
