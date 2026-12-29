@@ -12,7 +12,7 @@
 #include "child.h"
 
 extern const u16 rom_program[];
-static u32 *first;                          /* the screen, twice */
+static u32 *first;                          /* the screen, three times */
 
 /* ------------------------------------------------------------------- calls --- */
 
@@ -270,7 +270,8 @@ static int whole_way(void)
 
     snapshot = first;
     n = 0;
-    step(100, 'm', 0, dock_x, dock_y);
+    step(100, 'p', 16000, 0, 0);
+    step(5, 'm', 0, dock_x, dock_y);
     step(5, 'b', 2, 0, 0);
     step(5, 'b', 0, 0, 0);
     step(100, 'k', K_RIGHT, 0, 0);
@@ -293,6 +294,19 @@ static int whole_way(void)
     ok &= desktop(a + n - 8, command) && same_text(command, "A:\\CHILD.PRG");
     for (short i = 0; i < 8000; i++)
         same &= first[i] == first[i + 8000];
+    /* before any window: the dock is white inside its frame, and there is a background */
+    {
+        u16 bytes = high ? 80 : 160, planes = high ? 1 : wide == 640 ? 2 : 4;
+        const u8 *row = (const u8 *)(first + 16000) + (u16)(dock_y - 14) * bytes;
+        const u16 *inside = (const u16 *)row + (u16)((dock_x + 15) >> 4) * planes, *above = inside - (bytes >> 1) * 3;
+        u16 color = 0;
+
+        for (u16 i = 0; i < planes; i++) {
+            same &= inside[i] == 0;
+            color |= above[i];
+        }
+        same &= color != 0;
+    }
     return ok && same;
 }
 
@@ -301,7 +315,7 @@ void test_launch(void)
 {
     int next, keeps, resource, start, all;
 
-    first = (u32 *)Malloc(64000L);
+    first = (u32 *)Malloc(96000L);
     Supexec(hook);
     all = first && whole_way();
     next = next_program();
