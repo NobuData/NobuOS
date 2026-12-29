@@ -858,14 +858,19 @@ long aes_critical(short error, short drive)
     switch (error) {
     case -13: what = " is protected.|Allow writing, try again."; break;
     case -14: what = " has another disk.|Put the first one back."; break;
-    case -17: what = ": please change|the disk."; break;
     case -2: case -4: case -6: case -7: case -8: case -11: case -16: what = " empty|or read error."; break;
     default: what = " has a problem.|The disk may be damaged.";
     }
-    n = append(text, 0, "[5][Drive ");
-    text[n++] = 'A' + drive;
-    n = append(text, n, what);
-    append(text, n, "][Cancel|Again]");
+    if (error == -17) {                     /* A and B are one drive, and the other disk is in it */
+        n = append(text, 0, "[5][Please put disk ");
+        text[n++] = 'A' + drive;
+        append(text, n, "|into the drive.][Cancel|OK]");
+    } else {
+        n = append(text, 0, "[5][Drive ");
+        text[n++] = 'A' + drive;
+        n = append(text, n, what);
+        append(text, n, "][Cancel|Retry]");
+    }
     answer = ask(0x0102, text, 0);
     ask_alone(0);
     return answer == 2 ? 0x10000 : error;
