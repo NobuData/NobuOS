@@ -865,7 +865,7 @@ long aes_critical(short error, short drive)
     n = append(text, 0, "[5][Drive ");
     text[n++] = 'A' + drive;
     n = append(text, n, what);
-    append(text, n, "][Cancel|Again]");
+    append(text, n, "][Cancel|Retry]");
     answer = ask(0x0102, text, 0);
     ask_alone(0);
     return answer == 2 ? 0x10000 : error;

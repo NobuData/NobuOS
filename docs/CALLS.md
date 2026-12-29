@@ -315,7 +315,7 @@ none for a larger one, the program's picture is lost there. Answers are 12 pixel
 apart, or 6 when three long ones would not fit in low resolution.
 
 When a disk cannot be read or is protected, programs that use the AES get an alert:
-Cancel gives them the error, Again repeats the access. Nobody else runs meanwhile. A
+Cancel gives them the error, Retry repeats the access. Nobody else runs meanwhile. A
 program that takes over the vector at $404 still decides for itself, and a program
 without the AES gets the error at once.
 

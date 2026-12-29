@@ -101,3 +101,13 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
   back when it ends. On the desktop, windows at full size end above the dock.
 - **A box shows the progress** while a program is loaded, from 0 to 100 %, and goes when the
   program begins.
+- **Buttons have the same names everywhere.** The way out is always Cancel, never Stop,
+  Abort, Quit or Exit. A message without a choice has OK. After an error it is Retry, Skip
+  where there is something to skip, and Cancel.
+- **Dragging to another drive copies, on the same drive it moves.** With a modifier key it
+  copies there, too. A "+" beside the mouse says that letting go now makes a copy.
+- **Room is checked before copying.** Everything that is chosen is counted first, in
+  clusters, and also the entries that a root folder has left. If it does not fit, the
+  question comes before anything is written: copy what fits, or Cancel.
+- **An error in the middle** removes the incomplete file, keeps those that are finished, and
+  asks: Retry, Skip or Cancel. A move deletes a file only when its copy is complete.

@@ -116,7 +116,7 @@ static void one_alert(short number)
     static const char *const texts[] = {
         "[1][Your changes are not saved.|Save them now?][Save|Don't save|Cancel]",
         "[2][Do you like this so far?][Yes|No]",
-        "[3][This cannot be undone.][Stop|Go on]",
+        "[3][This cannot be undone.][Cancel|OK]",
         "[4][NobuOS is written from|scratch for the Atari STE.][ OK ]",
         "[5][This disk is not formatted.|Format it?][Format|Cancel]"
     };
