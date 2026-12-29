@@ -361,6 +361,7 @@ static void test_all(void)
     test_asking();
     test_frames();
     test_beside();
+    test_launch();
     test_files();
 #endif
 }
@@ -407,6 +408,7 @@ void run_tests(void)
     console_init();
     floppy_init();
     hard_init();
+    shell_init();
     test_blitter();
     test_vdi();
     test_objects();

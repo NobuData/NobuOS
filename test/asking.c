@@ -155,7 +155,7 @@ static int alerts(void)
 static int alert_looks(void)
 {
     extern const u32 alert_pictures[5][2][32];
-    static const u16 accents[] = { 4, 3, 1 };
+    static const u16 accents[] = { 4, 1, 1 };
     short x0 = (wide - 240) >> 1 & -8, h = 64 + line, y0 = line + 3 + ((tall - line - 3 - h) >> 1);
     int ok = 1;
 

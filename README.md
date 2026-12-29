@@ -11,12 +11,13 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 18.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 135 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
+**Status: milestone 19.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 140 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
-them, those in the AUTO folder first. The AES has begun: programs get events and
-messages, load resource files, draw objects, and have a menu bar, dialogs, alerts, a
-file selector and windows, with desk accessories beside them. There is no desktop yet. See
+them, those in the AUTO folder first. The AES gives them events and messages, resource
+files, objects, a menu bar, dialogs, alerts, a file selector and windows, with desk
+accessories beside them. A desktop with a dock shows the drives and what is on them, and
+starts programs. It cannot copy, rename or delete yet. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -71,7 +72,7 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the program built into the ROM, a benchmark, a notes program, one that shows events, one that shows objects, one with a menu, one with dialogs, one with windows, a clock that is an accessory, and one for the AUTO folder |
+| `programs/` | the desktop, which is a program inside the ROM, a benchmark, a notes program, one that shows events, one that shows objects, one with a menu, one with dialogs, one with windows, a clock that is an accessory, and one for the AUTO folder |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
@@ -82,6 +83,7 @@ screen turns a solid color:
 | `src/objects.c`, `src/resources.c`, `src/menu.c` | AES: objects, resource files, the menu bar |
 | `src/forms.c`, `src/selector.c` | AES: dialogs and alerts, the file selector |
 | `src/windows.c` | AES: windows |
+| `src/shell.c` | AES: AUTO programs, accessories, the desktop and what it starts |
 | `src/files.s` | folders, paths and files |
 | `src/clock.s` | date and time |
 | `src/system.c` | system variables, cookie jar, screen placement |

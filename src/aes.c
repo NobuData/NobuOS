@@ -26,6 +26,7 @@ extern u32 aes_first_stack(u32 *top, const struct page *page);
 static struct process processes[PROCESSES], *now;
 static u8 pipes[NESTED][PIPE];              /* for programs; accessories bring their own */
 static u16 station;                         /* the AES's own workstation */
+u16 aes_used;                               /* has a program called appl_init? */
 u16 seen;
 struct process *clicker;
 static u16 double_click;                    /* speed, 0 to 4 */
@@ -207,6 +208,31 @@ void aes_turn(void)
     now = 0;
 }
 
+/* short aes_say(...): an alert from the ROM, while no program runs */
+short aes_say(const char *text)
+{
+    struct process *p;
+    short answer;
+
+    need_station();
+    p = enter(run, 0);
+    if (!p)
+        return 0;
+    now = p;
+    to_front();
+    answer = form_alert(1, text);
+    aes_hide();
+    p->page = 0;
+    now = 0;
+    return answer;
+}
+
+/* void aes_draws(void): the ROM is about to draw something itself. */
+void aes_draws(void)
+{
+    need_station();
+}
+
 /* void aes_leave(void): an accessory has ended, and its memory is gone.  The next one goes
    on, on its own stack; there is always one, or this one would not have had a turn. */
 void aes_leave(void)
@@ -303,6 +329,7 @@ static short appl_init(short *global)
 
     if (!p) {
         need_station();
+        aes_used = 1;
         p = enter(run, 0);
         if (!p)
             return -1;
@@ -939,6 +966,21 @@ void aes_call(const struct aes_block *b)
     case 114:
         rsrc_obfix(b->from[0], in[0]);
         out[0] = 1;
+        break;
+    case 115:
+        out[0] = rsrc_rcfix(b->from[0], b->global);
+        break;
+    case 120:
+        out[0] = shel_read(b->from[0], b->from[1]);
+        break;
+    case 121:
+        out[0] = shel_write(in[0], in[1], b->from[0], b->from[1]);
+        break;
+    case 122:
+        out[0] = shel_get(b->from[0], in[0]);
+        break;
+    case 123:
+        out[0] = shel_put(b->from[0], in[0]);
         break;
     default:
         out[0] = 0;

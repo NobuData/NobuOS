@@ -136,7 +136,7 @@ static void m_object(const struct object *o, short x, short y)
     static const u8 tick[8] = { 0x01, 0x03, 0x06, 0x8C, 0xD8, 0x70, 0x20, 0 };
     long spec = o->flags & INDIRECT ? *(long *)o->spec : o->spec;
     const struct text_info *t = (const struct text_info *)spec;
-    u16 state = o->state, colors = spec, blue = rez ? 1 : 4;
+    u16 state = o->state, colors = spec, blue = rez == 2 ? 1 : rez ? 2 : 4;
     short thick = 0, w = o->w, h = o->h, type = o->type;
     int lit = state & SELECTED && (type == G_BUTTON || type == G_STRING || type == G_TITLE), box = 1;
     char letter[2] = { spec >> 24, 0 };
@@ -786,9 +786,9 @@ static int bar(void)
         clip[3] = h + 1;
         x = 16 + 24 - 8;
         if (tree[3].state)
-            m_box(16, 0, 48, h + 2, rez ? 1 : 4, 7, 1);
+            m_box(16, 0, 48, h + 2, rez == 2 ? 1 : rez ? 2 : 4, 7, 1);
         else
-            m_bits(x, 1, 16, lines, logo, 1, 0, 0, rez ? 1 : 4);
+            m_bits(x, 1, 16, lines, logo, 1, 0, 0, rez == 2 ? 1 : rez ? 2 : 4);
         m_bits(x, 1, 16, lines, logo + lines, 1, 0, 0, 0);
         m_object(&tree[4], 16 + tree[4].x, 0);
         m_object(&tree[5], 16 + tree[5].x, 0);

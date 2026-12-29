@@ -10,7 +10,7 @@
         .include "src/hw.inc"
         .text
         .globl  process_init,pexec,pterm0,pterm,ptermres,load_image,control_c
-        .globl  run,root_page,accessory_page
+        .globl  run,root_page,accessory_page,load_watch
 
         | Base page, as documented
         .equ    P_LOWTPA,   0x00
@@ -437,12 +437,15 @@ load_file:
         bmi     8f
 
         | Text and data go straight to their place.
+        | Somebody may want to know how far it is; then it goes in about 16 pieces.
         move.l  d3,-(sp)
         move.l  d3,d7
         move.l  P_TBASE(a4),a3
         exg     a4,a6
+        tst.l   load_watch
+        bne     in_pieces
         bsr     file_read
-        exg     a4,a6
+loaded: exg     a4,a6
         cmp.l   (sp)+,d0
         bne     6f
         lea     header,a3
@@ -494,6 +497,39 @@ load_file:
 7:      moveq   #EPLFMT,d0
 8:      clr.l   F_OWNER(a6)                 | close it
 9:      rts
+| The same as file_read, for d7 bytes to a3, but telling load_watch after each piece
+in_pieces:
+        move.l  d7,d6
+        lsr.l   #4,d6
+        addi.l  #1023,d6
+        andi.w  #-1024,d6
+        bne     1f
+        move.l  #1024,d6
+1:      movem.l d6-d7/a3,-(sp)              | a piece, all of it, where to
+        clr.l   -(sp)                       | what is done
+2:      move.l  8(sp),d7
+        sub.l   (sp),d7
+        beq     4f
+        cmp.l   4(sp),d7
+        bls     3f
+        move.l  4(sp),d7
+3:      move.l  12(sp),a3
+        adda.l  (sp),a3
+        move.l  d7,-(sp)
+        bsr     file_read
+        move.l  (sp)+,d7
+        cmp.l   d7,d0
+        bne     4f
+        add.l   d0,(sp)
+        move.l  8(sp),-(sp)
+        move.l  4(sp),-(sp)
+        move.l  load_watch,a0
+        jsr     (a0)
+        addq.l  #8,sp
+        bra     2b
+4:      move.l  (sp),d0
+        lea     16(sp),sp
+        bra     loaded
         .equ    F_OWNER,0                   | in an open file, see files.s
         .equ    F_AT,20
 | Read d7 bytes of file a6 into the list.   -> d0
@@ -509,4 +545,5 @@ more:   lea     list,a3
         .lcomm  header,28
         .lcomm  list,512
         .comm   run,4                       | base page of the running program
+        .comm   load_watch,4
         .comm   root_page,PAGE

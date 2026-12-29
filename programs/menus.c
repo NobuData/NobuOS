@@ -152,7 +152,7 @@ long main(struct page *page)
         aes_in[0] = MU_KEYBD | MU_MESAG;
         aes_from[0] = message;
         what = aes(25);
-        if (what & MU_KEYBD && (aes_out[5] & 0xFF) == 27)
+        if (what & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || (aes_out[5] & 0xFF) == 17))
             break;
         if (!(what & MU_MESAG))
             continue;

@@ -95,6 +95,7 @@ extern short menu_register(short id, const char *name);
 extern const char *menu_name(short id, short after);
 
 /* windows.c */
+extern void wind_blank(const char *name);
 extern void wind_init(void);
 extern struct process *wind_holder(void);
 extern struct process *wind_front(void);
@@ -180,5 +181,12 @@ extern short rsrc_free(short *global);
 extern short rsrc_gaddr(const short *global, u16 type, u16 number, void **address);
 extern short rsrc_saddr(const short *global, u16 type, u16 number, void *address);
 extern void rsrc_obfix(struct object *tree, short number);
+extern short rsrc_rcfix(void *file, short *global);
+
+/* shell.c */
+extern short shel_read(char *command, char *tail);
+extern short shel_write(short go, short gem, const char *command, const char *tail);
+extern short shel_get(char *to, u16 n);
+extern short shel_put(const char *from, u16 n);
 
 #endif

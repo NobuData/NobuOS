@@ -310,8 +310,8 @@ static int as_model(void)
                     p = order[i];
             }
             if (!p) {
-                if (!rez_now)
-                    ok &= is == hard(8);
+                if (rez_now != 2)
+                    ok &= is == (rez_now ? 2 : hard(8));    /* light gray */
                 continue;
             }
             in = calc(1, p->kind, &p->now);
@@ -324,7 +324,7 @@ static int as_model(void)
             } else if (x == p->now.x || y == p->now.y || x == p->now.x + p->now.w - 1 || y == p->now.y + p->now.h - 1) {
                 ok &= is == hard(1);
             } else if (p->kind & 0xF && y == p->now.y + 1) {        /* the title */
-                ok &= is == (p == order[0] ? rez_now ? hard(1) : 4 : 0);
+                ok &= is == (p == order[0] ? rez_now ? 1 : 4 : 0);
             }
         }
     graf_mouse(257);

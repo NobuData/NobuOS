@@ -42,8 +42,8 @@
   <p id="status" role="status">This is the real ROM image, in an emulated STE with 4 MB.</p>
   <dl>
     <dt>Mouse</dt><dd>Click the screen to use the mouse in it. Esc gives it back.</dd>
-    <dt>Programs</dt><dd>After the RAM test, press the letter of a program. Any key skips the test. Accessories are in the N menu.</dd>
-    <dt>Disks</dt><dd>Drive C is a hard disk, drive A a floppy; Tab goes from one to the other. You can use your own: floppies as .st,
+    <dt>Programs</dt><dd>Any key skips the RAM test. Then click the folder at the bottom, and double-click a drive and a program. Accessories are in the N menu.</dd>
+    <dt>Disks</dt><dd>Drive C is a hard disk, drive A a floppy. You can use your own: floppies as .st,
       ACSI hard disks as .img. A hard disk has to be chosen before turning it on. Your files stay in this browser.</dd>
     <dt>Changes</dt><dd>Nothing is saved: closing the page is like pulling the plug.</dd>
   </dl>
@@ -99,7 +99,7 @@ $('disk').onchange = function (e) {
     FS.writeFile('/own.st', ownDisk);
     Module.ccall('Floppy_SetDiskFileName', 'string', ['number', 'string', 'string'], [0, '/own.st', null]);
     Module.ccall('Floppy_InsertDiskIntoDrive', 'boolean', ['number'], [0]);
-    say(f.name + ' is in drive A. Press Space in the program list to look again.');
+    say(f.name + ' is in drive A. Double-click Floppy A to open it.');
   });
 };
 $('start').onclick = function () {

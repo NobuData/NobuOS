@@ -48,11 +48,11 @@ static __attribute__((unused)) void perform(void)
             keyboard_byte(i ? a->x : 0);
             keyboard_byte(i ? a->y : 0);
         }
-    } else if (a->what == 'p') {            /* take a picture of the screen */
+    } else if (a->what == 'p') {            /* take a picture of the screen, `value` longs further */
         const u32 *from = (const u32 *)REG32(0x44E);
 
         for (u16 i = 0; i < 8000; i++)
-            snapshot[i] = from[i];
+            snapshot[i + a->value] = from[i];
     }
     script = a[1].what ? a + 1 : 0;
 }
