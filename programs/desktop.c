@@ -1470,8 +1470,21 @@ static struct copying job;
 
 static void draw_progress(short n) { draw_form(progress, n, 0); }
 
-/* The number and the bar; with `draw` also on the screen.   -> 1 if it is cancelled */
-static short show_percent(u16 now, short draw)
+/* Has somebody pressed Esc or clicked on Cancel in the box? */
+static short cancelled(void)
+{
+    short what;
+
+    aes_in[0] = MU_KEYBD | MU_BUTTON | MU_TIMER;
+    aes_in[1] = aes_in[2] = aes_in[3] = 1;
+    aes_in[14] = aes_in[15] = 0;
+    what = aes(25);
+    return (what & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || aes_out[5] == 0x6100)) ||
+           (what & MU_BUTTON && find(progress, aes_out[1], aes_out[2]) == P_CANCEL);
+}
+
+/* The number and the bar; with `draw` also on the screen */
+static void show_percent(u16 now, short draw)
 {
     static u16 percent;
 
@@ -1493,14 +1506,6 @@ static short show_percent(u16 now, short draw)
                 draw_form(progress, P_BAR, &r);
         }
     }
-    if (!draw)
-        return 0;
-    aes_in[0] = MU_KEYBD | MU_BUTTON | MU_TIMER;
-    aes_in[1] = aes_in[2] = aes_in[3] = 1;
-    aes_in[14] = aes_in[15] = 0;
-    now = aes(25);
-    return (now & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || aes_out[5] == 0x6100)) ||
-           (now & MU_BUTTON && find(progress, aes_out[1], aes_out[2]) == P_CANCEL);
 }
 
 /* Name and number of the file, and how far everything is.  -> 1 if it is cancelled */
@@ -1532,7 +1537,8 @@ static short show_progress(struct copying *c, const char *name)
         __asm__("divu.w %1,%0" : "+d"(part) : "d"((u16)all) : "cc");
         now = part;
     }
-    return show_percent(least(now, 100), name != 0);
+    show_percent(least(now, 100), name != 0);
+    return name && cancelled();
 }
 
 /* Show the box with a title and what is in it, or take it away for 0. */
@@ -2048,9 +2054,10 @@ static void rename_item(struct view *v, short i)
         int taken = edit_name(v, i, name) && by_name(name, was);
         long r;
 
-        draw_item(v, i);
-        if (!taken)
+        if (!taken) {
+            draw_item(v, i);
             return;
+        }
         copy_text(copy_text(old, v->path), was);
         copy_text(copy_text(path, v->path), name);
         graf_mouse(2);
@@ -2070,6 +2077,7 @@ static void rename_item(struct view *v, short i)
             choose_name(v, name);
             return;
         }
+        draw_item(v, i);                    /* until now the new name has been there */
         tell(name, r);
         if (r != -36)
             return;
@@ -2235,12 +2243,15 @@ static short ask_format(struct formatting *f, long error)
     return alert_with(2, text) == 2;
 }
 
-/* Nothing but the percentage: more would take so long that every track would have to wait for
-   another turn of the disk.   -> 1 if it is cancelled */
+/* Only one thing at a time, the percentage or a look at the mouse and the keys: with both the
+   next track would have to wait for another turn of the disk.   -> 1 if it is cancelled */
 static short show_format(struct formatting *f, short track)
 {
     (void)f;
-    return show_percent((u16)((track + 1) * 100) / FORMAT_TRACKS, track >= 0);
+    if (track & 1)
+        return cancelled();
+    show_percent((u16)((track + 2) * 100) / FORMAT_TRACKS, 1);
+    return 0;
 }
 
 static void format_floppy(char drive)
@@ -2273,7 +2284,7 @@ static void format_floppy(char drive)
     *to++ = drive;
     *to = 0;
     copy_text((char *)progress[P_COUNT].spec, f.sides == 2 ? "        720 KB" : "        360 KB");
-    show_format(&f, -1);
+    show_percent(0, 0);
     progress_box("Formatting");
     error = format_disk(&f);
     progress_box(0);
