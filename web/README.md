@@ -19,7 +19,7 @@ turn it off, or use disk images of their own: floppies (`.st`) and ACSI hard dis
 | `index.html` | the page |
 | `mkpage.py` | puts the page together |
 | `hatari.js` | what the emulator is started with |
-| `hatari.patch` | changes to Hatari, so that it builds for this page |
+| `hatari.patch` | changes to Hatari, so that it builds for this page, and so that floppies can be formatted |
 
 ## License
 

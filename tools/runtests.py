@@ -32,8 +32,9 @@ disk = root / "build/test/test.st"
 symbols = {l.split()[-1]: int(l.split()[0], 16) for l in nm.splitlines()}
 log, swap = symbols["test_log"], symbols["test_disk"]
 # What the tests ask for in each resolution, by counting `test_disk` up: the number of
-# the disk, and whether it is write protected.  3 is a fresh one in each resolution.
-SWAPS = [(2, 0), (1, 0), (3, 0), (3, 1), (3, 0), (2, 0), (3, 0), (2, 0), (3, 0), (2, 0), (1, 0)]
+# the disk, and whether it is write protected.  3 is a fresh one in each resolution, and
+# 4 one that was never formatted.
+SWAPS = [(2, 0), (1, 0), (3, 0), (3, 1), (3, 0), (2, 0), (3, 0), (2, 0), (3, 0), (2, 0), (1, 0), (4, 0), (4, 1), (1, 0)]
 
 
 def as_named(name, content):
@@ -64,6 +65,15 @@ def damage(d, rounds):
         if sorted(folders) != ["/NEW", "/OLD"]:
             bad.append("the folders are not as they should be")
         out += [f"FAIL written disk {r}: {b}" for b in bad]
+        image = (d / f"disk4-{r}.st").read_bytes()
+        if image[:2] == b"\x11\x11":        # Hatari without web/hatari.patch
+            continue
+        files, folders, bad = check(image)
+        if files != {"/FOLDER/TWO.TXT": b"formatted"} or sorted(folders) != ["/FOLDER"]:
+            bad.append("not the files that should be there")
+        if image[:3] != b"\xeb<\x90" or image[510:512] != b"\x55\xaa" or image[21] != 0xF9:
+            bad.append("no boot sector for PCs")
+        out += [f"FAIL formatted disk {r}: {b}" for b in bad]
     for i in 0, 1:
         with open(f"{disk}.h{i}", "rb") as a, open(d / f"hard{i}", "rb") as b:
             old = mmap.mmap(a.fileno(), 0, access=mmap.ACCESS_READ)
@@ -99,14 +109,16 @@ def run(item):
     breaks = f"b (${log:x}).l = $54455354 :once :trace :file {act}\n"
     for n in range(rounds * len(SWAPS)):
         r, (number, protect) = n // len(SWAPS), SWAPS[n % len(SWAPS)]
-        image = d / (f"disk{number}.st" if number < 3 else f"disk3-{r}.st")
-        if not image.exists():
+        image = d / (f"disk{number}.st" if number < 3 else f"disk{number}-{r}.st")
+        if not image.exists() and number == 3:
             shutil.copy(f"{disk}.3.st", image)
+        elif not image.exists():
+            image.write_bytes(b"\x11" * 737280)
         (d / f"swap{n}").write_text(f"setopt --protect-floppy {'on' if protect else 'off'}\n"
                                     f"setopt --disk-a {image}\n")
         breaks += f"b (${swap:x}).l = {n + 1} :once :trace :file {d}/swap{n}\n"
     cmd.write_text(breaks)
-    h = subprocess.Popen(["hatari", *options, "--tos", rom, "--disk-a", d / "disk1.st",
+    h = subprocess.Popen([os.environ.get("HATARI", "hatari"), *options, "--tos", rom, "--disk-a", d / "disk1.st",
                           "--acsi", f"0={d}/hard0", "--acsi", f"1={d}/hard1", "--patch-tos", "off", "--fast-boot", "off",
                           "--sound", "off", "--midi-in", "/dev/null", "--midi-out", midi, "--fast-forward", "on", "--confirm-quit", "off",
                           "--run-vbls", "1500000", "--parse", cmd], env=env,

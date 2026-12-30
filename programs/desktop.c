@@ -14,17 +14,19 @@
 #include "aes.h"
 #include "objects.h"
 #include "copy.h"
+#include "format.h"
 
 typedef unsigned short u16;
 typedef unsigned long u32;
 
 /* As tools/mkrsc.py numbers them when it makes desktop.rsc */
-enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, BY_NAME = 22, HOVER = 28 };
-enum { MENU, ICONS, ASK, PROGRESS, QUESTION };          /* trees */
+enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, BY_NAME = 25, HOVER = 31 };
+enum { MENU, ICONS, ASK, PROGRESS, QUESTION, FORMATTING };      /* trees */
 enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT };       /* in ICONS */
 enum { ASK_NAME = 1, ASK_TEXT = 3, ASK_CANCEL, ASK_OK };
 enum { P_TITLE = 1, P_NAME, P_COUNT, P_PERCENT, P_FRAME, P_BAR, P_CANCEL };    /* in PROGRESS */
 enum { Q_TITLE = 1, Q_LINES, Q_CHECK = 5, Q_LABEL, Q_FIRST, Q_SKIP, Q_CANCEL };  /* in QUESTION */
+enum { F_TITLE = 1, F_720 = 3, F_360, F_CANCEL, F_OK };     /* in FORMATTING */
 enum { ROOT, DOCK, DOCK_FOLDER, DOCK_LINE, DOCK_TRASH, DESK_OBJECTS };  /* the desktop itself */
 
 struct rect { short x, y, w, h; };
@@ -61,7 +63,7 @@ enum { MAGIC = 0x4E4F4255 };
 
 static short width, height, small, bar, screen;     /* small: the height of an icon's name */
 static short cell_w, cell_h, sort, ending;
-static struct object *menu, *icons, *ask_tree, *progress, *question;
+static struct object *menu, *icons, *ask_tree, *progress, *question, *format_tree;
 static struct object desk[DESK_OBJECTS];
 static struct rect room;                    /* the desktop without the bar; full windows end above the dock */
 
@@ -132,6 +134,19 @@ static void draw_form(struct object *tree, short n, const struct rect *r)
     aes(42);
 }
 
+/* Put a form in the middle of the screen, and draw it.  -> what it covers, for dial(3) */
+static struct rect center(struct object *tree)
+{
+    struct rect r;
+
+    aes_from[0] = tree;
+    aes(54);
+    r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
+    dial(0, &r);
+    draw_form(tree, 0, &r);
+    return r;
+}
+
 static short find(struct object *tree, short x, short y)
 {
     aes_set(0, 0, 8, x, y, 0);
@@ -188,6 +203,19 @@ static char *append_size(char *to, u32 kb)
     *to++ = '.';
     to = append_number(to, ((kb & 1023) * 10) >> 10);
     return copy_text(to, " MB");
+}
+
+/* Clusters in KB, on the disk that Dfree has said `space` of */
+static u32 in_kb(u32 n, const u32 *space)
+{
+    /* times sectors in one, times 512: both are powers of two */
+    for (u32 k = space[3]; k > 1; k >>= 1)
+        n <<= 1;
+    for (u32 k = space[2]; k > 1024; k >>= 1)
+        n <<= 1;
+    for (u32 k = space[2]; k < 1024; k <<= 1)
+        n >>= 1;
+    return n;
 }
 
 static int ends_with(const char *name, const char *end)
@@ -385,17 +413,6 @@ static struct view *top_view(void)
     return view_of(wind_get(0, 10).x);
 }
 
-/* What can be chosen from the menu now */
-static void update_menu(void)
-{
-    struct view *v = top_view();
-
-    enable(OPEN, v && v->chosen >= 0);
-    enable(CLOSE, v != 0);
-    enable(UP, v && v->path[0]);
-    enable(ALL, v && v->n);
-}
-
 static int is_chosen(const struct view *v, short i)
 {
     return v->tree[i + 1].state & SELECTED;
@@ -416,6 +433,31 @@ static short count_chosen(const struct view *v)
     for (short i = 0; i < v->n; i++)
         n += is_chosen(v, i);
     return n;
+}
+
+/* The letter of the floppy drive that is chosen, or that the window shows; 0 for none */
+static char floppy_of(const struct view *v)
+{
+    if (!v)
+        return 0;
+    if (!v->path[0])
+        return v->chosen >= 0 && v->items[v->chosen]->kind == FLOPPY ? 'A' + (v->items[v->chosen]->name[7] & 1 ? 0 : 1) : 0;
+    return v->path[0] == 'A' || v->path[0] == 'B' ? v->path[0] : 0;
+}
+
+/* What can be chosen from the menu now */
+static void update_menu(void)
+{
+    struct view *v = top_view();
+
+    enable(OPEN, v && v->chosen >= 0);
+    enable(CLOSE, v != 0);
+    enable(UP, v && v->path[0]);
+    enable(ALL, v && v->n);
+    enable(NEW, v && v->path[0]);
+    enable(RENAME, v && v->path[0] && count_chosen(v) == 1);
+    enable(INFO, v && v->chosen >= 0);
+    enable(FORMAT, floppy_of(v) != 0);
 }
 
 /* One, and none else; -1 for none */
@@ -527,16 +569,7 @@ static int read_view(struct view *v, const char *path)
         u32 space[4];
 
         if (Dfree(space, (path[0] & 0x5F) - 'A' + 1) == 0) {
-            u32 kb = space[0];
-
-            /* clusters, times sectors in one, times 512: both are powers of two */
-            for (u32 k = space[3]; k > 1; k >>= 1)
-                kb <<= 1;
-            for (u32 k = space[2]; k > 1024; k >>= 1)
-                kb <<= 1;
-            for (u32 k = space[2]; k < 1024; k <<= 1)
-                kb >>= 1;
-            to = copy_text(append_size(copy_text(to, ", "), kb), " free");
+            to = copy_text(append_size(copy_text(to, ", "), in_kb(space[0], space)), " free");
         }
     }
     return 1;
@@ -694,11 +727,7 @@ static void start(const char *path, const char *name)
         copy_text(((struct text_info *)ask_tree[ASK_NAME].spec)->text, name);
         t->text[0] = 0;
         ask_tree[ASK_OK].state = ask_tree[ASK_CANCEL].state = 0;
-        aes_from[0] = ask_tree;
-        aes(54);
-        r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
-        dial(0, &r);
-        draw_form(ask_tree, 0, &r);
+        r = center(ask_tree);
         aes_in[0] = ASK_TEXT;
         aes_from[0] = ask_tree;
         button = aes(50) & 0x7FFF;
@@ -744,11 +773,36 @@ static void open_item(struct view *v, short i)
     }
 }
 
+/* Make sure that an item can be seen. */
+static void bring_in(struct view *v, short i)
+{
+    short row = (u16)i / (u16)v->columns, seen = most((u16)(wind_get(v->handle, 4).h - 2) / (u16)cell_h, 1);
+
+    if (row < v->top)
+        scroll_to(v, row);
+    else if (row >= v->top + seen)
+        scroll_to(v, row - seen + 1);
+}
+
+/* -> its number, or -1 if there is nothing of that name */
+static short choose_name(struct view *v, const char *name)
+{
+    short i = v->n - 1;
+
+    while (i >= 0 && by_name(v->items[i]->name, name))
+        i--;
+    if (i >= 0) {
+        bring_in(v, i);
+        choose(v, i);
+    }
+    return i;
+}
+
 /* The folder above; from the root to the drives */
 static void go_up(struct view *v)
 {
     char path[128], left[14];
-    short n = copy_length(v->path) - 1, k = 0;
+    short n = copy_length(v->path) - 1;
 
     if (n <= 2)
         return;
@@ -759,12 +813,7 @@ static void go_up(struct view *v)
     copy_text(left, path + n);
     path[n] = 0;
     go_to(v, path);
-    for (; k < v->n; k++)                   /* where it came from is chosen */
-        if (!by_name(v->items[k]->name, left)) {
-            if (k >= v->columns)
-                scroll_to(v, (u16)k / (u16)v->columns);
-            choose(v, k);
-        }
+    choose_name(v, left);                   /* where it came from */
 }
 
 /* ---------------------------------------------------------------- the desk --- */
@@ -832,6 +881,11 @@ static void use_dock(short n)
 
 /* ------------------------------------------------------------------ events --- */
 
+static void new_folder(struct view *v);
+static void rename_item(struct view *v, short i);
+static void information(struct view *v);
+static void format_floppy(char drive);
+
 static void sort_by(short how)
 {
     aes_from[0] = menu;
@@ -853,7 +907,7 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = copy_text(text, "[4][NobuOS, milestone 20|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 21|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
     copy_text(to, " of memory free][ OK ]");
@@ -883,6 +937,22 @@ static void chosen_from_menu(short item)
             choose_all(v);
         break;
     case DRIVES: show_drives(); break;
+    case NEW:
+        if (v && v->path[0])
+            new_folder(v);
+        break;
+    case RENAME:
+        if (v && v->path[0] && count_chosen(v) == 1)
+            rename_item(v, v->chosen);
+        break;
+    case INFO:
+        if (v && v->chosen >= 0)
+            information(v);
+        break;
+    case FORMAT:
+        if (floppy_of(v))
+            format_floppy(floppy_of(v));
+        break;
     case HOVER: {
         short on = !(menu[HOVER].state & CHECKED);
 
@@ -904,17 +974,12 @@ static void chosen_from_menu(short item)
 /* The arrows go from one item to the next. */
 static void go_by_key(struct view *v, short by)
 {
-    short to = v->chosen < 0 ? 0 : v->chosen + by, row, seen;
+    short to = v->chosen < 0 ? 0 : v->chosen + by;
 
     if (to < 0 || to >= v->n)
         return;
     choose(v, to);
-    row = (u16)to / (u16)v->columns;
-    seen = most((u16)(wind_get(v->handle, 4).h - 2) / (u16)cell_h, 1);
-    if (row < v->top)
-        scroll_to(v, row);
-    else if (row >= v->top + seen)
-        scroll_to(v, row - seen + 1);
+    bring_in(v, to);
 }
 
 static void key(u16 k)
@@ -930,6 +995,12 @@ static void key(u16 k)
         chosen_from_menu(ALL);
     else if (c == 4)
         show_drives();
+    else if (c == 14)
+        chosen_from_menu(NEW);
+    else if (c == 9 && k != 0x0F09)         /* not Tab */
+        chosen_from_menu(INFO);
+    else if (k == 0x3C00)
+        chosen_from_menu(RENAME);
     else if (!v)
         return;
     else if (c == 13 && v->chosen >= 0)
@@ -1399,10 +1470,48 @@ static struct copying job;
 
 static void draw_progress(short n) { draw_form(progress, n, 0); }
 
+/* Has somebody pressed Esc or clicked on Cancel in the box? */
+static short cancelled(void)
+{
+    short what;
+
+    aes_in[0] = MU_KEYBD | MU_BUTTON | MU_TIMER;
+    aes_in[1] = aes_in[2] = aes_in[3] = 1;
+    aes_in[14] = aes_in[15] = 0;
+    what = aes(25);
+    return (what & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || aes_out[5] == 0x6100)) ||
+           (what & MU_BUTTON && find(progress, aes_out[1], aes_out[2]) == P_CANCEL);
+}
+
+/* The number and the bar; with `draw` also on the screen */
+static void show_percent(u16 now, short draw)
+{
+    static u16 percent;
+
+    if (!draw || now != percent) {
+        char *to = (char *)progress[P_PERCENT].spec;
+        struct rect r = { 0, progress[0].y + progress[P_BAR].y, 0, progress[P_BAR].h };
+
+        percent = now;
+        for (short i = now < 10 ? 2 : now < 100; i > 0; i--)
+            *to++ = ' ';
+        copy_text(append_number(to, now), "%");
+        r.w = -progress[P_BAR].w;
+        r.x = progress[0].x + progress[P_BAR].x - r.w;
+        progress[P_BAR].w = (u16)((u16)(progress[P_FRAME].w - 2) * now) / 100;
+        r.w += progress[P_BAR].w;           /* only what has come to it */
+        if (draw) {
+            draw_progress(P_PERCENT);
+            if (r.w > 0)
+                draw_form(progress, P_BAR, &r);
+        }
+    }
+}
+
 /* Name and number of the file, and how far everything is.  -> 1 if it is cancelled */
 static short show_progress(struct copying *c, const char *name)
 {
-    static u16 file, percent;
+    static u16 file;
     static const char *shown;
     u32 all = c->bytes << 1, done = c->done;
     u16 now;
@@ -1428,42 +1537,20 @@ static short show_progress(struct copying *c, const char *name)
         __asm__("divu.w %1,%0" : "+d"(part) : "d"((u16)all) : "cc");
         now = part;
     }
-    if (now > 100)
-        now = 100;
-    if (!name || now != percent) {
-        char *to = (char *)progress[P_PERCENT].spec;
-
-        percent = now;
-        for (short i = now < 10 ? 2 : now < 100; i > 0; i--)
-            *to++ = ' ';
-        copy_text(append_number(to, now), "%");
-        progress[P_BAR].w = (u16)((u16)(progress[P_FRAME].w - 2) * now) / 100;
-        if (name) {
-            draw_progress(P_PERCENT);
-            draw_progress(P_BAR);
-        }
-    }
-    if (!name)
-        return 0;
-    aes_in[0] = MU_KEYBD | MU_BUTTON | MU_TIMER;
-    aes_in[1] = aes_in[2] = aes_in[3] = 1;
-    aes_in[14] = aes_in[15] = 0;
-    now = aes(25);
-    return (now & MU_KEYBD && ((aes_out[5] & 0xFF) == 27 || aes_out[5] == 0x6100)) ||
-           (now & MU_BUTTON && find(progress, aes_out[1], aes_out[2]) == P_CANCEL);
+    show_percent(least(now, 100), name != 0);
+    return name && cancelled();
 }
 
-/* Show the box, or take it away. */
-static void progress_box(int on)
+/* Show the box with a title and what is in it, or take it away for 0. */
+static void progress_box(const char *on)
 {
     static struct rect r;
 
     if (on) {
-        copy_text(((struct text_info *)progress[P_TITLE].spec)->text, job.move ? "Moving" : "Copying");
+        copy_text(((struct text_info *)progress[P_TITLE].spec)->text, on);
         progress[P_BAR].x = progress[P_FRAME].x + 1;
         progress[P_BAR].y = progress[P_FRAME].y + 1;
         progress[P_BAR].h = progress[P_FRAME].h - 2;
-        show_progress(&job, 0);
         aes_from[0] = progress;
         aes(54);
         r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
@@ -1497,17 +1584,17 @@ static char *reason(char *to, const char *name, long error, char drive)
 }
 
 /*
- * A question about one of several files, with up to three lines divided by |.  `all` comes
- * back as 1 if the answer is for the others, too; 0 for it: there are no others.
- * -> 1 for the first answer, COPY_SKIP or COPY_CANCEL
+ * A form with a title and up to three lines divided by |, which it cuts apart.  With `check`
+ * there is a box to check, with that label, which starts and comes back as 1 or 0.
+ * Up to three answers; those that are 0 are not there.     -> the answer, from 1 up
  */
-static short ask_each(char *text, const char *first_answer, short standard, short *all)
+static short form(const char *title, char *text, const char *label, short *check, const char *const *answers, short standard)
 {
     static char empty[1];
     short button;
     struct rect r;
 
-    copy_text(((struct text_info *)question[Q_TITLE].spec)->text, job.move ? "Moving" : "Copying");
+    copy_text(((struct text_info *)question[Q_TITLE].spec)->text, title);
     for (short i = 0; i < 3; i++) {
         question[Q_LINES + i].spec = (long)(*text ? text : empty);
         while (*text && *text != '|')
@@ -1515,21 +1602,17 @@ static short ask_each(char *text, const char *first_answer, short standard, shor
         if (*text)
             *text++ = 0;
     }
-    question[Q_FIRST].spec = (long)first_answer;
-    question[Q_SKIP].spec = (long)"Skip";
     for (short i = 0; i < 3; i++) {
+        question[Q_FIRST + i].spec = (long)answers[i];
         question[Q_FIRST + i].state = 0;
-        question[Q_FIRST + i].flags = SELECTABLE | EXIT | (i + 1 == standard ? DEFAULT : 0) | (i == 2 ? LASTOB : 0);
+        question[Q_FIRST + i].flags = (answers[i] ? SELECTABLE | EXIT : HIDETREE) | (i + 1 == standard ? DEFAULT : 0) | (i == 2 ? LASTOB : 0);
     }
     for (short i = Q_CHECK; i <= Q_LABEL; i++)
-        question[i].flags = all ? TOUCHEXIT : HIDETREE;
-    question[Q_CHECK].state = 0;
+        question[i].flags = check ? TOUCHEXIT : HIDETREE;
+    question[Q_LABEL].spec = (long)label;
+    question[Q_CHECK].state = check && *check ? CHECKED : 0;
 
-    aes_from[0] = question;
-    aes(54);
-    r = (struct rect){ aes_out[1], aes_out[2], aes_out[3], aes_out[4] };
-    dial(0, &r);
-    draw_form(question, 0, &r);
+    r = center(question);
     for (;;) {
         aes_in[0] = 0;
         aes_from[0] = question;
@@ -1537,12 +1620,24 @@ static short ask_each(char *text, const char *first_answer, short standard, shor
         if (button != Q_CHECK && button != Q_LABEL)
             break;
         question[Q_CHECK].state ^= CHECKED;
-        *all = question[Q_CHECK].state != 0;
+        *check = question[Q_CHECK].state != 0;
         draw_form(question, Q_CHECK, 0);
         wait_release();
     }
     dial(3, &r);
     return button - Q_FIRST + 1;
+}
+
+/*
+ * A question about one of several files.  `all` comes back as 1 if the answer is for the
+ * others, too; 0 for it: there are no others.
+ * -> 1 for the first answer, COPY_SKIP or COPY_CANCEL
+ */
+static short ask_each(char *text, const char *first_answer, short standard, short *all)
+{
+    const char *const answers[3] = { first_answer, "Skip", "Cancel" };
+
+    return form(job.move ? "Moving" : "Copying", text, " Apply to All", all, answers, standard);
 }
 
 /* An error in the middle.  -> COPY_RETRY, COPY_SKIP or COPY_CANCEL */
@@ -1681,8 +1776,10 @@ static void carry(struct view *from, const char *to, int copy)
         go = 1;
         if (job.same)
             graf_mouse(2);
-        else
-            progress_box(1);
+        else {
+            show_progress(&job, 0);
+            progress_box(job.move ? "Moving" : "Copying");
+        }
         copy_go(&job);
         if (job.same)
             graf_mouse(0);
@@ -1708,10 +1805,508 @@ static void carry(struct view *from, const char *to, int copy)
     graf_mouse(0);
 }
 
+/* ---------------------------------------------------------------- renaming --- */
+
+/* A name being changed, in a white box where it was */
+static struct {
+    struct rect box, seen;                  /* seen: what of it is inside the window */
+    struct object tree[2];                  /* the box, and the letters in it */
+    struct text_info text;
+    char shown[14];                         /* with spaces up to the end */
+    short x, y, w;                          /* the letters: a corner, and how wide one is */
+    char name[14];
+    short at, drawn, all;                   /* the cursor, where it is on the screen; `all`: */
+} edit;                                     /*   what is typed replaces the name up to the point */
+
+static void upright(short x)
+{
+    corners(x, edit.y, x, edit.y + small - 1);
+    vdi(6, 2, 0);
+}
+
+/* The letters and the cursor.  Every point is drawn once, so nothing flickers. */
+static void show_name(void)
+{
+    short n = copy_length(edit.name), stem = 0;
+
+    graf_mouse(256);
+    vdi1(17, 0);                            /* white: the cursor where it was */
+    upright(edit.x + edit.drawn * edit.w - 1);
+    vdi1(17, 1);
+    for (short i = 0; i < 12; i++)
+        edit.shown[i] = i < n ? edit.name[i] : ' ';
+    draw_form(edit.tree, 1, &edit.seen);
+    while (edit.name[stem] && edit.name[stem] != '.')
+        stem++;
+    if (edit.all && stem) {
+        vdi1(32, 3);
+        vdi1(25, 1);
+        corners(edit.x - 1, edit.y, edit.x + stem * edit.w - 1, edit.y + small - 1);
+        vdi(114, 2, 0);
+        vdi1(32, 1);
+    } else {
+        upright(edit.x + edit.at * edit.w - 1);
+    }
+    edit.drawn = edit.at;
+    graf_mouse(257);
+}
+
+/* Is it the beginning of a name with up to eight and three letters? */
+static int may_be(const char *s)
+{
+    short n = 0, most_n = 8;
+
+    for (; *s; s++) {
+        if (*s == '.') {
+            if (most_n == 3 || !n)
+                return 0;
+            most_n = 3;
+            n = 0;
+        } else if (++n > most_n) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Put a letter in, unless it cannot be there. */
+static void type(char c)
+{
+    static const char never[] = "\"*+,/:;<=>?[\\]|";
+    char was[14];
+    short n, stem = 0, at = edit.at;
+
+    if (c >= 'a' && c <= 'z')
+        c -= 32;
+    if ((unsigned char)c <= ' ')
+        return;
+    for (const char *s = never; *s; s++)
+        if (*s == c)
+            return;
+    copy_text(was, edit.name);
+    if (edit.all) {
+        while (edit.name[stem] && edit.name[stem] != '.')
+            stem++;
+        copy_text(edit.name, was + stem);
+        edit.at = 0;
+    }
+    n = copy_length(edit.name);
+    for (short i = n; i >= edit.at; i--)
+        edit.name[i + 1] = edit.name[i];
+    edit.name[edit.at++] = c;
+    if (n < 12 && may_be(edit.name)) {
+        edit.all = 0;
+        return;
+    }
+    copy_text(edit.name, was);
+    edit.at = at;
+}
+
+static void take_out(short at)
+{
+    for (; edit.name[at]; at++)
+        edit.name[at] = edit.name[at + 1];
+}
+
+/* Let the name of an item be changed; it is in `name`, and it comes back there.
+   -> 1 for Return or a click elsewhere, 0 for Esc.  The box stays on the screen. */
+static int edit_name(const struct view *v, short i, char *name)
+{
+    struct rect in = wind_get(v->handle, 4);
+    short going = 1, taken = 1;
+
+    edit.box = (struct rect){ in.x + v->tree[i + 1].x + 1, in.y + v->tree[i + 1].y + 19, cell_w - 2, small + 4 };
+    edit.w = small == 8 ? 8 : 6;
+    edit.x = edit.box.x + 3;
+    edit.y = edit.box.y + 2;
+    edit.seen = in;
+    common(&edit.box, &edit.seen);
+    put(edit.tree, G_BOX, BOX_SPEC(0, 1, COLORS(1, 1, 0, 0, 0)), edit.box.x, edit.box.y, edit.box.w, edit.box.h);
+    put(&edit.tree[1], G_TEXT, (long)&edit.text, 3, 2, 12 * edit.w, small);
+    edit.tree[0].next = -1;
+    edit.tree[0].head = edit.tree[0].tail = 1;
+    edit.tree[1].next = 0;
+    edit.tree[1].flags = LASTOB;
+    edit.text.text = edit.shown;
+    edit.text.template = edit.text.valid = edit.shown + 12;
+    edit.text.font = 5;
+    edit.text.colors = COLORS(1, 1, 1, 0, 0);
+    edit.text.text_length = 13;
+    copy_text(edit.shown, "            ");
+    copy_text(edit.name, name);
+    edit.at = edit.drawn = 0;
+    edit.all = 1;
+    while (edit.name[edit.at] && edit.name[edit.at] != '.')
+        edit.at++;
+
+    wind_update(1);
+    wind_update(3);
+    corners(in.x, in.y, in.x + in.w - 1, in.y + in.h - 1);
+    intin[0] = 1;
+    vdi(129, 2, 1);
+    draw_form(edit.tree, 0, &edit.seen);
+    do {
+        short what, x, y;
+        u16 k;
+        char c;
+
+        show_name();
+        aes_in[0] = MU_KEYBD | MU_BUTTON;
+        aes_in[1] = aes_in[2] = aes_in[3] = 1;
+        what = aes(25);
+        k = aes_out[5];
+        c = k;
+        x = aes_out[1] - edit.box.x;
+        y = aes_out[2] - edit.box.y;
+        if (what & MU_BUTTON) {
+            if (x < 0 || y < 0 || x >= edit.box.w || y >= edit.box.h) {
+                going = 0;
+            } else {
+                edit.at = least((u16)most(x - 3 + (edit.w >> 1), 0) / (u16)edit.w, copy_length(edit.name));
+                edit.all = 0;
+            }
+            wait_release();
+            continue;
+        }
+        if (c == 13)
+            going = 0;
+        else if (c == 27 || k == 0x6100)
+            going = taken = 0;
+        else if (k == 0x4B00 || k == 0x4D00 || k == 0x4800 || k == 0x4700 || k == 0x5000) {
+            short stem = edit.at;
+
+            edit.at = k == 0x4B00 ? most(edit.all ? 0 : stem - 1, 0) : k == 0x4D00 ? least(stem + !edit.all, copy_length(edit.name))
+                      : k == 0x5000 ? copy_length(edit.name) : 0;
+            edit.all = 0;
+        } else if (c == 8 || c == 127) {
+            if (edit.all) {
+                for (; edit.at; edit.at--)
+                    take_out(0);
+                edit.all = 0;
+            } else if (c == 127) {
+                take_out(edit.at);
+            } else if (edit.at) {
+                take_out(--edit.at);
+            }
+            if (!may_be(edit.name))         /* the point has gone, and the rest is too long */
+                edit.name[8] = 0;
+            edit.at = least(edit.at, copy_length(edit.name));
+        } else {
+            type(c);
+        }
+    } while (going);
+    intin[0] = 0;
+    corners(0, 0, 0, 0);
+    vdi(129, 2, 1);
+    wind_update(2);
+    wind_update(0);
+    for (short n = copy_length(edit.name); n && edit.name[n - 1] == '.'; n--)
+        edit.name[n - 1] = 0;
+    if (!edit.name[0] || edit.name[0] == '.' || !taken)
+        return 0;
+    copy_text(name, edit.name);
+    return 1;
+}
+
+/* Windows that show something inside a folder with another name now: `old` and `path` end
+   with a backslash. */
+static void follow(const char *old, const char *path)
+{
+    static char is[256];
+    short n = copy_length(old);
+
+    for (short i = 0; i < MOST; i++) {
+        short k = 0;
+
+        if (!views[i].handle)
+            continue;
+        while (k < n && views[i].path[k] == old[k])
+            k++;
+        if (k < n)
+            continue;
+        copy_text(copy_text(is, path), views[i].path + n);
+        if (copy_length(is) < 128)
+            copy_text(views[i].path, is);
+    }
+}
+
+/* An error that the system has not told already */
+static void tell(const char *name, long error)
+{
+    static char text[140];
+
+    if (error > -32)
+        return;
+    copy_text(reason(copy_text(text, "[1]["), name, error, 0), "][ OK ]");
+    alert(text);
+}
+
+static void rename_item(struct view *v, short i)
+{
+    static char old[144], path[144];
+    char name[14], was[14];
+    int folder = v->items[i]->kind == FOLDER;
+
+    bring_in(v, i);
+    copy_text(was, v->items[i]->name);
+    copy_text(name, was);
+    for (;;) {
+        int taken = edit_name(v, i, name) && by_name(name, was);
+        long r;
+
+        if (!taken) {
+            draw_item(v, i);
+            return;
+        }
+        copy_text(copy_text(old, v->path), was);
+        copy_text(copy_text(path, v->path), name);
+        graf_mouse(2);
+        r = Frename(old, path);
+        if (!r) {
+            if (folder) {
+                old[copy_length(old) + 1] = 0;
+                old[copy_length(old)] = '\\';
+                path[copy_length(path) + 1] = 0;
+                path[copy_length(path)] = '\\';
+                follow(old, path);
+            }
+            reload_drive(v->path[0]);
+        }
+        graf_mouse(0);
+        if (!r) {
+            choose_name(v, name);
+            return;
+        }
+        draw_item(v, i);                    /* until now the new name has been there */
+        tell(name, r);
+        if (r != -36)
+            return;
+    }
+}
+
+/* It is made at once, and its name can be changed. */
+static void new_folder(struct view *v)
+{
+    static struct dta d;
+    static char path[144];
+    char name[14];
+    long r = 0;
+
+    Fsetdta(&d);
+    copy_text(name, "FOLDER");
+    for (char digit = '2'; digit <= '9' + 1; digit++) {
+        copy_text(copy_text(path, v->path), name);
+        r = Fsfirst(path, 0x16);
+        if (r || digit > '9')
+            break;
+        copy_text(name + 6, "_2");
+        name[7] = digit;
+    }
+    if (r == -33) {
+        graf_mouse(2);
+        r = Dcreate(path);
+        if (!r)
+            reload_drive(v->path[0]);
+        graf_mouse(0);
+        if (r == -36)
+            alert("[1][There is no room here|for another folder.][ OK ]");
+        else if (!r && v->handle && choose_name(v, name) >= 0)
+            rename_item(v, v->chosen);
+    }
+}
+
+/* ------------------------------------------------------------- information --- */
+
+/* "Dec 29, 2026, 15:22" */
+static char *append_date(char *to, u16 date, u16 time)
+{
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    u16 month = (date >> 5 & 15) - 1, minute = time >> 5 & 63;
+
+    for (short i = 0; i < 3; i++)
+        *to++ = month < 12 ? months[month * 3 + i] : '?';
+    *to++ = ' ';
+    to = copy_text(append_number(to, date & 31), ", ");
+    to = copy_text(append_number(to, (date >> 9) + 1980), ", ");
+    to = append_number(to, time >> 11);
+    *to++ = ':';
+    if (minute < 10)
+        *to++ = '0';
+    return append_number(to, minute);
+}
+
+/* "1 file", "12 files" */
+static char *append_count(char *to, u32 n, const char *what)
+{
+    to = append_number(to, n);
+    *to++ = ' ';
+    to = copy_text(to, what);
+    return n == 1 ? to : copy_text(to, "s");
+}
+
+static char *append_bytes(char *to, u32 n)
+{
+    to = append_count(to, n, "byte");
+    if (n >= 1024)
+        to = copy_text(append_size(copy_text(to, " ("), (n + 1023) >> 10), ")");
+    return to;
+}
+
+/* What is chosen: a file, which can be protected here; a folder or several things with
+   everything inside; or a drive */
+static void information(struct view *v)
+{
+    static char text[140], path[144];
+    static const char *const change[3] = { 0, "Cancel", "OK" }, *const only[3] = { 0, 0, "OK" };
+    const struct item *it = v->items[v->chosen];
+    short several = count_chosen(v), locked, was;
+    char *to = copy_text(text, it->name);
+
+    if (!v->path[0]) {
+        u32 space[4], kb[2];
+        long r;
+
+        graf_mouse(2);
+        r = Dfree(space, (it->name[copy_length(it->name) - 1] & 0x5F) - 'A' + 1);
+        graf_mouse(0);
+        if (r)
+            return;
+        for (short i = 0; i < 2; i++)
+            kb[i] = in_kb(space[i], space);
+        to = copy_text(append_size(copy_text(to, "|"), kb[1]), " for files|");
+        copy_text(append_size(to, kb[0]), " free");
+        form("Information", text, 0, 0, only, 3);
+        return;
+    }
+    if (several == 1 && it->kind != FOLDER) {
+        copy_text(copy_text(path, v->path), it->name);
+        was = Fattrib(path, 0, 0);
+        if (was < 0) {
+            tell(it->name, was);
+            return;
+        }
+        *to++ = '|';
+        to = append_bytes(to, it->size);
+        *to++ = '|';
+        append_date(to, it->date, it->time);
+        locked = was & 1;
+        if (form("Information", text, " Read only", &locked, change, 3) == 3 && locked != (was & 1))
+            tell(it->name, Fattrib(path, 1, (was & 0x26) | locked));
+        return;
+    }
+    {
+        long r;
+        short folders = 0;
+
+        copy_text(job.from, v->path);
+        job.to[0] = 0;
+        job.move = 0;
+        graf_mouse(2);
+        r = copy_begin(&job);
+        for (short i = 0; i < v->n && !r; i++)
+            if (is_chosen(v, i))
+                r = copy_list(&job, v->items[i]->name);
+        if (!r)
+            r = copy_measure(&job);
+        for (short i = 0; i < job.n && !r; i++)
+            folders += (job.list[i].attribute & 0x10) != 0;
+        copy_end(&job);
+        graf_mouse(0);
+        if (r) {
+            copy_text(reason(copy_text(text, "[1]["), job.trouble, r, v->path[0]), "][ OK ]");
+            alert(text);
+            return;
+        }
+        if (several > 1)
+            to = append_count(text, several, "item");
+        else
+            folders--;
+        *to++ = '|';
+        to = append_count(to, job.files, "file");
+        if (folders)
+            to = append_count(copy_text(to, ", "), folders, "folder");
+        *to++ = '|';
+        append_bytes(to, job.bytes);
+        form("Information", text, 0, 0, only, 3);
+    }
+}
+
+/* -------------------------------------------------------------- formatting --- */
+
+static short ask_format(struct formatting *f, long error)
+{
+    static char text[70];
+    char *to = copy_text(text, "[1][Drive ");
+
+    *to++ = 'A' + f->drive;
+    copy_text(to, error == -13 ? " is protected.][Cancel|Retry]" : " empty or read error.][Cancel|Retry]");
+    return alert_with(2, text) == 2;
+}
+
+/* Only one thing at a time, the percentage or a look at the mouse and the keys: with both the
+   next track would have to wait for another turn of the disk.   -> 1 if it is cancelled */
+static short show_format(struct formatting *f, short track)
+{
+    (void)f;
+    if (track & 1)
+        return cancelled();
+    show_percent((u16)((track + 2) * 100) / FORMAT_TRACKS, 1);
+    return 0;
+}
+
+static void format_floppy(char drive)
+{
+    static struct formatting f;
+    static char text[140];
+    char *to = copy_text(((struct text_info *)format_tree[F_TITLE].spec)->text, "Format drive ");
+    struct rect r;
+    long error;
+
+    *to++ = drive;
+    *to = 0;
+    format_tree[F_CANCEL].state = format_tree[F_OK].state = 0;
+    format_tree[F_720].state = SELECTED;
+    format_tree[F_360].state = 0;
+    r = center(format_tree);
+    aes_in[0] = 0;
+    aes_from[0] = format_tree;
+    error = aes(50) & 0x7FFF;
+    dial(3, &r);
+    if (error != F_OK)
+        return;
+    f.drive = drive - 'A';
+    f.sides = format_tree[F_360].state & SELECTED ? 1 : 2;
+    f.ask = ask_format;
+    f.show = show_format;
+    if (Mediach(f.drive) < 0)               /* with a single drive, the right disk has to be in it */
+        return;
+    to = copy_text((char *)progress[P_NAME].spec, "Drive ");
+    *to++ = drive;
+    *to = 0;
+    copy_text((char *)progress[P_COUNT].spec, f.sides == 2 ? "        720 KB" : "        360 KB");
+    show_percent(0, 0);
+    progress_box("Formatting");
+    error = format_disk(&f);
+    progress_box(0);
+    graf_mouse(2);
+    if (!error)
+        reload_drive(drive);
+    graf_mouse(0);
+    if (error == FORMAT_MEMORY) {
+        alert("[1][There is not enough memory.][ OK ]");
+    } else if (error && f.written) {        /* otherwise it is as it was */
+        alert(error == FORMAT_USELESS ? "[1][This disk is bad where|its folders would be.|It cannot be used.][ OK ]"
+                                      : "[1][The disk is not finished.|It has to be formatted|before it can be used.][ OK ]");
+    } else if (!error && f.bad) {
+        copy_text(append_size(copy_text(text, "[1][The disk is formatted.|"), f.bad), " are bad and will|not be used.][ OK ]");
+        alert(text);
+    }
+}
+
 static void click(short x, short y, short keys)
 {
     struct view *v = view_at(x, y);
-    short n, alone;
+    short n, alone, again;
 
     if (!v) {
         aes_in[0] = x;
@@ -1737,6 +2332,8 @@ static void click(short x, short y, short keys)
         return;
     }
     alone = is_chosen(v, n) && count_chosen(v) > 1;     /* the others go only if it is not dragged */
+    again = is_chosen(v, n) && !alone && v->path[0] &&  /* the name of the one that is chosen */
+            y >= v->tree[0].y + v->tree[n + 1].y + v->items[n]->icon.mono.text_y;
     if (!is_chosen(v, n))
         choose(v, n);
     v->chosen = n;
@@ -1751,6 +2348,8 @@ static void click(short x, short y, short keys)
         choose(v, n);
     if (click_again())
         open_item(v, n);
+    else if (again)
+        rename_item(v, n);
 }
 
 static void message(const short *m)
@@ -1897,12 +2496,14 @@ long main(struct page *page)
     ask_tree = tree_of(ASK);
     progress = tree_of(PROGRESS);
     question = tree_of(QUESTION);
+    format_tree = tree_of(FORMATTING);
     if (height == 200) {                    /* the title is blue */
         short blue = width == 320 ? 4 : 2;
 
         ((struct text_info *)ask_tree[ASK_NAME].spec)->colors = COLORS(blue, 0, 0, 7, blue);
         ((struct text_info *)progress[P_TITLE].spec)->colors = COLORS(blue, 0, 0, 7, blue);
         ((struct text_info *)question[Q_TITLE].spec)->colors = COLORS(blue, 0, 0, 7, blue);
+        ((struct text_info *)format_tree[F_TITLE].spec)->colors = COLORS(blue, 0, 0, 7, blue);
         progress[P_BAR].spec = BOX_SPEC(0, 0, COLORS(blue, 1, 0, 7, blue));
     } else {
         progress[P_BAR].spec = BOX_SPEC(0, 0, COLORS(1, 1, 0, 7, 1));

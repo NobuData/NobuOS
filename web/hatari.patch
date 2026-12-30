@@ -52,3 +52,52 @@ index 85f568f..b1e2942 100644
  {
  	/* Generate random seed */
  	Hatari_srand(time(NULL));
+diff --git a/src/fdc.c b/src/fdc.c
+index d3fea75..21eb8c7 100644
+--- a/src/fdc.c
++++ b/src/fdc.c
+@@ -5586,16 +5586,39 @@ static uint8_t FDC_ReadTrack_ST ( uint8_t Drive , uint8_t Track , uint8_t Side )
+ static uint8_t FDC_WriteTrack_ST ( uint8_t Drive , uint8_t Track , uint8_t Side , int TrackSize )
+ {
+ 	int	FrameCycles, HblCounterVideo, LineCycles;
++	int	i , k , Written = 0;
++	uint8_t	Byte , Sector = 0;
++	uint8_t	SectorData[ 512 ];
+ 
+ 	Video_GetPosition ( &FrameCycles , &HblCounterVideo , &LineCycles );
+ 
+-	LOG_TRACE(TRACE_FDC, "fdc write track not supported addr=0x%x drive=%d track=%d side=%d VBL=%d video_cyc=%d %d@%d pc=%x\n" ,
+-		FDC_GetDMAAddress(), Drive, Track, Side,
++	LOG_TRACE(TRACE_FDC, "fdc write track addr=0x%x drive=%d track=%d side=%d size=%d VBL=%d video_cyc=%d %d@%d pc=%x\n" ,
++		FDC_GetDMAAddress(), Drive, Track, Side, TrackSize,
+ 		nVBLs , FrameCycles, LineCycles, HblCounterVideo , M68000_GetPC() );
+ 
+-	Log_Printf(LOG_TODO, "FDC type III command 'write track' is not supported with ST/MSA files\n");
+-
+-	/* TODO : "Write track" should write all the sectors after extracting them from the track data ? */
++	/* An ST image has only the contents of its sectors: take these out of the track.  After
++	 * three sync bytes ($F5) comes $FE with track, side, sector and size, or $FB with data. */
++	for ( i=0 ; i+8<TrackSize ; i++ )
++	{
++		if ( FDC_Buffer_Read_Byte_pos ( i ) != 0xf5 || FDC_Buffer_Read_Byte_pos ( i+1 ) != 0xf5
++			|| FDC_Buffer_Read_Byte_pos ( i+2 ) != 0xf5 )
++			continue;
++		Byte = FDC_Buffer_Read_Byte_pos ( i+3 );
++		if ( Byte == 0xfe && FDC_Buffer_Read_Byte_pos ( i+8 ) == 0xf7 )
++			Sector = FDC_Buffer_Read_Byte_pos ( i+4 ) == Track && FDC_Buffer_Read_Byte_pos ( i+7 ) == 2
++				? FDC_Buffer_Read_Byte_pos ( i+6 ) : 0;
++		else if ( Byte == 0xfb && Sector && i+4+512 < TrackSize && FDC_Buffer_Read_Byte_pos ( i+4+512 ) == 0xf7 )
++		{
++			for ( k=0 ; k<512 ; k++ )
++				SectorData[ k ] = FDC_Buffer_Read_Byte_pos ( i+4+k );
++			if ( Floppy_WriteSectors ( Drive, SectorData, Sector, Track, Side, 1, NULL, NULL ) )
++				Written++;
++			Sector = 0;
++			i += 4+512;
++		}
++	}
++	if ( Written )
++		return 0;						/* No error */
+ 
+ 	/* Failed */
+ 	LOG_TRACE(TRACE_FDC, "fdc write track failed\n" );

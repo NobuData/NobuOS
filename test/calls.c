@@ -363,6 +363,7 @@ static void test_all(void)
     test_beside();
     test_launch();
     test_files();
+    test_formatting();
     test_copying();
 #endif
 }

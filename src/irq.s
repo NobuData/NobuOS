@@ -20,6 +20,14 @@ interrupts_init:
         move.b  d0,MFP_TACR.w
         move.b  d0,MFP_TBCR.w
 
+        pea     MSTE_CTL.w          | a Mega STE holds all interrupts back until it is told
+        jsr     probe_byte
+        addq.l  #4,sp
+        tst.l   d0
+        beq     1f
+        move.b  #0x14,SCU_SYSTEM.w  | vertical and horizontal blank
+        move.b  #0x60,SCU_VME.w     | MFP and serial chip
+1:
         lea     quiet(pc),a0
         move.l  a0,etv_timer.w
         move.w  #20,_timer_ms.w
