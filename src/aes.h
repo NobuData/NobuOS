@@ -91,6 +91,8 @@ extern void menu_ienable(struct object *tree, u16 item, short on, int shown);
 extern void menu_tnormal(struct object *tree, short title, short normal, int shown);
 extern void menu_text(struct object *tree, short item, const char *text);
 extern short menu_click(short click, short set);
+struct popup;
+extern short menu_popup(const struct popup *m, short x, short y, struct popup *chosen);
 extern short menu_register(short id, const char *name);
 extern const char *menu_name(short id, short after);
 

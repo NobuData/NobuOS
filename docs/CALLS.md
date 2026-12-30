@@ -26,7 +26,7 @@ return with nothing done.
 | | 0x3C, 0x41 | Fcreate, Fdelete | not a file that is open |
 | | 0x3D, 0x3E, 0x3F, 0x42 | Fopen, Fclose, Fread, Fseek | up to 40 open files; CON: AUX: PRN: too |
 | | 0x40 | Fwrite | fewer bytes than asked for if the disk is full; -36 (EACCDN) if the file was opened for reading |
-| | 0x43, 0x57 | Fattrib, Fdatime | |
+| | 0x43, 0x57 | Fattrib, Fdatime | a folder can be hidden: $12, with the bit for folders |
 | | 0x56 | Frename | files and folders also into another folder of the same drive |
 | | 0x45, 0x46 | Fdup, Fforce | |
 | | 0x4E, 0x4F | Fsfirst, Fsnext | |
@@ -156,6 +156,7 @@ objects, menus, dialogs and windows. Calls that are missing return 0.
 | 33 | menu_tnormal | |
 | 34 | menu_text | the new text must not be longer |
 | 35 | menu_register | 16 names; -1 when there is no more room |
+| 36 | menu_popup | a menu anywhere; it always fits on the screen, and does not scroll |
 | 37 | menu_click | from GEM/3: 1 for click, 0 for hover; the second word says whether to set it |
 | 40, 41, 45 | objc_add, objc_delete, objc_order | |
 | 42, 43 | objc_draw, objc_find | |

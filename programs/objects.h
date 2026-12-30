@@ -58,6 +58,11 @@ struct color_icon_block {
     struct color_icon *colors;
 };
 
+struct popup {                              /* for menu_popup */
+    struct object *tree;
+    short menu, item, scroll, keys;         /* the box with the entries, and one of them */
+};
+
 struct draw_block {                         /* for objects that the program draws */
     struct object *tree;
     short object, before, now;              /* states */

@@ -2065,6 +2065,7 @@ fdatime:
         rts
 
 | long Fattrib(const char *path, int set, int attributes)   -> the attributes
+| Those of a folder are only changed if they include the bit for folders: $12 hides it.
 fattrib:
         movem.l d3-d7/a3-a5,-(sp)
         movem.w 4(a0),d3/d7
@@ -2084,10 +2085,17 @@ fattrib:
         tst.w   (sp)
         beq     7f
         btst    #A_FOLDER,d0
-        bne     5f
+        beq     1f
+        btst    #A_FOLDER,d7                | a folder stays one, and has to be meant
+        beq     5f
         moveq   #0,d0
         move.b  d7,d0
+        andi.b  #0x36,d0                    | hidden or not, but never read only
+        bra     2f
+1:      moveq   #0,d0
+        move.b  d7,d0
         andi.b  #0x27,d0
+2:
         move.b  d0,E_ATTR(a0)
         move.l  d0,d7
         bsr     changed

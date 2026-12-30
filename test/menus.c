@@ -636,6 +636,72 @@ static void keep(const char *name, int ok)
     results[n_results++].ok = ok;
 }
 
+/* menu_popup at x, y while the steps are done.  -> the entry, or 0 */
+static short pop(short item, short x, short y)
+{
+    struct popup m = { menu, BOX1, item, 0, 0 }, chosen = { 0, 0, 0, 0, 0 };
+    short was;
+
+    play(steps);
+    aes_in[0] = x;
+    aes_in[1] = y;
+    aes_from[0] = &m;
+    aes_from[1] = &chosen;
+    was = aes(36);
+    finish_script();
+    n_steps = 0;
+    return chosen.tree != menu || chosen.menu != BOX1 ? -1 : was ? chosen.item : 0;
+}
+
+/* A menu anywhere: a click takes an entry, or closes it; so does letting go after the mouse
+   has moved with the button down.  It always fits on the screen. */
+static int popping(void)
+{
+    short bottom = (line == 8 ? 200 : 400) - 5 * line - 3, x = menu[BOX1].x, y = menu[BOX1].y, state = menu[OPEN].state;
+    int ok;
+
+    step(10, 'm', 0, 110, 100 + line + 3);
+    step(3, 'p', 0, 0, 0);
+    click(3);
+    snapshot = during;
+    ok = pop(0, 100, 100) == CLOSE && as_before() && at(during, 90, 110) == at(before, 90, 110) && at(during, 150, 98) == at(before, 150, 98);
+    for (short i = 101; i < 120; i++)       /* its border */
+        ok &= at(during, 99, i) && at(during, 99, i) == at(during, 99, 101);
+    /* beside it, on a line, and on what is disabled: nothing */
+    step(10, 'm', 0, 50, 50);
+    click(3);
+    ok &= pop(0, 100, 100) == 0 && as_before();
+    step(10, 'm', 0, 110, 100 + 3 * line + 3);
+    click(3);
+    ok &= pop(0, 100, 100) == 0 && as_before();
+    /* that entry comes to the place; both edges */
+    step(10, 'm', 0, 110, 103);
+    click(3);
+    ok &= pop(QUIT, 100, 100) == QUIT && as_before();
+    step(10, 'm', 0, wide - 20, bottom + 3);
+    click(3);
+    ok &= pop(0, wide - 5, 5000) == OPEN && as_before();
+    /* the button is down from the beginning: the right one, without moving; then moved */
+    step(3, 'm', 0, 110, 103);
+    step(3, 'b', 1, 0, 0);
+    play(steps);
+    finish_script();
+    n_steps = 0;
+    step(10, 'b', 0, 0, 0);
+    step(10, 'm', 0, 110, 100 + 4 * line + 3);
+    click(3);
+    ok &= pop(0, 100, 100) == QUIT;
+    step(3, 'm', 0, 110, 90);
+    step(3, 'b', 1, 0, 0);
+    play(steps);
+    finish_script();
+    n_steps = 0;
+    step(10, 'm', 1, 110, 103);
+    step(10, 'b', 0, 0, 0);
+    ok &= pop(0, 100, 100) == OPEN && as_before();
+    return ok && nothing_more() && menu[BOX1].x == x && menu[BOX1].y == y && menu[OPEN].state == state;
+}
+
 /* Called in user mode. */
 void test_menus(void)
 {
@@ -679,6 +745,7 @@ void test_menus(void)
     keep("menu gives pointer back", pointer());
     keep("menu_icheck _ienable _text", changing());
     by_click(1, 1);
+    keep("menu_popup", popping());
     aes_in[0] = 0;
     aes(30);
     to_title(3, FILE);

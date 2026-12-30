@@ -20,9 +20,9 @@ typedef unsigned short u16;
 typedef unsigned long u32;
 
 /* As tools/mkrsc.py numbers them when it makes desktop.rsc */
-enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, BY_NAME = 25, HOVER = 31 };
-enum { MENU, ICONS, ASK, PROGRESS, QUESTION, FORMATTING };      /* trees */
-enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT };       /* in ICONS */
+enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, THROW = 21, EMPTY, BY_NAME = 25, HOVER = 31 };
+enum { MENU, ICONS, ASK, PROGRESS, QUESTION, FORMATTING, POPUP };       /* trees */
+enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT, FULL_TRASH };    /* in ICONS */
 enum { ASK_NAME = 1, ASK_TEXT = 3, ASK_CANCEL, ASK_OK };
 enum { P_TITLE = 1, P_NAME, P_COUNT, P_PERCENT, P_FRAME, P_BAR, P_CANCEL };    /* in PROGRESS */
 enum { Q_TITLE = 1, Q_LINES, Q_CHECK = 5, Q_LABEL, Q_FIRST, Q_SKIP, Q_CANCEL };  /* in QUESTION */
@@ -36,6 +36,7 @@ struct item {
     char name[14];
     short kind;                             /* one of ICONS */
     short was;                              /* chosen before the rubber band or the drag */
+    char drive;                             /* in the trash: where it is */
     u16 time, date;
     u32 size;
     struct color_icon_block icon;
@@ -48,10 +49,16 @@ struct view {
     struct item **items;                    /* in their order */
     struct object *tree;                    /* a white box, then the items */
     struct rect before;                     /* full size */
-    char path[128];                         /* "" for the drives; ends with a backslash */
+    char path[128];                         /* "" for the drives, TRASH; else ends with a backslash */
     char info[48];
 };
 static struct view views[MOST];
+
+/* The trash is one place for the user.  Each hard disk has its part of it in a hidden folder:
+   so things go there and back at once, without being copied.  Floppies have none. */
+#define TRASH_PATH "*"
+static const char trash_name[] = "TRASH.SYS";
+static short trash_full;
 
 /* What is kept while a program runs */
 static struct state {
@@ -63,7 +70,7 @@ enum { MAGIC = 0x4E4F4255 };
 
 static short width, height, small, bar, screen;     /* small: the height of an icon's name */
 static short cell_w, cell_h, sort, ending;
-static struct object *menu, *icons, *ask_tree, *progress, *question, *format_tree;
+static struct object *menu, *icons, *ask_tree, *progress, *question, *format_tree, *popup;
 static struct object desk[DESK_OBJECTS];
 static struct rect room;                    /* the desktop without the bar; full windows end above the dock */
 
@@ -218,6 +225,23 @@ static u32 in_kb(u32 n, const u32 *space)
     return n;
 }
 
+/* "1 file", "12 files" */
+static char *append_count(char *to, u32 n, const char *what)
+{
+    to = append_number(to, n);
+    *to++ = ' ';
+    to = copy_text(to, what);
+    return n == 1 ? to : copy_text(to, "s");
+}
+
+static char *append_bytes(char *to, u32 n)
+{
+    to = append_count(to, n, "byte");
+    if (n >= 1024)
+        to = copy_text(append_size(copy_text(to, " ("), (n + 1023) >> 10), ")");
+    return to;
+}
+
 static int ends_with(const char *name, const char *end)
 {
     while (*name && *name != '.')
@@ -230,6 +254,41 @@ static int ends_with(const char *name, const char *end)
 }
 
 /* ------------------------------------------------------------- the contents --- */
+
+static int is_trash(const struct view *v)
+{
+    return v->path[0] == '*';
+}
+
+/* Does the window show a folder of a drive? */
+static int is_folder(const struct view *v)
+{
+    return v && v->path[0] && !is_trash(v);
+}
+
+/* The trash of a drive, as a path that ends with a backslash */
+static char *trash_of(char *to, char drive)
+{
+    *to++ = drive;
+    return copy_text(copy_text(copy_text(to, ":\\"), trash_name), "\\");
+}
+
+/* Has the drive a trash?  Something else of that name does not count. */
+static int has_trash(char drive)
+{
+    char path[20];
+    long r;
+
+    trash_of(path, drive)[-1] = 0;
+    r = Fattrib(path, 0, 0);
+    return r > 0 && (r & 0x12) == 0x12;
+}
+
+/* The folder that an item of a window is in.  -> the end */
+static char *folder_of(char *to, const struct view *v, const struct item *it)
+{
+    return is_trash(v) ? trash_of(to, it->drive) : copy_text(to, v->path);
+}
 
 static short kind_of(const struct dta *d)
 {
@@ -452,12 +511,14 @@ static void update_menu(void)
 
     enable(OPEN, v && v->chosen >= 0);
     enable(CLOSE, v != 0);
-    enable(UP, v && v->path[0]);
+    enable(UP, is_folder(v));
     enable(ALL, v && v->n);
-    enable(NEW, v && v->path[0]);
-    enable(RENAME, v && v->path[0] && count_chosen(v) == 1);
+    enable(NEW, is_folder(v));
+    enable(RENAME, is_folder(v) && count_chosen(v) == 1);
     enable(INFO, v && v->chosen >= 0);
     enable(FORMAT, floppy_of(v) != 0);
+    enable(THROW, is_folder(v) && v->chosen >= 0);
+    enable(EMPTY, trash_full);
 }
 
 /* One, and none else; -1 for none */
@@ -496,17 +557,23 @@ static int read_view(struct view *v, const char *path)
     struct object *tree;
     short n = 0, count = 0;
     u32 drives = Drvmap(), bytes;
-    char *to;
+    int trash = path[0] == '*';
+    char first = trash ? 'C' : 'A', last = trash ? 'P' : 'A', *to;
+    short attributes = trash ? 0x16 : 0x10; /* there everything counts: it will be deleted */
 
     Fsetdta(&d);
     if (path[0]) {
-        long r;
+        for (char drive = first; drive <= last; drive++) {
+            long r;
 
-        copy_text(copy_text(all, path), "*.*");
-        for (r = Fsfirst(all, 0x10); r == 0; r = Fsnext())
-            count += d.name[0] != '.';
-        if (r != -33 && r != -49)
-            return r == -34 ? 0 : -2;
+            if (trash && (!(drives >> (drive - 'A') & 1) || !has_trash(drive)))
+                continue;
+            copy_text(trash ? trash_of(all, drive) : copy_text(all, path), "*.*");
+            for (r = Fsfirst(all, attributes); r == 0; r = Fsnext())
+                count += d.name[0] != '.';
+            if (r != -33 && r != -49)
+                return r == -34 ? 0 : -2;
+        }
     } else {
         for (short i = 0; i < 16; i++)
             count += drives >> i & 1;
@@ -518,15 +585,21 @@ static int read_view(struct view *v, const char *path)
     items = (struct item **)(tree + count + 1);
     it = (struct item *)(items + count + 1);
     if (path[0]) {
-        for (long r = Fsfirst(all, 0x10); r == 0 && n < count; r = Fsnext()) {
-            if (d.name[0] == '.')
+        for (char drive = first; drive <= last; drive++) {
+            if (trash && (!(drives >> (drive - 'A') & 1) || !has_trash(drive)))
                 continue;
-            copy_text(it->name, d.name);
-            it->kind = kind_of(&d);
-            it->time = d.time;
-            it->date = d.date;
-            it->size = d.attribute & 0x10 ? 0 : d.size;
-            items[n++] = it++;
+            copy_text(trash ? trash_of(all, drive) : copy_text(all, path), "*.*");
+            for (long r = Fsfirst(all, attributes); r == 0 && n < count; r = Fsnext()) {
+                if (d.name[0] == '.')
+                    continue;
+                copy_text(it->name, d.name);
+                it->kind = kind_of(&d);
+                it->drive = drive;
+                it->time = d.time;
+                it->date = d.date;
+                it->size = d.attribute & 0x10 ? 0 : d.size;
+                items[n++] = it++;
+            }
         }
         sort_items(items, n);
     } else {
@@ -565,7 +638,7 @@ static int read_view(struct view *v, const char *path)
 
     to = append_number(v->info, n);
     to = copy_text(to, path[0] ? n == 1 ? " item" : " items" : n == 1 ? " drive" : " drives");
-    if (path[0]) {
+    if (path[0] && !trash) {
         u32 space[4];
 
         if (Dfree(space, (path[0] & 0x5F) - 'A' + 1) == 0) {
@@ -579,7 +652,7 @@ static int read_view(struct view *v, const char *path)
 
 static void name_view(struct view *v)
 {
-    wind_text(v->handle, 2, v->path[0] ? v->path : "Drives");
+    wind_text(v->handle, 2, is_trash(v) ? "Trash" : v->path[0] ? v->path : "Drives");
     wind_text(v->handle, 3, v->info);
 }
 
@@ -641,6 +714,12 @@ static struct view *open_view(const char *path, const struct rect *at)
         r.h = least(cell_h * (path[0] ? 3 : 2) + (height == 400 ? 90 : 46), room.h - 6);
         r.x = 8 + (path[0] ? 40 : 0) + shift;
         r.y = room.y + 4 + (path[0] ? bar : 0) + (shift >> (height == 400 ? 0 : 1));
+        if (path[0] == '*') {               /* above the can, and smaller: things are dragged out of it */
+            r.w = least(cell_w * 2 + 24, room.w);
+            r.h = least(cell_h * 2 + (height == 400 ? 60 : 34), room.h);
+            r.x = room.w - r.w - 4;
+            r.y = room.y + room.h - r.h - 2;
+        }
         if (r.x + r.w > room.w)
             r.x = room.w - r.w;
         if (r.y + r.h > room.y + room.h)
@@ -675,17 +754,19 @@ static void close_view(struct view *v)
     update_menu();
 }
 
-/* One window for the drives is enough. */
-static void show_drives(void)
+/* One window for the drives is enough, and one for the trash. */
+static void show_place(const char *path)
 {
     for (short i = 0; i < MOST; i++)
-        if (views[i].handle && !views[i].path[0]) {
+        if (views[i].handle && copy_equal(views[i].path, path)) {
             wind_set(views[i].handle, 10, 0, 0, 0, 0);
             update_menu();
             return;
         }
-    open_view("", 0);
+    open_view(path, 0);
 }
+
+static void show_drives(void) { show_place(""); }
 
 static void scroll_to(struct view *v, short top)
 {
@@ -761,6 +842,10 @@ static void open_item(struct view *v, short i)
         open_view(path, 0);
         return;
     }
+    if (is_trash(v)) {
+        alert("[4][This is in the trash.|Drag it out to use it.][ OK ]");
+        return;
+    }
     if (it->kind == FOLDER) {
         if (copy_length(v->path) + copy_length(it->name) > 125)
             return;
@@ -818,6 +903,25 @@ static void go_up(struct view *v)
 
 /* ---------------------------------------------------------------- the desk --- */
 
+/* Is there anything in the trash? */
+static short look_for_trash(void)
+{
+    static struct dta d;
+    char all[24];
+    u32 drives = Drvmap();
+
+    Fsetdta(&d);
+    for (char drive = 'C'; drive <= 'P'; drive++) {
+        if (!(drives >> (drive - 'A') & 1) || !has_trash(drive))
+            continue;
+        copy_text(trash_of(all, drive), "*.*");
+        for (long r = Fsfirst(all, 0x16); !r; r = Fsnext())
+            if (d.name[0] != '.')
+                return 1;
+    }
+    return 0;
+}
+
 static void build_desk(void)
 {
     short w = 88, h = 26, x = ((width - w) >> 1) & -8, y;
@@ -829,7 +933,8 @@ static void build_desk(void)
     put(&desk[DOCK], G_BOX, BOX_SPEC(0, 1, COLORS(1, 1, 0, 7, 0)), x, y, w, h);
     put(&desk[DOCK_FOLDER], G_CICON, icons[FOLDER].spec, 7, 3, 32, 20);
     put(&desk[DOCK_LINE], G_BOX, BOX_SPEC(0, 0, COLORS(1, 1, 0, 7, width == 320 ? 9 : 1)), 43, 5, 1, 16);
-    put(&desk[DOCK_TRASH], G_CICON, icons[TRASH].spec, 48, 3, 32, 20);
+    trash_full = look_for_trash();
+    put(&desk[DOCK_TRASH], G_CICON, icons[trash_full ? FULL_TRASH : TRASH].spec, 48, 3, 32, 20);
     desk[ROOT].next = -1;
     desk[ROOT].head = desk[ROOT].tail = DOCK;
     desk[DOCK].next = ROOT;
@@ -869,13 +974,26 @@ static void light(short n, short on)
     wind_update(0);
 }
 
+/* The trash can shows whether something is in it. */
+static void trash_changed(void)
+{
+    short full = look_for_trash();
+
+    if (full != trash_full) {
+        trash_full = full;
+        desk[DOCK_TRASH].spec = icons[full ? FULL_TRASH : TRASH].spec;
+        light(DOCK_TRASH, 0);
+    }
+    update_menu();
+}
+
 static void use_dock(short n)
 {
     light(n, 1);
     if (n == DOCK_FOLDER)
         show_drives();
     else
-        alert("[4][The trash does not work yet.|It comes in a later version.][ OK ]");
+        show_place(TRASH_PATH);
     light(n, 0);
 }
 
@@ -885,6 +1003,8 @@ static void new_folder(struct view *v);
 static void rename_item(struct view *v, short i);
 static void information(struct view *v);
 static void format_floppy(char drive);
+static void throw_away(struct view *v);
+static void empty_trash(void);
 
 static void sort_by(short how)
 {
@@ -907,7 +1027,7 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = copy_text(text, "[4][NobuOS, milestone 21|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 22|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
     copy_text(to, " of memory free][ OK ]");
@@ -938,16 +1058,24 @@ static void chosen_from_menu(short item)
         break;
     case DRIVES: show_drives(); break;
     case NEW:
-        if (v && v->path[0])
+        if (is_folder(v))
             new_folder(v);
         break;
     case RENAME:
-        if (v && v->path[0] && count_chosen(v) == 1)
+        if (is_folder(v) && count_chosen(v) == 1)
             rename_item(v, v->chosen);
         break;
     case INFO:
         if (v && v->chosen >= 0)
             information(v);
+        break;
+    case THROW:
+        if (is_folder(v) && v->chosen >= 0)
+            throw_away(v);
+        break;
+    case EMPTY:
+        if (trash_full)
+            empty_trash();
         break;
     case FORMAT:
         if (floppy_of(v))
@@ -999,6 +1127,8 @@ static void key(u16 k)
         chosen_from_menu(NEW);
     else if (c == 9 && k != 0x0F09)         /* not Tab */
         chosen_from_menu(INFO);
+    else if (c == 127)
+        chosen_from_menu(THROW);
     else if (k == 0x3C00)
         chosen_from_menu(RENAME);
     else if (!v)
@@ -1310,6 +1440,7 @@ struct target {
     struct view *v;                         /* 0: no window */
     short item;                             /* a folder or drive in it, or -1 */
     short dock;                             /* or the folder or the trash can in the dock, or 0 */
+    short trash;                            /* a window with the trash, or the can */
     char path[128];                         /* "": it cannot go there */
 };
 
@@ -1319,6 +1450,7 @@ static void find_target(const struct view *from, short x, short y, struct target
 
     t->v = 0;
     t->item = -1;
+    t->trash = 0;
     t->path[0] = 0;
     aes_in[0] = x;
     aes_in[1] = y;
@@ -1326,12 +1458,17 @@ static void find_target(const struct view *from, short x, short y, struct target
         t->dock = find(desk, x, y);
         if (t->dock != DOCK_FOLDER && t->dock != DOCK_TRASH)
             t->dock = 0;
+        t->trash = t->dock == DOCK_TRASH;
         return;
     }
     t->dock = 0;
     t->v = view_at(x, y);
     if (!t->v)
         return;
+    if (is_trash(t->v)) {
+        t->trash = 1;
+        return;
+    }
     t->item = item_at(t->v, x, y);
     it = t->item < 0 ? 0 : t->v->items[t->item];
     if (!t->v->path[0]) {                   /* the drives */
@@ -1367,10 +1504,10 @@ static void light_target(const struct target *t, int on)
     set_chosen(t->v, t->item, on || was);
 }
 
-/* Control or Alternate, or another drive: copy.  Else it moves. */
+/* Control or Alternate, or another drive: copy.  Else it moves, and always out of the trash. */
 static int copies(const struct view *from, const struct target *t, short keys)
 {
-    return t->path[0] && (keys & 12 || t->path[0] != from->path[0]);
+    return t->path[0] && (keys & 12 || (!is_trash(from) && t->path[0] != from->path[0]));
 }
 
 static void carry(struct view *from, const char *to, int copy);
@@ -1458,15 +1595,18 @@ static void drag(struct view *v, short i, short x, short y, short keys)
         Mfree(ghost.memory);
     wind_update(2);
     wind_update(0);
-    if (target->dock == DOCK_TRASH)
-        use_dock(DOCK_TRASH);
-    else if (target->path[0])
+    if (target->trash) {
+        if (!is_trash(v))
+            throw_away(v);
+    } else if (target->path[0]) {
         carry(v, target->path, copies(v, target, keys));
+    }
 }
 
 /* --------------------------------------------------------- copying, moving --- */
 
 static struct copying job;
+static const char *doing;                   /* the title of its questions */
 
 static void draw_progress(short n) { draw_form(progress, n, 0); }
 
@@ -1637,7 +1777,7 @@ static short ask_each(char *text, const char *first_answer, short standard, shor
 {
     const char *const answers[3] = { first_answer, "Skip", "Cancel" };
 
-    return form(job.move ? "Moving" : "Copying", text, " Apply to All", all, answers, standard);
+    return form(doing, text, " Apply to All", all, answers, standard);
 }
 
 /* An error in the middle.  -> COPY_RETRY, COPY_SKIP or COPY_CANCEL */
@@ -1741,24 +1881,97 @@ static int agreed(void)
     return !job.move && answer == 1;
 }
 
-/* Copy or move what is chosen in a window to the folder `to`. */
-static void carry(struct view *from, const char *to, int copy)
+/* An error that ended everything before it began */
+static void trouble(long error)
 {
-    char here = from->path[0], there = to[0];
+    static char text[140];
+
+    copy_text(reason(copy_text(text, "[1]["), job.trouble, error, 0), "][ OK ]");
+    alert(text);
+}
+
+/* How much something is, with all that is inside */
+struct sum { u32 files, folders, bytes; };
+
+/* "2 files, 1 folder|1234 bytes (2 KB)" */
+static char *append_sum(char *to, const struct sum *sum)
+{
+    to = append_count(to, sum->files, "file");
+    if (sum->folders)
+        to = append_count(copy_text(to, ", "), sum->folders, "folder");
+    *to++ = '|';
+    return append_bytes(to, sum->bytes);
+}
+
+/* Add what is chosen in window v and is in the folder `path`; without v all that is there. */
+static long measure(const struct view *v, const char *path, struct sum *sum)
+{
+    long r;
+
+    copy_text(job.from, path);
+    job.to[0] = 0;
+    job.move = 0;
+    r = copy_begin(&job);
+    if (!r && !v)
+        r = copy_list_all(&job);
+    for (short i = 0; v && i < v->n && !r; i++)
+        if (is_chosen(v, i) && (!is_trash(v) || v->items[i]->drive == path[0]))
+            r = copy_list(&job, v->items[i]->name);
+    if (!r)
+        r = copy_measure(&job);
+    for (short i = 0; i < job.n && !r; i++)
+        sum->folders += (job.list[i].attribute & 0x10) != 0;
+    if (!r) {
+        sum->files += job.files;
+        sum->bytes += job.bytes;
+    }
+    copy_end(&job);
+    return r;
+}
+
+/* From job.from; then a list, and erase() with the error so far */
+static long begin_erasing(void)
+{
+    job.to[0] = 0;
+    job.move = 1;
+    job.ask = ask_copy;
+    doing = "Deleting";
+    skip_all = skipped = 0;
+    return copy_begin(&job);
+}
+
+static long erase(long r)
+{
+    if (!r)
+        r = copy_measure(&job);
+    if (r)
+        trouble(r);
+    else
+        r = copy_erase(&job);
+    copy_end(&job);
+    return r;
+}
+
+/* What is chosen in a window and is in the folder `path`.  With `apart` names that are taken
+   get a number.   -> 1 if something may have changed */
+static int carry_from(struct view *from, const char *path, const char *to, int copy, int apart)
+{
     long r;
     int go = 0;
 
-    if (!copy && copy_equal(from->path, to))
-        return;                             /* it is there */
-    copy_text(job.from, from->path);
+    if (!copy && copy_equal(path, to))
+        return 0;                           /* it is there */
+    copy_text(job.from, path);
     copy_text(job.to, to);
     job.move = !copy;
+    job.apart = apart;
+    doing = copy ? "Copying" : "Moving";
     job.ask = ask_copy;
     job.show = show_progress;
     graf_mouse(2);
     r = copy_begin(&job);
     for (short i = 0; i < from->n && !r; i++)
-        if (is_chosen(from, i))
+        if (is_chosen(from, i) && (!is_trash(from) || from->items[i]->drive == path[0]))
             r = copy_list(&job, from->items[i]->name);
     if (!r)
         r = copy_check(&job);
@@ -1769,7 +1982,7 @@ static void carry(struct view *from, const char *to, int copy)
         copy_text(reason(copy_text(text, "[1]["), job.trouble, r, 0), "][ OK ]");
         copy_end(&job);
         alert(text);
-        return;
+        return 0;
     }
     skip_all = skipped = 0;
     if (agreed()) {
@@ -1778,7 +1991,7 @@ static void carry(struct view *from, const char *to, int copy)
             graf_mouse(2);
         else {
             show_progress(&job, 0);
-            progress_box(job.move ? "Moving" : "Copying");
+            progress_box(doing);
         }
         copy_go(&job);
         if (job.same)
@@ -1796,13 +2009,172 @@ static void carry(struct view *from, const char *to, int copy)
         }
     }
     copy_end(&job);
+    return go;
+}
+
+/* Is something chosen in the trash that is on this drive? */
+static int chosen_on(const struct view *v, char drive)
+{
+    for (short i = 0; i < v->n; i++)
+        if (is_chosen(v, i) && v->items[i]->drive == drive)
+            return 1;
+    return 0;
+}
+
+/* Windows that show the trash, and the can in the dock */
+static void reload_trash(void)
+{
+    for (short i = 0; i < MOST; i++)
+        if (views[i].handle && is_trash(&views[i]))
+            reload(&views[i]);
+    trash_changed();
+}
+
+/* Copy or move what is chosen in a window to the folder `to`. */
+static void carry(struct view *from, const char *to, int copy)
+{
+    char here = from->path[0], path[20];
+    int go = 0, out = is_trash(from);
+
+    if (!out)
+        go = carry_from(from, from->path, to, copy, 0);
+    for (char drive = 'C'; out && drive <= 'P'; drive++)
+        if (chosen_on(from, drive)) {
+            trash_of(path, drive);
+            go |= carry_from(from, path, to, copy, 0);
+        }
     if (!go)
         return;
     graf_mouse(2);
-    if (!copy && here != there)
+    if (!out && !copy && here != to[0])
         reload_drive(here);
-    reload_drive(there);
+    reload_drive(to[0]);
+    if (out)
+        reload_trash();
     graf_mouse(0);
+}
+
+/* --------------------------------------------------------------- the trash --- */
+
+/* The folder for the trash of a hard disk, which is made when it is needed.   -> is it there? */
+static int make_trash(char drive)
+{
+    char path[20];
+
+    if (has_trash(drive))
+        return 1;
+    trash_of(path, drive)[-1] = 0;
+    return Dcreate(path) == 0 && Fattrib(path, 1, 0x12) >= 0;
+}
+
+/* What is chosen goes to the trash.  Where there is none it is deleted, after a question. */
+static void throw_away(struct view *v)
+{
+    static const char *const answers[3] = { 0, "Cancel", "Delete" };
+    static char text[100];
+    char drive = v->path[0], to[20], *end;
+    int go;
+    long r;
+
+    if (drive > 'B' && make_trash(drive)) {
+        trash_of(to, drive);
+        go = carry_from(v, v->path, to, 0, 1);
+    } else {
+        short n = count_chosen(v);
+
+        end = n > 1 ? append_count(text, n, "item") : copy_text(text, v->items[v->chosen]->name);
+        end = copy_text(end, "|Drive ");
+        *end++ = drive;
+        copy_text(end, n > 1 ? " has no trash:|they are deleted for good." : " has no trash:|it is deleted for good.");
+        if (form("Deleting", text, 0, 0, answers, 2) != 3)
+            return;
+        copy_text(job.from, v->path);
+        graf_mouse(2);
+        r = begin_erasing();
+        for (short i = 0; i < v->n && !r; i++)
+            if (is_chosen(v, i))
+                r = copy_list(&job, v->items[i]->name);
+        erase(r);
+        graf_mouse(0);
+        go = 1;
+    }
+    if (!go)
+        return;
+    graf_mouse(2);
+    reload_drive(drive);
+    reload_trash();
+    graf_mouse(0);
+}
+
+/* Everything in it is deleted, on all drives, after one question. */
+static void empty_trash(void)
+{
+    static const char *const answers[3] = { 0, "Cancel", "Empty" };
+    static char text[100];
+    struct sum sum = { 0, 0, 0 };
+    char *to;
+    long r = 0;
+    u32 drives = Drvmap(), had = 0;
+
+    graf_mouse(2);
+    for (char drive = 'C'; drive <= 'P' && !r; drive++)
+        if (drives >> (drive - 'A') & 1 && has_trash(drive)) {
+            char path[20];
+
+            had |= 1UL << (drive - 'A');
+            trash_of(path, drive);
+            r = measure(0, path, &sum);
+        }
+    graf_mouse(0);
+    if (r) {
+        trouble(r);
+        return;
+    }
+    to = append_sum(text, &sum);
+    copy_text(to, "|are deleted for good.");
+    if (form("Empty the trash", text, 0, 0, answers, 2) != 3)
+        return;
+    graf_mouse(2);
+    for (char drive = 'C'; drive <= 'P'; drive++)
+        if (had >> (drive - 'A') & 1) {
+            char *end = trash_of(job.from, drive);
+
+            r = begin_erasing();
+            if (!r)
+                r = copy_list_all(&job);
+            r = erase(r);
+            end[-1] = 0;
+            Ddelete(job.from);              /* the next thing makes it again */
+            reload_drive(drive);
+            if (r)
+                break;
+        }
+    reload_trash();
+    graf_mouse(0);
+}
+
+/* The right button on something in the dock */
+static void right_click(short x, short y)
+{
+    struct popup menu = { popup, 0, 1, 0, 0 }, chosen;
+
+    aes_in[0] = x;
+    aes_in[1] = y;
+    if (aes(106) || find(desk, x, y) != DOCK_TRASH) {
+        aes_set(0, 1, 3, 0, 0, 0);          /* nothing: until it is let go */
+        aes(21);
+        return;
+    }
+    popup[1].state = trash_full ? 0 : DISABLED;
+    light(DOCK_TRASH, 1);
+    aes_in[0] = x;
+    aes_in[1] = desk[ROOT].y + desk[DOCK].y - popup[0].h - 3;
+    aes_from[0] = &menu;
+    aes_from[1] = &chosen;
+    x = aes(36);
+    light(DOCK_TRASH, 0);
+    if (x)
+        empty_trash();
 }
 
 /* ---------------------------------------------------------------- renaming --- */
@@ -2135,23 +2507,6 @@ static char *append_date(char *to, u16 date, u16 time)
     return append_number(to, minute);
 }
 
-/* "1 file", "12 files" */
-static char *append_count(char *to, u32 n, const char *what)
-{
-    to = append_number(to, n);
-    *to++ = ' ';
-    to = copy_text(to, what);
-    return n == 1 ? to : copy_text(to, "s");
-}
-
-static char *append_bytes(char *to, u32 n)
-{
-    to = append_count(to, n, "byte");
-    if (n >= 1024)
-        to = copy_text(append_size(copy_text(to, " ("), (n + 1023) >> 10), ")");
-    return to;
-}
-
 /* What is chosen: a file, which can be protected here; a folder or several things with
    everything inside; or a drive */
 static void information(struct view *v)
@@ -2179,7 +2534,7 @@ static void information(struct view *v)
         return;
     }
     if (several == 1 && it->kind != FOLDER) {
-        copy_text(copy_text(path, v->path), it->name);
+        copy_text(folder_of(path, v, it), it->name);
         was = Fattrib(path, 0, 0);
         if (was < 0) {
             tell(it->name, was);
@@ -2195,38 +2550,28 @@ static void information(struct view *v)
         return;
     }
     {
-        long r;
-        short folders = 0;
+        struct sum sum = { 0, 0, 0 };
+        long r = 0;
 
-        copy_text(job.from, v->path);
-        job.to[0] = 0;
-        job.move = 0;
         graf_mouse(2);
-        r = copy_begin(&job);
-        for (short i = 0; i < v->n && !r; i++)
-            if (is_chosen(v, i))
-                r = copy_list(&job, v->items[i]->name);
-        if (!r)
-            r = copy_measure(&job);
-        for (short i = 0; i < job.n && !r; i++)
-            folders += (job.list[i].attribute & 0x10) != 0;
-        copy_end(&job);
+        if (!is_trash(v))
+            r = measure(v, v->path, &sum);
+        for (char drive = 'C'; is_trash(v) && drive <= 'P' && !r; drive++)
+            if (chosen_on(v, drive)) {
+                trash_of(path, drive);
+                r = measure(v, path, &sum);
+            }
         graf_mouse(0);
         if (r) {
-            copy_text(reason(copy_text(text, "[1]["), job.trouble, r, v->path[0]), "][ OK ]");
-            alert(text);
+            trouble(r);
             return;
         }
         if (several > 1)
             to = append_count(text, several, "item");
         else
-            folders--;
+            sum.folders--;
         *to++ = '|';
-        to = append_count(to, job.files, "file");
-        if (folders)
-            to = append_count(copy_text(to, ", "), folders, "folder");
-        *to++ = '|';
-        append_bytes(to, job.bytes);
+        append_sum(to, &sum);
         form("Information", text, 0, 0, only, 3);
     }
 }
@@ -2332,7 +2677,7 @@ static void click(short x, short y, short keys)
         return;
     }
     alone = is_chosen(v, n) && count_chosen(v) > 1;     /* the others go only if it is not dragged */
-    again = is_chosen(v, n) && !alone && v->path[0] &&  /* the name of the one that is chosen */
+    again = is_chosen(v, n) && !alone && is_folder(v) &&  /* the name of the one that is chosen */
             y >= v->tree[0].y + v->tree[n + 1].y + v->items[n]->icon.mono.text_y;
     if (!is_chosen(v, n))
         choose(v, n);
@@ -2497,6 +2842,7 @@ long main(struct page *page)
     progress = tree_of(PROGRESS);
     question = tree_of(QUESTION);
     format_tree = tree_of(FORMATTING);
+    popup = tree_of(POPUP);
     if (height == 200) {                    /* the title is blue */
         short blue = width == 320 ? 4 : 2;
 
@@ -2526,13 +2872,17 @@ long main(struct page *page)
         short what;
 
         aes_in[0] = MU_KEYBD | MU_BUTTON | MU_MESAG;
-        aes_in[1] = aes_in[2] = aes_in[3] = 1;
+        aes_in[1] = 0x101;                  /* any button: not all of them up */
+        aes_in[2] = 3;
+        aes_in[3] = 0;
         aes_from[0] = m;
         what = aes(25);
         if (what & MU_MESAG)
             message(m);
         if (what & MU_KEYBD)
             key(aes_out[5]);
+        else if (what & MU_BUTTON && !(what & MU_MESAG) && aes_out[3] & 2)
+            right_click(aes_out[1], aes_out[2]);
         else if (what & MU_BUTTON && !(what & MU_MESAG))
             click(aes_out[1], aes_out[2], aes_out[4]);
     }

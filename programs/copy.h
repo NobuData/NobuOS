@@ -10,6 +10,7 @@
  * of a drive, and with a single floppy drive the disks change once and not for every file.
  *
  *     copy_begin, copy_list, copy_check, the questions, copy_go, copy_end
+ *     copy_begin, copy_list, copy_measure, the question, copy_erase, copy_end
  */
 #ifndef COPY_H
 #define COPY_H
@@ -33,6 +34,7 @@ struct copying {
     /* What the caller fills in */
     char from[128], to[128];                /* folders; they end with a backslash */
     short move, fits;                       /* fits: leave out the rest */
+    short apart;                            /* names that are taken there get a number, nobody is asked */
     short (*ask)(struct copying *c, const char *name, long error, char drive);
     short (*show)(struct copying *c, const char *name);    /* 1 = cancel */
     /* What it can read */
@@ -167,6 +169,19 @@ static struct entry *copy_add(struct copying *c, short parent)
     return e;
 }
 
+/* Everything that is in c->from.  0 or an error */
+static __attribute__((unused)) long copy_list_all(struct copying *c)
+{
+    long r;
+
+    c->trouble = c->from;
+    copy_text(copy_text(c->path, c->from), "*.*");
+    for (r = copy_look(c, c->path); !r; r = Fsnext())
+        if (c->dta.name[0] != '.' && !copy_add(c, -1))
+            return COPY_MEMORY;
+    return r == -33 || r == -49 ? 0 : r;
+}
+
 /* Something that was chosen, by its name in c->from.  0 or an error */
 static long copy_list(struct copying *c, const char *name)
 {
@@ -192,7 +207,7 @@ static long copy_list(struct copying *c, const char *name)
     return e ? 0 : COPY_MEMORY;
 }
 
-/* A copy beside the original needs another name: NAME_2.EXT */
+/* A name that is taken gets a number: NAME_2.EXT, up to NAM_999.EXT */
 static long copy_rename(struct copying *c, struct entry *e)
 {
     short stem = 0, dot;
@@ -200,14 +215,20 @@ static long copy_rename(struct copying *c, struct entry *e)
     while (e->name[stem] && e->name[stem] != '.')
         stem++;
     dot = stem;
-    if (stem > 6)
-        stem = 6;
-    for (char digit = '2'; digit <= '9'; digit++) {
+    for (short n = 2; n < 1000; n++) {
+        short digits = n < 10 ? 1 : n < 100 ? 2 : 3, at = stem > 7 - digits ? 7 - digits : stem, k;
+        unsigned short left = n;
         long r;
 
-        e->as[stem] = '_';
-        e->as[stem + 1] = digit;
-        copy_text(e->as + stem + 2, e->name + dot);
+        e->as[at] = '_';
+        for (k = digits; k; k--, left /= 10)
+            e->as[at + k] = '0' + left % 10;
+        copy_text(e->as + at + digits + 1, e->name + dot);
+        for (k = 0; k < c->n; k++)          /* nor may it be the name of another one of these */
+            if (&c->list[k] != e && (copy_equal(c->list[k].name, e->as) || copy_equal(c->list[k].as, e->as)))
+                break;
+        if (k < c->n)
+            continue;
         copy_text(copy_text(c->path, c->to), e->as);
         r = copy_look(c, c->path);
         if (r == -33)
@@ -264,10 +285,15 @@ static long copy_check(struct copying *c)
     short longest = copy_length(c->from) > copy_length(c->to) ? copy_length(c->from) : copy_length(c->to), top = c->n;
     long r;
 
-    if (copy_equal(c->from, c->to))
+    if (c->apart || copy_equal(c->from, c->to))
         for (short i = 0; i < c->n; i++) {
             c->trouble = c->list[i].name;
-            r = copy_rename(c, &c->list[i]);
+            copy_text(copy_text(c->path, c->to), c->trouble);
+            r = copy_look(c, c->path);
+            if (r == -33)
+                continue;
+            if (!r)
+                r = copy_rename(c, &c->list[i]);
             if (r)
                 return r;
         }
@@ -718,6 +744,19 @@ static long copy_go(struct copying *c)
     }
     if (c->move)
         copy_folders(c);
+    return cancelled ? COPY_CANCELLED : 0;
+}
+
+/* After copy_begin with move and no `to`, a list and copy_measure: all of it is deleted, what
+   is read only, too.  0, or COPY_CANCELLED */
+static __attribute__((unused)) long copy_erase(struct copying *c)
+{
+    short cancelled = 0;
+
+    for (short i = 0; i < c->n; i++)
+        c->list[i].state = C_DONE;
+    copy_delete(c, 0, c->n, &cancelled);
+    copy_folders(c);
     return cancelled ? COPY_CANCELLED : 0;
 }
 

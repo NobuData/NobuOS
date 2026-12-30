@@ -70,7 +70,7 @@ the other. The battery-backed memory is small, so window positions are only in t
 | Objects | objc_draw, objc_find, objc_offset, objc_add, objc_delete, objc_order, objc_edit, objc_change |
 | Resources | rsrc_load, rsrc_free, rsrc_gaddr, rsrc_saddr, rsrc_obfix |
 | Mouse | graf_mouse, graf_mkstate, graf_handle, graf_rubberbox, graf_dragbox, graf_movebox, graf_growbox, graf_shrinkbox, graf_watchbox, graf_slidebox |
-| Menus | menu_bar, menu_icheck, menu_ienable, menu_tnormal, menu_text, menu_register, menu_click |
+| Menus | menu_bar, menu_icheck, menu_ienable, menu_tnormal, menu_text, menu_register, menu_popup, menu_click |
 | Dialogs | form_do, form_dial, form_alert, form_error, form_center, form_keybd, form_button, fsel_input, fsel_exinput |
 | Windows | wind_create, wind_open, wind_close, wind_delete, wind_get, wind_set, wind_find, wind_update, wind_calc, wind_new |
 | Shell | shel_read, shel_write, shel_get, shel_put, shel_find, shel_envrn, scrp_read, scrp_write |
@@ -97,6 +97,10 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
 - **The trash is a place.** On a hard disk, things move to a hidden folder and stay there
   until the trash is emptied, also from a menu that a right click on it opens. On a floppy
   there is little room, so they are deleted at once, after a question.
+- **Trash is trash.** It keeps no record of where something was. It is restored by dragging
+  it out, to wherever it should be; that always moves it.
+- **Names in the trash** may be taken already: then the new one gets a number, as in NAME_2.
+- **Emptying** asks once, with the number of files and their size, for all drives.
 - **The dock goes while a program runs.** The program gets the whole screen, and the dock is
   back when it ends. On the desktop, windows at full size end above the dock.
 - **A box shows the progress** while a program is loaded, from 0 to 100 %, and goes when the
