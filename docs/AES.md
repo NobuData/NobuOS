@@ -16,7 +16,8 @@ accessories, marked with an N until the system has a logo. Every program has it.
 
 ![The N menu](desktop/low-n.png)
 
-- The N menu holds the program's "About" line, System Settings, and then all accessories. The AES draws the
+- The N menu holds the program's "About" line, System Settings, and then, below a line of
+  their own, all accessories. The AES draws the
   list itself, so there can be more than the six that TOS has room for.
 - Menus open with a click. In GEM they opened when the mouse touched a title, which got in
   the way of windows near the top. System Settings chooses between click and hover, for

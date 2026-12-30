@@ -41,7 +41,7 @@ static struct { const char *text; short id; } names[NAMES];
 /* The first menu: a box, "About", a line, the settings, and the names */
 enum { SETTINGS = 3 };
 static u16 wants_settings;
-static struct object own[4 + NAMES];
+static struct object own[5 + NAMES];
 
 /* What lies under a menu */
 u16 screen_room[SCREEN_ROOM / 2];
@@ -209,6 +209,11 @@ static void build_own(struct object *tree, short box)
 
         if (!text)
             continue;
+        if (i >= 0 && n == SETTINGS) {      /* accessories come below a line of their own */
+            own[++n].state = DISABLED;
+            own[n].spec = (long)"-";
+            objc_add(own, 0, n);
+        }
         own[++n].state = i == -2 ? DISABLED : 0;
         own[n].spec = (long)text;
         objc_add(own, 0, n);
@@ -354,7 +359,7 @@ static void tell(struct process *p, short item)
         if (item > 1) {
             short i = 0;
 
-            for (item -= SETTINGS + 1; !names[i].text || item--; i++)
+            for (item -= SETTINGS + 2; !names[i].text || item--; i++)
                 ;
             message[0] = AC_OPEN;
             message[3] = message[4] = i;    /* books do not agree which one it is */
