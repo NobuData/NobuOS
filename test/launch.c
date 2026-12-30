@@ -559,6 +559,7 @@ static int adjusted(void)
     static const char junk[] = "speed=77\r\nspeed\r\nnobody=1\r\nvolume=5\r\ncolors=12\r\nbell=\r\nclick=1";
     char command[128];
     long h;
+    u16 date = Tgetdate();
     int ok;
 
     n = 0;
@@ -566,6 +567,8 @@ static int adjusted(void)
     step(10, 'b', 2, 0, 0);
     step(6, 'b', 0, 0, 0);
     click_at(20, 40, line + 3 + 2 * line + 4);
+    click_at(60, high || medium ? 180 : 20, high ? 253 : 129);          /* Date & time: */
+    click_at(30, high || medium ? 464 : 304, high ? 109 : 45);          /* another year */
     click_at(60, high || medium ? 180 : 20, high ? 109 : 45);           /* the first section */
     step(20, 'k', K_LEFT, 0, 0);            /* Desktop: another color, */
     step(4, 'k', 0x50, 0, 0);
@@ -623,6 +626,7 @@ static int adjusted(void)
     go_right(400, 4);
     step(20, 'k', K_RETURN, 0, 0);          /* CHILD.PRG */
     ok = desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
+    ok &= Tgetdate() == date + (1 << 9) && Tsetdate(date) == 0;
 
     /* What is not for this resolution has not changed. */
     for (short i = 0; i < S_COUNT; i++) {
@@ -658,7 +662,8 @@ static int adjusted(void)
     ok &= settings.colors[0] == 0xFFF && settings.colors[1] == 0xD33;
     ok &= Fdelete("A:\\NOBUOS.INF") == 0 && Mfree(saved) == 0;
     Supexec(start_again);
-    return ok;
+    Supexec(look);
+    return ok && step_rate == 3 && verifies == 1 && bells == 4;
 }
 
 /* The mouse: half a pixel is not lost, and faster is further. */
@@ -711,7 +716,7 @@ void test_launch(void)
     int next, keeps, resource, start, all, drag, manage, trash, adjust;
 
     first = (u32 *)Malloc(96000L);
-    a = (struct act *)Malloc(100L * sizeof *a);
+    a = (struct act *)Malloc(120L * sizeof *a);
     Supexec(hook);
     all = first && whole_way();
     drag = first && dragged();
