@@ -174,6 +174,11 @@ extern short form_alert(short standard, const char *text);
 extern short form_error(short error);
 extern long aes_critical(short error, short drive);
 
+/* settings.c */
+extern struct settings settings;
+extern u16 desktop_runs;
+extern void settings_open(void);
+
 /* selector.c */
 extern short fsel_input(char *path, char *file, const char *title, short *button);
 

@@ -16,11 +16,11 @@ accessories, marked with an N until the system has a logo. Every program has it.
 
 ![The N menu](desktop/low-n.png)
 
-- The N menu holds the program's "About" line and then all accessories. The AES draws the
+- The N menu holds the program's "About" line, System Settings, and then all accessories. The AES draws the
   list itself, so there can be more than the six that TOS has room for.
 - Menus open with a click. In GEM they opened when the mouse touched a title, which got in
-  the way of windows near the top. "Menu behavior" in the System Preferences chooses
-  between click and hover, for the whole system.
+  the way of windows near the top. System Settings chooses between click and hover, for
+  the whole system.
 - It takes the place of the first title of a program's menu, the one called "Desk" by
   convention. The program's other titles stay where they are.
 
@@ -47,6 +47,22 @@ program that sets its own colors is not affected.
 battery-backed memory, which Falcon and TT have but STE and Mega STE do not. Otherwise the
 defaults apply. "Save to disk" and "Save to RAM" are separate choices, and neither changes
 the other. The battery-backed memory is small, so window positions are only in the file.
+This ROM is for machines without that memory, so for now there is one button, "Save".
+
+**System Settings** has its sections on the left, always in view, and what belongs to the
+chosen one on the right. It is in the N menu of every program, not only on the desktop.
+
+- A change holds at once. "Save" only decides whether it does after a restart, too, and
+  "Defaults" sets one section back.
+- It is part of the AES, like the file selector: it needs memory only while it is open, and
+  the program waits.
+- The resolution changes without a reset, but only on the desktop. The windows come back.
+- The RAM test and the drive to start from are not among them: both come before any file
+  can be read, and an STE has nothing else that remembers.
+- The file is `NOBUOS.INF`, in text, one setting in each line. Lines it does not know are
+  skipped, and so are values that cannot be. Holding Control at the start leaves it out,
+  which helps against colors that nobody can read.
+- Programs find the settings with the cookie `NOBU`; see `programs/settings.h`.
 
 ## How it is built
 

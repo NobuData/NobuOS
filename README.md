@@ -11,7 +11,7 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 22.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 23.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 143 system calls and 48 VDI calls. It has a VT52 console, a keyboard and a mouse,
 reads and writes floppies, and hard disks on the ACSI port, and starts TOS programs from
 them, those in the AUTO folder first. The AES gives them events and messages, resource
@@ -19,7 +19,8 @@ files, objects, a menu bar, dialogs, alerts, a file selector and windows, with d
 accessories beside them. A desktop with a dock shows the drives and what is on them, and
 starts programs. Files and folders are copied and moved with the mouse, and renamed in
 place; it makes folders and formats floppies. What is thrown away goes to a trash can
-first. See
+first. System Settings, in the first menu of every program, change the mouse, the
+colors, the resolution and more, and keep it in a file. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
@@ -86,6 +87,7 @@ screen turns a solid color:
 | `src/forms.c`, `src/selector.c` | AES: dialogs and alerts, the file selector |
 | `src/windows.c` | AES: windows |
 | `programs/copy.h` | copying and moving, without the screen: the desktop and the tests use it |
+| `src/settings.c`, `programs/settings.h` | System Settings and their file |
 | `programs/format.h` | formatting floppies, in the same way |
 | `src/shell.c` | AES: AUTO programs, accessories, the desktop and what it starts |
 | `src/files.s` | folders, paths and files |

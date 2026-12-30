@@ -15,6 +15,7 @@
 #include "boot.h"
 #include "../test/trap.h"
 #include "../programs/objects.h"
+#include "../programs/settings.h"
 #include "aes.h"
 
 enum { NAME = 1, CLOSER = 2, FULLER = 4, MOVER = 8, INFO = 0x10, SIZER = 0x20, UPARROW = 0x40, DNARROW = 0x80,
@@ -454,10 +455,8 @@ static void draw_desk(const struct rect *r)
     set_clip(r->x, r->y, r->w, r->h);
     if (desk.tree)
         objc_draw(desk.tree, desk.first, 8);
-    else if (REG8(0x44C) == 2)
-        aes_rect(r->x, r->y, r->w, r->h, 1, HALF, REPLACE);
     else
-        aes_rect(r->x, r->y, r->w, r->h, REG8(0x44C) ? 3 : 8, SOLID, REPLACE);
+        aes_rect(r->x, r->y, r->w, r->h, settings.value[S_PEN + REG8(0x44C)], settings.value[S_PATTERN + REG8(0x44C)], REPLACE);
 }
 
 /* void wind_blank(...): between two programs: the background, and a bar with a name in it */

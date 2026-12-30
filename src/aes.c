@@ -29,7 +29,7 @@ static u16 station;                         /* the AES's own workstation */
 u16 aes_used;                               /* has a program called appl_init? */
 u16 seen;
 struct process *clicker;
-static u16 double_click;                    /* speed, 0 to 4 */
+u16 double_click;                           /* speed, 0 to 4 */
 static struct process *asked;               /* the one the AES asks something for */
 static u16 asks;                            /* how deep: a disk error in the file selector */
 static u16 alone;                           /* nobody else may run */

@@ -38,8 +38,10 @@ static u16 by_click;                        /* 0: the mouse only has to come by 
 /* Names in the first menu; the place in here is the number an accessory gets back */
 static struct { const char *text; short id; } names[NAMES];
 
-/* The first menu: a box, "About", a line, and the names */
-static struct object own[3 + NAMES];
+/* The first menu: a box, "About", a line, the settings, and the names */
+enum { SETTINGS = 3 };
+static u16 wants_settings;
+static struct object own[4 + NAMES];
 
 /* What lies under a menu */
 u16 screen_room[SCREEN_ROOM / 2];
@@ -202,23 +204,16 @@ static void build_own(struct object *tree, short box)
     own[1].x = own[1].y = 0;
     own[1].h = h;
     objc_add(own, 0, 1);
-    for (short i = 0; i < NAMES; i++) {
-        struct object *o;
+    for (short i = -2; i < NAMES; i++) {
+        const char *text = i == -2 ? "-" : i == -1 ? "  System Settings" : names[i].text;
 
-        if (!names[i].text)
+        if (!text)
             continue;
-        if (n == 1) {
-            o = &own[++n];
-            o->state = DISABLED;
-            o->spec = (long)"-";
-            objc_add(own, 0, n);
-        }
-        o = &own[++n];
-        o->state = 0;
-        o->spec = (long)names[i].text;
+        own[++n].state = i == -2 ? DISABLED : 0;
+        own[n].spec = (long)text;
         objc_add(own, 0, n);
-        if (w < (count(names[i].text) + 1) * 8)
-            w = (count(names[i].text) + 1) * 8;
+        if (w < (count(text) + 1) * 8)
+            w = (count(text) + 1) * 8;
     }
     for (short i = 2; i <= n; i++) {
         own[i].head = own[i].tail = -1;
@@ -351,10 +346,15 @@ static void tell(struct process *p, short item)
                          box_of(open.bar, open.title) };
 
     if (open.tree == own) {
+        if (item == SETTINGS) {
+            wants_settings = 1;             /* when everything here is as it was */
+            light_title(open.title, 0);
+            return;
+        }
         if (item > 1) {
             short i = 0;
 
-            for (item -= 3; !names[i].text || item--; i++)
+            for (item -= SETTINGS + 1; !names[i].text || item--; i++)
                 ;
             message[0] = AC_OPEN;
             message[3] = message[4] = i;    /* books do not agree which one it is */
@@ -431,6 +431,10 @@ static void run_menu(struct process *p, short title)
     buttons_out = buttons_in;
     seen = 0;
     pointer_return(room);
+    if (wants_settings) {
+        wants_settings = 0;
+        settings_open();
+    }
 }
 
 /* short menu_popup(...): a menu anywhere on the screen.  Its corner, or the entry m->item, goes to x, y,

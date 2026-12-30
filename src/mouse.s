@@ -126,7 +126,14 @@ packet: movem.l d3-d4/a4,-(sp)
         add.w   d0,d0                       | the VDI: 1 = left, 2 = right
         andi.w  #1,d1
         or.w    d1,d0
-        cmp.w   buttons,d0
+        tst.w   mouse_left
+        beq.s   0f
+        move.w  d0,d1                       | for the left hand: 1 and 2 change places
+        subq.w  #1,d1
+        cmpi.w  #2,d1
+        bhs.s   0f
+        eori.w  #3,d0
+0:      cmp.w   buttons,d0
         beq.s   1f
         move.l  on_button,a1
         jsr     (a1)                        | may change what is seen
@@ -136,7 +143,16 @@ packet: movem.l d3-d4/a4,-(sp)
         ext.w   d3
         move.b  (a4),d4
         ext.w   d4
+        tst.w   mouse_speed
+        beq.s   0f
+        lea     mouse_rests,a1
         move.w  d3,d0
+        bsr.s   faster
+        move.w  d0,d3
+        move.w  d4,d0
+        bsr.s   faster
+        move.w  d0,d4
+0:      move.w  d3,d0
         or.w    d4,d0
         beq.s   9f
         bsr     screen_limits
@@ -163,6 +179,27 @@ packet: movem.l d3-d4/a4,-(sp)
         rts
 follow: move.w  #1,moved
         rts
+
+| d0 = steps -> d0 = pixels: times the speed in eighths, which grows with the steps.  What is
+| left of a pixel stays at (a1)+ for the next time, so slow movements are not lost.
+| changes d1
+faster: move.w  d0,d1
+        bpl.s   1f
+        neg.w   d1
+1:      mulu    mouse_more,d1
+        add.w   mouse_speed,d1
+        muls    d1,d0
+        add.w   (a1),d0
+        moveq   #7,d1
+        and.w   d0,d1
+        move.w  d1,(a1)+
+        asr.w   #3,d0
+        rts
+
+        .comm   mouse_left,2                | settings.c: the buttons change places
+        .comm   mouse_speed,2               | in eighths; 0: as the controller says
+        .comm   mouse_more,2                | that much more for each step
+        .comm   mouse_rests,4               | what was too little for a pixel, x and y
 
 | void mouse_tick(void)                     every vertical blank, first thing
 mouse_tick:

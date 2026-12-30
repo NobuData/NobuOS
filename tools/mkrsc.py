@@ -258,8 +258,7 @@ def desktop():
                      ("File", ["Open           ^O", "Close          ^W", "Folder up", "Select all     ^A", None, "Drives         ^D", None,
                                "New folder     ^N", "Rename         F2", "Get info...    ^I", "Format...", None,
                                ("Move to trash Del", DISABLED), ("Empty trash", DISABLED)]),
-                     ("View", [("By name", CHECKED), "By kind", "By size", "By date"]),
-                     ("Options", ["Menus on hover"])])
+                     ("View", [("By name", CHECKED), "By kind", "By size", "By date"])])
     blue = lambda rows: ["".join({"Y": "B", "L": "S", "W": "S"}.get(c, c) for c in row) for row in rows]
     r.tree(IBOX, 0, 0, 40, 10)
     for name in "folder", "trash", "floppy", "harddisk", "program", "document", "full trash":

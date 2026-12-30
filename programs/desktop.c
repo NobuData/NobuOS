@@ -13,6 +13,7 @@
 #include "vdi.h"
 #include "aes.h"
 #include "objects.h"
+#include "settings.h"
 #include "copy.h"
 #include "format.h"
 
@@ -20,7 +21,7 @@ typedef unsigned short u16;
 typedef unsigned long u32;
 
 /* As tools/mkrsc.py numbers them when it makes desktop.rsc */
-enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, THROW = 21, EMPTY, BY_NAME = 25, HOVER = 31 };
+enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, THROW = 21, EMPTY, BY_NAME = 25 };
 enum { MENU, ICONS, ASK, PROGRESS, QUESTION, FORMATTING, POPUP };       /* trees */
 enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT, FULL_TRASH };    /* in ICONS */
 enum { ASK_NAME = 1, ASK_TEXT = 3, ASK_CANCEL, ASK_OK };
@@ -53,6 +54,7 @@ struct view {
     char info[48];
 };
 static struct view views[MOST];
+static const struct settings *settings;     /* of the system */
 
 /* The trash is one place for the user.  Each hard disk has its part of it in a hidden folder:
    so things go there and back at once, without being copied.  Floppies have none. */
@@ -63,7 +65,7 @@ static short trash_full;
 /* What is kept while a program runs */
 static struct state {
     u32 magic;
-    short sort, n;
+    short sort, n, width;                   /* width: of the screen */
     struct { struct rect at; short top, n, chosen; char path[128]; } view[MOST];
 } state;
 enum { MAGIC = 0x4E4F4255 };
@@ -922,14 +924,22 @@ static short look_for_trash(void)
     return 0;
 }
 
+/* The color and the pattern of the System Settings */
+static void color_desk(void)
+{
+    short rez = height == 400 ? 2 : width == 640, pen = settings->value[S_PEN + rez] & 15;
+
+    desk[ROOT].spec = BOX_SPEC(0, 0, COLORS(1, 1, 0, settings->value[S_PATTERN + rez] & 7, pen));
+}
+
 static void build_desk(void)
 {
     short w = 88, h = 26, x = ((width - w) >> 1) & -8, y;
 
     room = wind_get(0, 4);
     y = room.h - h - 3;
-    put(&desk[ROOT], G_BOX, BOX_SPEC(0, 0, height == 400 ? COLORS(1, 1, 0, 4, 1) : COLORS(1, 1, 0, 7, width == 640 ? 3 : 8)),
-        room.x, room.y, room.w, room.h);
+    put(&desk[ROOT], G_BOX, 0, room.x, room.y, room.w, room.h);
+    color_desk();
     put(&desk[DOCK], G_BOX, BOX_SPEC(0, 1, COLORS(1, 1, 0, 7, 0)), x, y, w, h);
     put(&desk[DOCK_FOLDER], G_CICON, icons[FOLDER].spec, 7, 3, 32, 20);
     put(&desk[DOCK_LINE], G_BOX, BOX_SPEC(0, 0, COLORS(1, 1, 0, 7, width == 320 ? 9 : 1)), 43, 5, 1, 16);
@@ -1027,7 +1037,7 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = copy_text(text, "[4][NobuOS, milestone 22|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 23|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
     copy_text(to, " of memory free][ OK ]");
@@ -1081,18 +1091,6 @@ static void chosen_from_menu(short item)
         if (floppy_of(v))
             format_floppy(floppy_of(v));
         break;
-    case HOVER: {
-        short on = !(menu[HOVER].state & CHECKED);
-
-        aes_in[0] = HOVER;
-        aes_in[1] = on;
-        aes_from[0] = menu;
-        aes(31);
-        aes_in[0] = !on;
-        aes_in[1] = 1;
-        aes(37);
-        break;
-    }
     default:
         if (item >= BY_NAME && item < BY_NAME + 4)
             sort_by(item - BY_NAME);
@@ -2086,7 +2084,7 @@ static void throw_away(struct view *v)
         end = copy_text(end, "|Drive ");
         *end++ = drive;
         copy_text(end, n > 1 ? " has no trash:|they are deleted for good." : " has no trash:|it is deleted for good.");
-        if (form("Deleting", text, 0, 0, answers, 2) != 3)
+        if (settings->value[S_ASK] && form("Deleting", text, 0, 0, answers, 2) != 3)
             return;
         copy_text(job.from, v->path);
         graf_mouse(2);
@@ -2132,7 +2130,7 @@ static void empty_trash(void)
     }
     to = append_sum(text, &sum);
     copy_text(to, "|are deleted for good.");
-    if (form("Empty the trash", text, 0, 0, answers, 2) != 3)
+    if (settings->value[S_ASK] && form("Empty the trash", text, 0, 0, answers, 2) != 3)
         return;
     graf_mouse(2);
     for (char drive = 'C'; drive <= 'P'; drive++)
@@ -2489,22 +2487,24 @@ static void new_folder(struct view *v)
 
 /* ------------------------------------------------------------- information --- */
 
-/* "Dec 29, 2026, 15:22" */
+/* "Dec 29, 2026, 15:22", or 3:22 PM */
 static char *append_date(char *to, u16 date, u16 time)
 {
     static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    u16 month = (date >> 5 & 15) - 1, minute = time >> 5 & 63;
+    u16 month = (date >> 5 & 15) - 1, minute = time >> 5 & 63, hour = time >> 11;
+    int half = settings->value[S_12H];
 
     for (short i = 0; i < 3; i++)
         *to++ = month < 12 ? months[month * 3 + i] : '?';
     *to++ = ' ';
     to = copy_text(append_number(to, date & 31), ", ");
     to = copy_text(append_number(to, (date >> 9) + 1980), ", ");
-    to = append_number(to, time >> 11);
+    to = append_number(to, half ? hour % 12 ? hour % 12 : 12 : hour);
     *to++ = ':';
     if (minute < 10)
         *to++ = '0';
-    return append_number(to, minute);
+    to = append_number(to, minute);
+    return half ? copy_text(to, hour < 12 ? " AM" : " PM") : to;
 }
 
 /* What is chosen: a file, which can be protected here; a folder or several things with
@@ -2697,6 +2697,8 @@ static void click(short x, short y, short keys)
         rename_item(v, n);
 }
 
+static void new_settings(void);
+
 static void message(const short *m)
 {
     struct view *v = view_of(m[3]);
@@ -2710,6 +2712,8 @@ static void message(const short *m)
         aes(33);
         return;
     }
+    if (m[0] == SETTINGS_CHANGED)
+        new_settings();
     if (!v)
         return;
     switch (m[0]) {
@@ -2777,6 +2781,7 @@ static void leave_state(void)
     state.magic = MAGIC;
     state.sort = sort;
     state.n = n;
+    state.width = width;
     for (short i = 0; i < n; i++) {
         struct view *v = view_of(order[i]);
 
@@ -2800,7 +2805,7 @@ static void come_back(void)
     sort = -1;
     sort_by(state.sort);
     for (short i = 0; i < state.n; i++) {
-        struct view *v = open_view(state.view[i].path, &state.view[i].at);
+        struct view *v = open_view(state.view[i].path, state.width == width ? &state.view[i].at : 0);
 
         if (v) {
             v->top = state.view[i].top;
@@ -2814,6 +2819,32 @@ static void come_back(void)
 
 extern char resource[];
 __asm__(".data\n\t.balign 4\n\t.globl resource\nresource: .incbin \"desktop.rsc\"\n\t.balign 4\n\t.text");
+
+/* The cookie is behind a pointer that only the system may read. */
+static void find_settings(void)
+{
+    long stack = Super(0L);
+    const long *cookie = *(const long *const *)0x5A0;
+
+    Super(stack);
+    while (cookie[0] && cookie[0] != SETTINGS_COOKIE)
+        cookie += 2;
+    settings = (const struct settings *)cookie[1];
+}
+
+/* Something else was chosen in the System Settings.  Another resolution begins with another
+   desktop, which finds the windows again. */
+static void new_settings(void)
+{
+    struct rect all = { 0, 0, width, height };
+
+    if (height == 200 && (settings->value[S_REZ] != 0) != (width == 640)) {
+        ending = 1;
+        return;
+    }
+    color_desk();
+    dial(3, &all);
+}
 
 /* Until a program is to be started */
 long main(struct page *page)
@@ -2854,18 +2885,14 @@ long main(struct page *page)
     } else {
         progress[P_BAR].spec = BOX_SPEC(0, 0, COLORS(1, 1, 0, 7, 1));
     }
+    find_settings();
     build_desk();
     aes_in[0] = 1;
     aes_from[0] = menu;
     aes(30);
     graf_mouse(0);
-    aes_in[0] = aes_in[1] = 0;
-    if (!aes(37)) {                         /* menus open on hover: say so */
-        aes_in[0] = HOVER;
-        aes_in[1] = 1;
-        aes_from[0] = menu;
-        aes(31);
-    }
+    sort = -1;
+    sort_by(settings->value[S_SORT] & 3);
     update_menu();
     come_back();
     while (!ending) {
