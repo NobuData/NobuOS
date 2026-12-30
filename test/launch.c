@@ -472,7 +472,7 @@ static int in_trash(void)
     step(1200, 'm', 0, dock_x, dock_y);
     step(10, 'b', 1, 0, 0);
     step(6, 'b', 0, 0, 0);
-    click_at(60, dock_x + 20, dock_y - (high ? 24 : 18));               /* Empty Trash */
+    click_at(60, dock_x + 20, dock_y - (high ? 24 : 22));               /* Empty Trash */
     click_at(200, left + 27 * 8, top + (high ? 122 : 62));              /* Empty */
     step(300, 'k', K_ESC, 0, 0);
     go_right(400, 2);
