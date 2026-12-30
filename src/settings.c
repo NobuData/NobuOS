@@ -53,7 +53,7 @@ static const struct row rows[] = {
     { DESKTOP, CHECK, S_ASK, ALL, 1, 1, "ask", "Delete: ask", 0 },
     { MENUS, CHOICE, S_HOVER, ALL, 1, 0, "hover", "Open with", "A click|The mouse" },
     { MOUSE, SLIDER, S_SPEED, ALL, 6, 3, "speed", "Speed", 0 },
-    { MOUSE, SLIDER, S_ACCELERATION, ALL, 4, 0, "acceleration", "Speeds up", 0 },
+    { MOUSE, SLIDER, S_ACCELERATION, ALL, 4, 0, "acceleration", "Accel", 0 },
     { MOUSE, SLIDER, S_DOUBLE, ALL, 4, 3, "double_click", "Doubleclick", 0 },
     { MOUSE, CHOICE, S_LEFT_HAND, ALL, 1, 0, "left_hand", "Main button", "Left|Right" },
     { KEYBOARD, SLIDER, S_DELAY, ALL, 8, 2, "delay", "Repeat after", 0 },
@@ -65,7 +65,7 @@ static const struct row rows[] = {
     { SCREEN, GUN, 0, COLOR, 15, 0, 0, "Red", 0 },
     { SCREEN, GUN, 1, COLOR, 15, 0, 0, "Green", 0 },
     { SCREEN, GUN, 2, COLOR, 15, 0, 0, "Blue", 0 },
-    { SCREEN, CHECK, S_INVERSE, HIGH, 1, 0, "inverse", "White text", 0 },
+    { SCREEN, CHECK, S_INVERSE, HIGH, 1, 0, "inverse", "Dark Mode", 0 },
     { SOUND, SLIDER, S_VOLUME, ALL, 20, 20, "volume", "Volume", 0 },
     { SOUND, CHECK, S_BELL, ALL, 1, 1, "bell", "Bell", 0 },
     { TIME, CLOCK, 0, ALL, 119, 0, 0, "Year", 0 },
@@ -73,7 +73,7 @@ static const struct row rows[] = {
     { TIME, CLOCK, 2, ALL, 31, 0, 0, "Day", 0 },
     { TIME, CLOCK, 3, ALL, 23, 0, 0, "Hour", 0 },
     { TIME, CLOCK, 4, ALL, 59, 0, 0, "Minute", 0 },
-    { TIME, CHOICE, S_12H, ALL, 1, 0, "hours12", "Hours", "1 to 24|AM and PM" },
+    { TIME, CHECK, S_12H, ALL, 1, 0, "hours12", "Hours", 0 },
     { DRIVES, CHOICE, S_STEP, ALL, 3, 3, "step", "Floppy steps", "6 ms|12 ms|2 ms|3 ms" },
     { DRIVES, CHECK, S_VERIFY, ALL, 1, 1, "verify", "Read back", 0 },
     { STARTUP, CHECK, S_AUTO, ALL, 1, 1, "auto", "AUTO folder", 0 },
@@ -427,6 +427,12 @@ static void draw_control(const struct row *r, short x, short y, short h)
 
     switch (r->kind) {
     case CHECK:                             /* a switch */
+        if (r->id == S_12H) {               /* between two: 12 on the left, 24 on the right */
+            draw_letters(x, text_y, "12", 2, 1, OVER);
+            draw_letters(x + 52, text_y, "24", 2, 1, OVER);
+            x += 22;
+            v = !v;
+        }
         aes_rect(x, y + (h >> 1) - 5, 24, 10, 1, SOLID, REPLACE);
         aes_rect(x + 1, y + (h >> 1) - 4, 22, 8, v ? accent_pen() : 0, SOLID, REPLACE);
         frame(v ? x + 14 : x, y + (h >> 1) - 5, 10, 10, 1, 0);
@@ -618,7 +624,7 @@ static void step(short k, short by)
 
         v = v > r->most ? least : v < least ? r->most : v;
     } else if (r->kind == CHECK) {
-        v = by > 0;
+        v = r->id == S_12H ? by < 0 : by > 0;
     }
     change(k, v);
 }

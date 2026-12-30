@@ -611,7 +611,7 @@ static int adjusted(void)
     step(4, 'k', K_TAB, 0, 0);
     for (short i = 0; i < 5; i++)
         step(i ? 4 : 20, 'k', 0x50, 0, 0);
-    step(4, 'k', K_RIGHT, 0, 0);            /* Time: AM and PM */
+    step(4, 'k', K_LEFT, 0, 0);             /* Time: 12 hours, on the left */
     step(4, 'k', K_TAB, 0, 0);
     step(20, 'k', K_LEFT, 0, 0);            /* Drives: steps, */
     step(4, 'k', 0x50, 0, 0);
