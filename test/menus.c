@@ -680,7 +680,7 @@ static int popping(void)
     ok &= pop(QUIT, 100, 100) == QUIT && as_before();
     step(10, 'm', 0, wide - 20, bottom + 3);
     click(3);
-    ok &= pop(0, wide - 5, 5000) == OPEN && as_before();
+    ok &= pop(0, wide - 5, bottom + 20) == OPEN && as_before();
     /* the button is down from the beginning: the right one, without moving; then moved */
     step(3, 'm', 0, 110, 103);
     step(3, 'b', 1, 0, 0);
