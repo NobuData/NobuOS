@@ -14,7 +14,7 @@
         .include "src/hw.inc"
         .text
         .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
-        .globl  vdi_fill,vdi_area,vdi_missing
+        .globl  vdi_fill,vdi_area,vdi_how,vdi_missing
 
         .include "src/vdi.inc"
 
@@ -936,6 +936,33 @@ area:   movem.w W_MODE(a5),d5-d6    | mode, interior
 3:      moveq   #1,d5
         moveq   #0,d4
         bra     fill
+
+| The fill attributes of workstation a5, as `area` reads them, for rows.
+| -> d4 = color, d5 = mode, or 0 if nothing is drawn, d6 = pattern or 0
+vdi_how:
+        movem.w W_MODE(a5),d5-d6
+        move.w  W_FCOLOR(a5),d4
+        tst.w   d6
+        beq     2f
+        cmpi.w  #1,d6
+        beq     1f
+        move.l  W_PATTERN(a5),d6
+        rts
+1:      moveq   #0,d6
+        cmpi.w  #4,d5
+        bne     9f
+        moveq   #0,d5               | reverse draws where the pattern is not: nowhere
+        rts
+2:      moveq   #0,d6               | hollow: nothing but background
+        subq.w  #1,d5
+        beq     3f
+        subq.w  #3,d5
+        beq     4f
+        moveq   #0,d5
+        rts
+3:      moveq   #0,d4
+4:      moveq   #1,d5
+9:      rts
 
 v_round:
         jmp     shapes_round

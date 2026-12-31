@@ -9,7 +9,7 @@
 
         .include "src/hw.inc"
         .text
-        .globl  blit_fill,blit_copy,blit_text,text_build
+        .globl  blit_fill,blit_copy,blit_text,text_build,rows_begin,rows_span
 
         .equ    BLT,        0xFFFF8A00      | 16 halftone words
         .equ    B_SXINC,    0x20
@@ -412,6 +412,211 @@ through:
         or.w    d1,(a1)
 9:      dbra    d5,1b
         bra     row_done
+
+| ------------------------------------------------------------- many lines ---
+
+| A shape that is drawn a line at a time, such as a circle, asks for many single
+| lines with the same color, mode and pattern.  What they share is worked out once,
+| in rows_begin; rows_span then only clips, finds the place and writes.  When it
+| replaces or turns what is there, the CPU writes two planes at a time; the other
+| modes go to blit_fill line by line.
+|
+| struct rows { short clip[4]; ... }       32 bytes; the caller fills in the clip
+        .equ    RW_X1,      0
+        .equ    RW_Y1,      2
+        .equ    RW_X2,      4
+        .equ    RW_Y2,      6
+        .equ    RW_LINE,    8           | bytes in a line of the screen
+        .equ    RW_SHIFT,   10          | from columns of 16 pixels to bytes
+        .equ    RW_KIND,    12          | which loop, from `kinds`; -1 = nothing, -2 = blit_fill
+        .equ    RW_COLOR,   14
+        .equ    RW_MODE,    16
+        .equ    RW_PAT,     18          | the pattern, or 0
+        .equ    RW_C01,     22          | all bits where planes 0 and 1 get the pattern
+        .equ    RW_C23,     26          | and planes 2 and 3
+
+| a0 = rows, d4 = colour, d5 = mode, or 0 for nothing, d6 = pattern or 0     changes d0-d1/a1
+rows_begin:
+        move.w  d4,RW_COLOR(a0)
+        move.w  d5,RW_MODE(a0)
+        move.l  d6,RW_PAT(a0)
+        moveq   #0,d0
+        move.b  sshiftmd.w,d0
+        lsl.w   #3,d0
+        lea     modes(pc),a1
+        adda.w  d0,a1
+        move.w  (a1)+,RW_LINE(a0)
+        move.w  (a1)+,d0            | planes
+        move.w  (a1),RW_SHIFT(a0)
+        move.w  #-1,RW_KIND(a0)
+        tst.w   d5
+        beq     9f
+        move.w  #-2,RW_KIND(a0)
+        cmpi.w  #1,d5
+        beq.s   2f
+        cmpi.w  #3,d5
+        bne     9f
+        moveq   #-1,d1              | XOR: every plane
+        move.l  d1,RW_C01(a0)
+        move.l  d1,RW_C23(a0)
+        move.w  #x4-kinds,d1
+        cmpi.w  #4,d0
+        beq.s   1f
+        move.w  #x2-kinds,d1
+        cmpi.w  #2,d0
+        beq.s   1f
+        move.w  #x1-kinds,d1
+1:      move.w  d1,RW_KIND(a0)
+        rts
+2:      moveq   #0,d1               | replace: the planes where the colour has a bit
+        btst    #0,d4
+        beq.s   3f
+        moveq   #-1,d1
+3:      cmpi.w  #1,d0
+        bne.s   4f
+        move.l  d1,RW_C01(a0)
+        move.w  #r1-kinds,RW_KIND(a0)
+        rts
+4:      clr.w   d1
+        btst    #1,d4
+        beq.s   5f
+        move.w  #-1,d1
+5:      move.l  d1,RW_C01(a0)
+        move.w  #r2-kinds,RW_KIND(a0)
+        cmpi.w  #2,d0
+        beq.s   9f
+        moveq   #0,d1
+        btst    #2,d4
+        beq.s   6f
+        moveq   #-1,d1
+6:      clr.w   d1
+        btst    #3,d4
+        beq.s   7f
+        move.w  #-1,d1
+7:      move.l  d1,RW_C23(a0)
+        move.w  #r4-kinds,RW_KIND(a0)
+9:      rts
+
+| a0 = rows, line d1 from column d0 to d2; it may be outside        changes d0-d6/a0-a1
+rows_span:
+        cmp.w   RW_Y1(a0),d1
+        blt.s   9b
+        cmp.w   RW_Y2(a0),d1
+        bgt.s   9b
+        cmp.w   (a0),d0
+        bge.s   1f
+        move.w  (a0),d0
+1:      cmp.w   RW_X2(a0),d2
+        ble.s   2f
+        move.w  RW_X2(a0),d2
+2:      cmp.w   d0,d2
+        blt.s   9b
+        tst.w   RW_KIND(a0)
+        bmi     other
+        move.l  RW_C01(a0),d3       | d3 d5 = what the planes get in this line
+        move.l  RW_C23(a0),d5
+        move.l  RW_PAT(a0),d4
+        beq.s   3f
+        move.l  d4,a1
+        moveq   #15,d4
+        and.w   d1,d4
+        add.w   d4,d4
+        move.w  (a1,d4.w),d4
+        move.w  d4,d6
+        swap    d4
+        move.w  d6,d4
+        and.l   d4,d3
+        and.l   d4,d5
+3:      move.w  d0,d4
+        lsr.w   #4,d4               | the first column
+        move.w  d2,d6
+        lsr.w   #4,d6
+        sub.w   d4,d6               | columns - 1
+        lea     left(pc),a1
+        andi.w  #15,d0
+        add.w   d0,d0
+        move.w  (a1,d0.w),d0
+        andi.w  #15,d2
+        add.w   d2,d2
+        move.w  right-left(a1,d2.w),d2
+        mulu    RW_LINE(a0),d1
+        move.l  _v_bas_ad.w,a1
+        adda.l  d1,a1
+        move.w  RW_SHIFT(a0),d1
+        lsl.w   d1,d4
+        adda.w  d4,a1               | a1 = the first word
+        move.w  d6,d1               | d1 = columns - 1
+        bne.s   4f
+        and.w   d2,d0               | one column: both edges in one word
+4:      move.w  d0,d4
+        swap    d0
+        move.w  d4,d0               | d0 = the edge for two planes, d2 = the other edge
+        move.w  RW_KIND(a0),d4
+        jmp     kinds(pc,d4.w)
+
+        | The bits of \value where the edge d0 is, in two planes or in one
+        .macro  PART value,size,op
+        .ifc    \op,eor
+        move.\size \value,d6
+        and.\size d0,d6
+        eor.\size d6,(a1)+
+        .else
+        move.\size (a1),d4
+        move.\size \value,d6
+        eor.\size d4,d6
+        and.\size d0,d6
+        eor.\size d6,d4
+        move.\size d4,(a1)+
+        .endif
+        .endm
+        | A whole line: the edge, the columns between, the other edge
+        .macro  LINE planes,size,op
+        PART    d3,\size,\op
+        .if     \planes == 4
+        PART    d5,\size,\op
+        .endif
+        subq.w  #1,d1
+        bmi.s   9f
+        beq.s   2f
+        subq.w  #1,d1
+1:      \op\().\size d3,(a1)+
+        .if     \planes == 4
+        \op\().\size d5,(a1)+
+        .endif
+        dbra    d1,1b
+2:      move.w  d2,d0
+        .ifc    \size,l
+        swap    d0
+        move.w  d2,d0
+        .endif
+        PART    d3,\size,\op
+        .if     \planes == 4
+        PART    d5,\size,\op
+        .endif
+9:      rts
+        .endm
+kinds:
+r4:     LINE    4,l,move
+r2:     LINE    2,l,move
+r1:     LINE    1,w,move
+x4:     LINE    4,l,eor
+x2:     LINE    2,l,eor
+x1:     LINE    1,w,eor
+
+        | Nothing, or a mode for blit_fill
+other:  cmpi.w  #-1,RW_KIND(a0)
+        beq.s   9f
+        move.l  RW_PAT(a0),-(sp)
+        move.w  RW_MODE(a0),-(sp)
+        move.w  RW_COLOR(a0),-(sp)
+        move.w  d1,-(sp)
+        move.w  d2,-(sp)
+        move.w  d1,-(sp)
+        move.w  d0,-(sp)
+        pea     (sp)
+        bsr     blit_fill
+        lea     20(sp),sp
+9:      rts
 
         | Words per slice.  At worst 8 cycles each, so under a millisecond:
         | less than the time one keyboard byte takes to arrive.
