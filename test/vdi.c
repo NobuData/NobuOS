@@ -401,18 +401,16 @@ static void add_product(u32 *sum, u32 a, u32 b)
     sum[0] += high + (sum[1] < was);
 }
 
-/* Does the ellipse reach pixel w in row dy?  The pixel nearest to it is the last one. */
+/* Does the ellipse reach pixel w in row dy?  The middle of the pixel must be inside the
+   ellipse that is half a pixel larger all around: (2w / A)^2 + (2dy / B)^2 <= 1. */
 static int reaches(u16 a, u16 b, u16 w, u16 dy)
 {
-    u32 left[2] = { 0, 0 }, right[2] = { 0, 0 }, odd = 2 * (u32)w - 1;
+    u32 left[2] = { 0, 0 }, right[2] = { 0, 0 };
+    u16 across = 2 * a + 1, down = 2 * b + 1;
 
-    if (dy > b || w > a)
-        return 0;
-    if (w == 0)
-        return 1;
-    add_product(left, mulu(b, b), mulu(odd, odd));
-    add_product(left, 4 * mulu(a, a), mulu(dy, dy));
-    add_product(right, 4 * mulu(a, a), mulu(b, b));
+    add_product(left, mulu(down, down), mulu(2 * w, 2 * w));
+    add_product(left, mulu(across, across), mulu(2 * dy, 2 * dy));
+    add_product(right, mulu(across, across), mulu(down, down));
     return left[0] < right[0] || (left[0] == right[0] && left[1] <= right[1]);
 }
 
@@ -477,12 +475,12 @@ static int rounds(u16 cases)
         if (kind > 1) {
             r.xl = x1 + a; r.xr = x2 - a; r.yt = y1 + b; r.yb = y2 - b;
         }
-        for (u16 dy = 0, w = a; dy <= b; dy++) {
+        for (u16 dy = 0, w = a + 1; dy <= b; dy++) {
             while (w && !reaches(a, b, w, dy))
                 w--;
             r.far[dy] = w;
-            if (dy == 0 && (w != a || reaches(a, b, a + 1, 0)))
-                return 0;                   /* the model itself */
+            if ((dy == 0 && w != a) || !reaches(a, b, 0, dy) || reaches(a, b, 0, b + 1))
+                return 0;                   /* the model itself: as wide and as high as it says */
         }
         for (short y = higher(r.yt - (short)b, clip[1]); y <= r.yb + (short)b && y <= clip[3]; y++)
             for (short x = higher(r.xl - (short)a, clip[0]); x <= r.xr + (short)a && x <= clip[2]; x++) {

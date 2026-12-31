@@ -77,7 +77,7 @@ screen turns a solid color:
 | `src/bconio.s` | BIOS and GEMDOS character calls |
 | `src/memory.s` | Malloc, Mfree, Mshrink, and Blitter clears and copies |
 | `src/process.s` | Pexec, Pterm, Ptermres and the program loader |
-| `programs/` | the desktop, which is a program inside the ROM, a benchmark, a notes program, one that reads a text, one that shows events, one that shows objects, one with a menu, one with dialogs, one with windows, a clock that is an accessory, and one for the AUTO folder |
+| `programs/` | the desktop, which is a program inside the ROM, a benchmark, a notes program, one that reads a text, one that draws shapes, one that shows events, one that shows objects, one with a menu, one with dialogs, one with windows, a clock that is an accessory, and one for the AUTO folder |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/shapes.s` | VDI: filled areas and round shapes |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |

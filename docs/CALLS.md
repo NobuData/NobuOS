@@ -135,8 +135,9 @@ drawn twice, so XOR works.
   drawn afterwards, with lines in the fill color. Each side is divided once and then steps
   from row to row with additions.
 - A **round shape** is a rectangle with quarters of an ellipse at its corners; for a circle
-  and an ellipse the rectangle is one pixel. In every row the ellipse goes as far as the
-  pixel nearest to it. Its outline is every pixel of it that has a neighbor outside, above,
+  and an ellipse the rectangle is one pixel. A pixel belongs to the ellipse if its middle is
+  inside the one that is half a pixel larger all around, so a radius of 6 gives 13 pixels,
+  with a flat run at each end. Its outline is every pixel of it that has a neighbor outside, above,
   below, left or right. The corners of v_rbox and v_rfbox are 5 columns of 320 wide and 10
   of 640, and as high as that looks.
 - The radius of a circle counts columns; its rows come from the size of a pixel, 338 by 372

@@ -14,9 +14,10 @@
 | steps from row to row with additions only.
 |
 | A round shape is a rectangle with quarters of an ellipse at its corners; for a circle
-| and an ellipse the rectangle is one pixel.  In every row the ellipse goes as far as the
-| pixel nearest to it.  Its outline is every pixel of it that has a neighbor outside,
-| above, below, left or right.
+| and an ellipse the rectangle is one pixel.  A pixel belongs to the ellipse if its middle
+| is inside the one that is half a pixel larger all around, so a radius of 6 gives 13
+| pixels.  Its outline is every pixel of it that has a neighbor outside, above, below,
+| left or right.
 |
 | Coordinates may be from -16383 to 16383, and a radius up to 1023.
 
@@ -249,12 +250,12 @@ outline:
         .equ    R_E,        -28         | where the outline begins in this row; -1 = all of it
         .equ    R_Y1,       -30         | the rows that are drawn
         .equ    R_Y2,       -32
-        .equ    R_B8,       -36         | 8b^2
-        .equ    R_A8,       -40         | 8a^2
-        .equ    R_PN,       -48         | 64 bits each: b^2 (2w + 1)^2
-        .equ    R_Q,        -56         | 4a^2 (b^2 - dy^2)
-        .equ    R_D,        -64         | 8b^2 w
-        .equ    R_EE,       -72         | 4a^2 (2dy - 1)
+        .equ    R_B8,       -36         | 8 B^2
+        .equ    R_A8,       -40         | 8 A^2
+        .equ    R_PN,       -48         | 64 bits each: 4 B^2 (w + 1)^2
+        .equ    R_Q,        -56         | A^2 (B^2 - 4 dy^2)
+        .equ    R_D,        -64         | 4 B^2 (2w + 1)
+        .equ    R_EE,       -72         | 4 A^2 (2 dy - 1)
         .equ    R_SIZE,     72
 
 | Generalized drawing primitives 4, 5, 8 and 9.  a1 = workstation, a2 = contrl, a4 = ptsin
@@ -404,39 +405,40 @@ fill_style:
 9:      rts
 
 | Draw the shape in the frame of a6, for workstation a5.
-| From the top row of the ellipse to its middle, w grows while pixel w + 1 is still
-| nearer to the inside: b^2 (2w + 1)^2 <= 4a^2 (b^2 - dy^2).  Both sides are kept
-| up to date with additions.
+| A pixel belongs to the ellipse if its middle is inside the one that is half a pixel
+| larger all around: with A = 2a + 1 and B = 2b + 1, pixel w of row dy is in it if
+| 4 B^2 w^2 <= A^2 (B^2 - 4 dy^2).  From the top row to the middle, w grows while that
+| holds for w + 1; both sides are kept up to date with additions.
 round:  move.w  R_B(a6),d0
+        add.w   d0,d0
+        addq.w  #1,d0
         mulu    d0,d0
+        lsl.l   #2,d0                   | 4 B^2, which is the left side for w = 1
         clr.l   R_PN(a6)
         move.l  d0,R_PN+4(a6)
-        lsl.l   #3,d0
-        move.l  d0,R_B8(a6)
         clr.l   R_D(a6)
-        clr.l   R_D+4(a6)
-        clr.l   R_Q(a6)
-        clr.l   R_Q+4(a6)
+        move.l  d0,R_D+4(a6)
+        add.l   d0,d0
+        move.l  d0,R_B8(a6)
         move.w  R_A(a6),d0
-        mulu    d0,d0                   | d0 = a^2
+        add.w   d0,d0
+        addq.w  #1,d0
+        mulu    d0,d0                   | A^2
+        move.l  d0,d4
         move.l  d0,d1
         lsl.l   #3,d1
         move.l  d1,R_A8(a6)
         move.w  R_B(a6),d1
+        lsl.w   #2,d1
+        addq.w  #1,d1                   | the right side in the top row: A^2 (4b + 1)
+        bsr     wide
+        move.l  d3,R_Q(a6)
+        move.l  d0,R_Q+4(a6)
+        move.l  d4,d0
+        move.w  R_B(a6),d1
         lsl.w   #3,d1
-        subq.w  #4,d1                   | d1 = 8b - 4; not used when b is 0
-        move.l  d0,d2
-        swap    d2
-        mulu    d1,d2                   | the upper half of a^2
-        mulu    d1,d0
-        move.l  d2,d3
-        clr.w   d3
-        swap    d3
-        swap    d2
-        clr.w   d2
-        add.l   d2,d0
-        moveq   #0,d2
-        addx.l  d2,d3
+        subq.w  #4,d1                   | and what the next row adds: A^2 (8b - 4)
+        bsr     wide
         move.l  d3,R_EE(a6)
         move.l  d0,R_EE+4(a6)
         clr.w   R_W(a6)
@@ -512,6 +514,21 @@ middle: move.w  R_YT(a6),d1
         move.w  R_A(a6),R_E(a6)         | only the pixel at each end has a neighbor outside
         bsr     band
 9:      rts
+
+| d0.l * d1.w -> d3:d0, 64 bits      changes d2
+wide:   move.l  d0,d2
+        swap    d2
+        mulu    d1,d2                   | the upper half
+        mulu    d1,d0
+        move.l  d2,d3
+        clr.w   d3
+        swap    d3
+        swap    d2
+        clr.w   d2
+        add.l   d2,d0
+        moveq   #0,d2
+        addx.l  d2,d3
+        rts
 
 | Where the outline begins in a row: one pixel further than the row before goes.
 outline_from:
