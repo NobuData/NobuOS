@@ -916,7 +916,7 @@ static const char *ask_program(const struct view *v, const char *kind)
     static char path[128], file[13], program[142];
     char *end;
 
-    copy_text(copy_text(path, v->path), "*.PRG");
+    copy_text(copy_text(path, v->path), "*.*");     /* programs have four endings */
     file[0] = 0;
     aes_from[0] = path;
     aes_from[1] = file;

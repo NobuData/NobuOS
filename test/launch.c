@@ -737,8 +737,8 @@ static int documents(void)
     long h, length;
     int ok = text != 0 && make_small("A:\\0FIRST.X");
 
-    aes(10);
-    ok &= shel_keep(123, "", 1) == 1;       /* nothing is open, nothing is known */
+    aes(10);                                /* nothing is open; one kind is known, another one */
+    ok &= shel_keep(123, "[desktop]\r\nopen=Q A:\\BAD.PRG\r\n", 31) == 1;
     aes(19);
     n = 0;
     with_control(1200, K_D);
@@ -747,8 +747,14 @@ static int documents(void)
     go_right(400, 2);
     step(20, 'k', K_RETURN, 0, 0);          /* 0FIRST.X: no program yet */
     step(200, 'k', K_RETURN, 0, 0);         /* Choose... */
-    for (short i = 0; i < 3; i++)
-        step(i ? 20 : 400, 'k', K_DOWN, 0, 0);          /* FOLDER, BAD.PRG, CHILD.PRG */
+    step(400, 'k', K_DOWN, 0, 0);
+    step(20, 'k', K_DOWN, 0, 0);            /* FOLDER, 0FIRST.X: that is no program */
+    step(20, 'k', K_RETURN, 0, 0);
+    step(200, 'k', K_RETURN, 0, 0);         /* OK */
+    step(200, 'k', K_RETURN, 0, 0);         /* once more */
+    step(200, 'k', K_RETURN, 0, 0);
+    for (short i = 0; i < 5; i++)
+        step(i ? 20 : 400, 'k', K_DOWN, 0, 0);          /* ... BAD.PRG, BIG.BIN, CHILD.PRG */
     step(20, 'k', K_RETURN, 0, 0);
     ok &= desktop_with(a, command, tail) && same_text(command, "A:\\CHILD.PRG") && tail[0] == 11 && same_text(tail + 1, "A:\\0FIRST.X");
 
@@ -779,6 +785,7 @@ static int documents(void)
     aes(10);
     ok &= shel_keep(122, text, 4096) == 1 && has(text, "[desktop]\r\nscreen=") && has(text, "\r\nopen=X A:\\CHILD.PRG\r\n") &&
           has(text, "A:\\\r\n") && has(text, "\r\nwindow=");
+    ok &= has(text, "\r\nopen=Q A:\\BAD.PRG\r\nopen=X ");
     h = Fopen("A:\\NOBUOS.INF", 0);
     length = Fread(h, 4095L, text);
     ok &= h >= 0 && length > 0 && Fclose(h) == 0;
