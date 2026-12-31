@@ -27,9 +27,12 @@ struct dta {
 /* What runs next */
 static struct { u16 go, gem; char command[128], tail[128]; } next;
 
-/* What the desktop wants to find again.  The memory belongs to the ROM. */
-enum { KEPT = 4096 };
+/* What the desktop wants to find again.  The memory belongs to the ROM.  Behind it is the
+   folder of the clipboard. */
+enum { KEPT = SHELL_KEPT, SCRAP = 128 };
 static char *kept;
+
+extern const struct page *run;              /* the program GEMDOS works for */
 
 /* ------------------------------------------------------------------- calls --- */
 
@@ -64,8 +67,8 @@ short shel_write(short go, short gem, const char *command, const char *tail)
 /* void shell_init(void): before any program, so that this is not in the middle of what they get */
 void shell_init(void)
 {
-    kept = (char *)Malloc((long)KEPT);
-    for (u16 i = 0; kept && i < KEPT; i++)
+    kept = (char *)Malloc((long)KEPT + SCRAP);
+    for (u16 i = 0; kept && i < KEPT + SCRAP; i++)
         kept[i] = 0;
 }
 
@@ -89,6 +92,124 @@ short shel_put(const char *from, u16 n)
     for (u16 i = 0; i < n; i++)
         kept[i] = from[i];
     return 1;
+}
+
+/* char *shell_kept(void): what shel_put has kept, SHELL_KEPT bytes, or 0.  Text that begins
+   with [ goes into the settings file, and is back after a restart. */
+char *shell_kept(void)
+{
+    return kept;
+}
+
+/* After `name` in the environment of the program that asks, or 0 */
+static const char *in_environment(const char *name)
+{
+    const char *e = run ? run->environment : 0;
+
+    while (e && *e) {
+        const char *a = e, *b = name;
+
+        while (*b && *a == *b) {
+            a++;
+            b++;
+        }
+        if (!*b)
+            return a;
+        while (*e++)
+            ;
+    }
+    return 0;
+}
+
+/* short shel_envrn(...): where the value of `name` is ("PATH=", with its =), or 0 */
+short shel_envrn(const char **value, const char *name)
+{
+    *value = in_environment(name);
+    return 1;
+}
+
+static int is_there(const char *name)
+{
+    long file = Fopen(name, 0);
+
+    if (file < 0)
+        return 0;
+    Fclose(file);
+    return 1;
+}
+
+/* short shel_find(...): look for a file here, then in the folders of PATH (between ; or ,),
+   then on the drive the system started from.  -> 1, and `name` is where it is, in at least
+   128 bytes; or 0, and `name` is as it was. */
+short shel_find(char *name)
+{
+    const char *path = in_environment("PATH=");
+    char full[128];
+    short length = 0;
+    int first = 1;
+
+    if (is_there(name))
+        return 1;
+    while (name[length])
+        if (name[length] == ':' || name[length++] == '\\')
+            return 0;                       /* it says where it is, and is not */
+    for (;;) {
+        short n = 0;
+
+        if (path && *path) {
+            while (*path && *path != ';' && *path != ',' && n < 110)
+                full[n++] = *path++;
+            while (*path && *path != ';' && *path != ',')
+                path++;
+            if (*path)
+                path++;
+            if (!n)
+                continue;
+        } else if (first) {
+            first = 0;
+            full[n++] = 'A' + *(volatile u16 *)0x446;
+            full[n++] = ':';
+        } else {
+            return 0;
+        }
+        if (full[n - 1] != '\\')
+            full[n++] = '\\';
+        if (n + length > 127)
+            continue;
+        for (short i = 0; i <= length; i++)
+            full[n + i] = name[i];
+        if (is_there(full)) {
+            for (short i = 0; i <= n + length; i++)
+                name[i] = full[i];
+            return 1;
+        }
+    }
+}
+
+/* short scrp_write(...): programs agree on a folder for what is cut and copied. */
+short scrp_write(const char *path)
+{
+    u16 i = 0;
+
+    if (!kept)
+        return 0;
+    for (; i < SCRAP - 1 && path[i]; i++)
+        kept[KEPT + i] = path[i];
+    kept[KEPT + i] = 0;
+    return 1;
+}
+
+/* short scrp_read(...): that folder, in at least 128 bytes.  -> 0 if nobody has named one */
+short scrp_read(char *path)
+{
+    u16 i = 0;
+
+    if (!kept)
+        return path[0] = 0;
+    do
+        path[i] = kept[KEPT + i];
+    while (path[i++]);
+    return path[0] != 0;
 }
 
 /* -------------------------------------------------------------------- boot --- */

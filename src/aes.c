@@ -986,6 +986,18 @@ void aes_call(const struct aes_block *b)
     case 123:
         out[0] = shel_put(b->from[0], in[0]);
         break;
+    case 124:
+        out[0] = shel_find(b->from[0]);
+        break;
+    case 125:
+        out[0] = shel_envrn(b->from[0], b->from[1]);
+        break;
+    case 80:
+        out[0] = scrp_read(b->from[0]);
+        break;
+    case 81:
+        out[0] = scrp_write(b->from[0]);
+        break;
     case SETTINGS_SET:
         out[0] = settings_set(in[0], in[1]);
         break;

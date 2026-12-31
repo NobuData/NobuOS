@@ -255,7 +255,7 @@ def desktop():
     """What programs/desktop.c has inside"""
     r, p = Resource(), pictures()
     number = r.menu([("Desk", ["About NobuOS..."]),
-                     ("File", ["Open           ^O", "Close          ^W", "Folder up", "Select all     ^A", None, "Drives         ^D", None,
+                     ("File", ["Open           ^O", "Open with...", "Close          ^W", "Folder up", "Select all     ^A", None, "Drives         ^D", None,
                                "New folder     ^N", "Rename         F2", "Get info...    ^I", "Format...", None,
                                ("Move to trash Del", DISABLED), ("Empty trash", DISABLED)]),
                      ("View", [("By name", CHECKED), "By kind", "By size", "By date"])])
