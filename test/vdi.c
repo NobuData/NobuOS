@@ -585,7 +585,7 @@ static int arcs(u16 cases)
         switch (n % 7) {                    /* the special ones */
         case 1: to = from; break;                                   /* all the way round */
         case 2: from = 0; to = 3600; break;
-        case 3: from -= 3600; to += 7200; break;
+        case 3: from -= 7200; to += 7200; break;
         case 4: to = from + 1; break;                               /* next to nothing */
         case 5: from = 900 * (short)below(4); to = 900 * (short)below(5); break;
         }
