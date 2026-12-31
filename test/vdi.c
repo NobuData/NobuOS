@@ -256,6 +256,271 @@ static int lines(u16 cases)
     return 1;
 }
 
+/* ------------------------------------------------------------------ shapes --- */
+
+/* The attributes of a filled shape, at random.  -> the pattern, and what the model needs */
+static const u16 *fill_at_random(u16 n, u16 *user, u16 *inside, u16 *mode, u16 *color, u16 *edge)
+{
+    extern const u16 patterns[24][16], hatches[12][16];
+    u16 style;
+
+    *inside = n % 5;
+    *color = below(20);
+    *mode = 1 + below(4);
+    *edge = rnd() & 1;
+    style = 1 + below(*inside == 3 ? 12 : 24);
+    for (u16 i = 0; i < 16; i++)
+        user[i] = intin[i] = rnd();
+    vdi(112, 0, 16);
+    vdi1(23, *inside);
+    vdi1(24, style);
+    vdi1(25, *color);
+    vdi1(32, *mode);
+    vdi1(104, *edge);
+    *color = color_of(*color);
+    return *inside == 2 ? patterns[style - 1] : *inside == 3 ? hatches[style - 1] : user;
+}
+
+/* 16 bits times 16 bits in 32: one instruction, and no other multiplication is there */
+static u32 mulu(u16 a, u16 b)
+{
+    u32 r = a;
+
+    __asm__("mulu.w %1,%0" : "+d"(r) : "d"(b));
+    return r;
+}
+
+static long muls(short a, short b)
+{
+    long r = a;
+
+    __asm__("muls.w %1,%0" : "+d"(r) : "d"(b));
+    return r;
+}
+
+/* The largest t with t * by <= n, for by > 0: a division that rounds down, without one */
+static short divided(long n, short by)
+{
+    short low = -2048, high = 2048;         /* low * by <= n < high * by */
+
+    while (high - low > 1) {
+        short middle = (low + high) >> 1;
+
+        if (muls(middle, by) <= n)
+            low = middle;
+        else
+            high = middle;
+    }
+    return low;
+}
+
+/* v_fillarea: from crossing to crossing in every row, then the outline */
+static int areas(u16 cases)
+{
+    for (u16 n = 0; n < cases; n++) {
+        u16 count = n % 13 == 5 ? 1 + below(2) : 3 + below(5), inside, mode, color, edge, user[16];
+        short p[16], top, bottom;
+        const u16 *pattern;
+
+        random_clip();
+        pattern = fill_at_random(n, user, &inside, &mode, &color, &edge);
+        for (u16 i = 0; i < count; i++) {
+            p[2 * i] = around(screen_w[rez]);
+            p[2 * i + 1] = around(screen_h[rez]);
+        }
+        switch (n % 9) {                    /* the special ones */
+        case 1: p[3] = p[1]; break;                                 /* a level side */
+        case 2: p[2] = p[0]; break;
+        case 3: p[2] = p[0]; p[3] = p[1]; break;                    /* the same corner twice */
+        case 4: p[5] = p[1]; p[3] = p[1] + 1; break;
+        case 6:                                                     /* small */
+            for (u16 i = 1; i < count; i++) {
+                p[2 * i] = p[0] + (short)below(30) - 15;
+                p[2 * i + 1] = p[1] + (short)below(30) - 15;
+            }
+            break;
+        }
+        top = bottom = p[1];
+        for (u16 i = 0; i < count; i++) {
+            ptsin[2 * i] = p[2 * i];
+            ptsin[2 * i + 1] = p[2 * i + 1];
+            top = lower(top, p[2 * i + 1]);
+            bottom = higher(bottom, p[2 * i + 1]);
+        }
+        start_from_noise();
+        vdi(9, count, 0);
+
+        for (short y = higher(top, clip[1]); y < bottom && y <= clip[3]; y++) {
+            short xs[8], found = 0;
+
+            for (u16 i = 0; i < count; i++) {
+                u16 j = i + 1 == count ? 0 : i + 1;
+                short x1 = p[2 * i], y1 = p[2 * i + 1], x2 = p[2 * j], y2 = p[2 * j + 1], x, at;
+
+                if (y1 > y2) {
+                    x1 = p[2 * j]; y1 = p[2 * j + 1]; x2 = p[2 * i]; y2 = p[2 * i + 1];
+                }
+                if (y < y1 || y >= y2)
+                    continue;
+                x = x1 + divided(muls(y - y1, 2 * (x2 - x1)) + (y2 - y1), 2 * (y2 - y1));
+                for (at = found++; at > 0 && xs[at - 1] > x; at--)
+                    xs[at] = xs[at - 1];
+                xs[at] = x;
+            }
+            for (short i = 0; i + 1 < found; i += 2)
+                for (short x = higher(xs[i], clip[0]); x <= xs[i + 1] && x <= clip[2]; x++)
+                    pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
+        }
+        if (edge && mode != 4)
+            for (u16 i = 0; i < count; i++) {
+                u16 j = i + 1 == count ? 0 : i + 1;
+                short side[4] = { p[2 * i], p[2 * i + 1], p[2 * j], p[2 * j + 1] };
+
+                slow_line(side, 0xFFFF, 0, mode, color, mode == 3);
+            }
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
+/* 64 bits, which the ellipse needs: a * b + c * d, and whether that is at most e * f */
+static void add_product(u32 *sum, u32 a, u32 b)
+{
+    u32 low = mulu(a, b), one = mulu(a >> 16, b), two = mulu(a, b >> 16);
+    u32 high = mulu(a >> 16, b >> 16), middle = one + two, was = sum[1];
+
+    if (middle < one)
+        high += 0x10000;
+    high += middle >> 16;
+    middle <<= 16;
+    low += middle;
+    if (low < middle)
+        high++;
+    sum[1] += low;
+    sum[0] += high + (sum[1] < was);
+}
+
+/* Does the ellipse reach pixel w in row dy?  The pixel nearest to it is the last one. */
+static int reaches(u16 a, u16 b, u16 w, u16 dy)
+{
+    u32 left[2] = { 0, 0 }, right[2] = { 0, 0 }, odd = 2 * (u32)w - 1;
+
+    if (dy > b || w > a)
+        return 0;
+    if (w == 0)
+        return 1;
+    add_product(left, mulu(b, b), mulu(odd, odd));
+    add_product(left, 4 * mulu(a, a), mulu(dy, dy));
+    add_product(right, 4 * mulu(a, a), mulu(b, b));
+    return left[0] < right[0] || (left[0] == right[0] && left[1] <= right[1]);
+}
+
+enum { MOST_ROUND = 300 };
+struct round { short xl, xr, yt, yb, b; short far[MOST_ROUND + 1]; };
+
+static int in_round(const struct round *r, short x, short y)
+{
+    short dy = y < r->yt ? r->yt - y : y > r->yb ? y - r->yb : 0, dx = x < r->xl ? r->xl - x : x > r->xr ? x - r->xr : 0;
+
+    return dy <= r->b && dx <= r->far[dy];
+}
+
+/* Circles, ellipses and boxes with round corners: every pixel is asked whether it is in the
+   shape, and whether a neighbor is not. */
+static int rounds(u16 cases)
+{
+    static const u16 width[] = { 338, 169, 372 };
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 kind = n % 4, inside, mode, color, edge, user[16], a, b;
+        short x1 = around(screen_w[rez]), y1 = around(screen_h[rez]), x2 = x1, y2 = y1;
+        const u16 *pattern;
+        struct round r;
+
+        random_clip();
+        pattern = fill_at_random(n, user, &inside, &mode, &color, &edge);
+        a = n % 7 == 3 ? below(MOST_ROUND + 1) : below(40);
+        b = n % 11 == 5 ? below(MOST_ROUND + 1) : below(40);
+        start_from_noise();
+        if (kind == 0) {                    /* a circle is as high as it looks wide */
+            b = 0;
+            while (mulu(b + 1, 372) <= mulu(a, width[rez]) + 186)
+                b++;
+            ptsin[0] = x1; ptsin[1] = y1; ptsin[2] = ptsin[3] = ptsin[5] = 0;
+            ptsin[4] = rnd() & 1 ? a : -a;
+            contrl[5] = 4;
+            vdi(11, 3, 0);
+        } else if (kind == 1) {
+            corners(x1, y1, a, rnd() & 1 ? b : -b);
+            contrl[5] = 5;
+            vdi(11, 2, 0);
+        } else {
+            x2 = n & 8 ? around(screen_w[rez]) : x1 + (short)below(80) - 40;
+            y2 = n % 7 < 2 ? y1 + (n % 7) : y1 + (short)below(60) - 30;
+            corners(x1, y1, x2, y2);
+            if (kind == 2) {
+                color = below(20);
+                vdi1(17, color);
+                color = color_of(color);
+            }
+            contrl[5] = kind == 2 ? 8 : 9;
+            vdi(11, 2, 0);
+            if (x1 > x2) { short t = x1; x1 = x2; x2 = t; }
+            if (y1 > y2) { short t = y1; y1 = y2; y2 = t; }
+            a = lower(rez ? 10 : 5, (x2 - x1) >> 1);
+            b = lower(rez == 2 ? 10 : 5, (y2 - y1) >> 1);
+        }
+        r.xl = r.xr = x1;                   /* round the middle, or in the corners of the box */
+        r.yt = r.yb = y1;
+        r.b = b;
+        if (kind > 1) {
+            r.xl = x1 + a; r.xr = x2 - a; r.yt = y1 + b; r.yb = y2 - b;
+        }
+        for (u16 dy = 0, w = a; dy <= b; dy++) {
+            while (w && !reaches(a, b, w, dy))
+                w--;
+            r.far[dy] = w;
+            if (dy == 0 && (w != a || reaches(a, b, a + 1, 0)))
+                return 0;                   /* the model itself */
+        }
+        for (short y = higher(r.yt - (short)b, clip[1]); y <= r.yb + (short)b && y <= clip[3]; y++)
+            for (short x = higher(r.xl - (short)a, clip[0]); x <= r.xr + (short)a && x <= clip[2]; x++) {
+                int rim;
+
+                if (!in_round(&r, x, y))
+                    continue;
+                rim = !in_round(&r, x - 1, y) || !in_round(&r, x + 1, y) || !in_round(&r, x, y - 1) || !in_round(&r, x, y + 1);
+                if (kind == 2) {
+                    if (rim)
+                        pixel(x, y, 1, mode, color, 0);
+                } else if (edge && rim) {
+                    if (mode != 4)
+                        pixel(x, y, 1, mode, color, 0);
+                } else {
+                    pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
+                }
+            }
+        if (!same())
+            return 0;
+
+        /* v_get_pixel sees what is there */
+        for (u16 i = 0; i < 4; i++) {
+            short x = around(screen_w[rez]), y = around(screen_h[rez]), bits = 0;
+
+            ptsin[0] = x;
+            ptsin[1] = y;
+            vdi(105, 1, 0);
+            if (x >= 0 && y >= 0 && x < (short)screen_w[rez] && y < (short)screen_h[rez])
+                for (u16 q = 0; q < planes; q++)
+                    bits |= (word_at(DRAWN, x, y)[q] >> (15 - (x & 15)) & 1) << q;
+            if (contrl[4] != 2 || intout[0] != bits || color_of(intout[1]) != (u16)bits || (!bits && intout[1]))
+                return 0;
+        }
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------- mouse --- */
 
 /* As if the controller had sent it: 1 = right button, 2 = left */
@@ -480,7 +745,7 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[8];
+static u16 passed[10];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
@@ -488,6 +753,8 @@ static void draw_all(short handle)
     passed[1] += rectangles(11, 100);
     passed[2] += texts(80);
     passed[6] += lines(330);
+    passed[8] += areas(70);
+    passed[9] += rounds(60);
     passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
@@ -522,6 +789,8 @@ void test_vdi(void)
     check("v_bar", passed[1] == 3);
     check("v_gtext", passed[2] == 3);
     check("v_pline", passed[6] == 3);
+    check("v_fillarea", passed[8] == 3);
+    check("v_circle v_ellipse v_rbox v_rfbox v_get_pixel", passed[9] == 3);
     check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);

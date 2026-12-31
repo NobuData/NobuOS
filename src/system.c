@@ -24,9 +24,9 @@ static void move_screen(void)
     REG32(0x44E) = at;
     screen_at(at);
 #ifdef TESTS
-    REG32(0x432) = 0x12000;         /* 8 KB for the tests; see test/room.h */
+    REG32(0x432) = 0x14000;         /* 8 KB for the tests; see test/room.h */
 #else
-    REG32(0x432) = 0x10000;         /* _membot: first byte after the boot stack */
+    REG32(0x432) = 0x12000;         /* _membot: after the boot stack, and 8 KB for shapes.s below it */
 #endif
     REG32(0x436) = at;              /* _memtop */
 }

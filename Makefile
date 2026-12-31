@@ -28,7 +28,7 @@ CFLAGS := $(ARCH) -Wa,--register-prefix-optional -std=gnu11 -O2 -flto -fomit-fra
           -fno-asynchronous-unwind-tables --param=min-pagesize=0 -Wall -Wextra -Wno-unused-value
 AFLAGS := $(ARCH) -Wa,--register-prefix-optional
 # Files that call each other stand together: short branches reach 32 KB.
-OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o blit.o vdi.o line.o mouse.o gem.o traps.o irq.o \
+OBJS   := $(addprefix $(B)/,boot.o video.o memtest.o except.o blit.o vdi.o shapes.o line.o mouse.o gem.o traps.o irq.o \
           keyboard.o console.o bconio.o memory.o process.o files.o cache.o hard.o floppy.o clock.o programs.o \
           aes.o objects.o resources.o menu.o forms.o settings.o selector.o windows.o shell.o \
           ramtest.o system.o crash.o $(if $(TESTS),calls.o console-test.o programs-test.o child.o vdi-test.o files-test.o events-test.o trees-test.o menus-test.o asking-test.o frames-test.o beside-test.o launch-test.o copying-test.o formatting-test.o blit-test.o cpufill.o cpucopy.o cputext.o) $(if $(DEMO),demo.o cpufill.o) $(if $(DRAG),drag.o cpucopy.o) \
@@ -55,7 +55,7 @@ $(B)/nobuos.elf: $(OBJS) src/rom.ld
 	@! sed -nE 's/^([A-Za-z_][A-Za-z_0-9]*):.*/\1/p' $@.ltrans*.s | sort -u | comm -12 - $@.names | grep . || \
 	    { rm -f $@; echo "the names above exist twice, in C and in assembly"; exit 1; }
 
-$(B)/%.o: src/%.s src/hw.inc build/tables.inc | $(B)
+$(B)/%.o: src/%.s src/hw.inc src/vdi.inc build/tables.inc | $(B)
 	$(CC) $(AFLAGS) $(ADEFS) -c $< -o $@
 
 $(B)/console-test.o: test/console.c test/trap.h src/boot.h | $(B)
