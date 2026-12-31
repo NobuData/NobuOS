@@ -81,7 +81,7 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 |---|---|---|
 | 1, 2, 3 | v_opnwk, v_clswk, v_clrwk | the screen in its current resolution |
 | 100, 101 | v_opnvwk, v_clsvwk | up to 32 workstations; closed when their program ends |
-| 102 | vq_extnd | reports only what there is |
+| 102 | vq_extnd | reports only what there is; 512 corners for a filled area |
 | 129 | vs_clip | |
 | 32 | vswr_mode | replace, transparent, XOR, reverse transparent |
 | 23, 24, 25, 104, 112 | vsf_interior, vsf_style, vsf_color, vsf_perimeter, vsf_udpat | 24 patterns and 12 hatches, drawn for NobuOS; user patterns have one plane |
@@ -92,7 +92,11 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 124, 128 | vq_mouse, vq_key_s | |
 | 125, 126, 127, 118 | vex_butv, vex_motv, vex_curv, vex_timv | put back if their program ends |
 | 114 | vr_recfl | |
-| 11, 1 | v_bar | the other shapes of opcode 11 are not there yet |
+| 11, 1 | v_bar | |
+| 11, 4 and 5 | v_circle, v_ellipse | a circle is as round as the monitor shows it; see below |
+| 11, 8 and 9 | v_rbox, v_rfbox | the outline is always solid |
+| 9 | v_fillarea | up to 512 corners |
+| 105 | v_get_pixel | |
 | 109, 121 | vro_cpyfm, vrt_cpyfm | screen and memory, all 16 operations; copies to memory are not clipped |
 | 8 | v_gtext | at any pixel position |
 | 22, 39 | vst_color, vst_alignment | |
@@ -115,6 +119,46 @@ Hatari, low resolution, including the trap:
 | the same, cut at the top | 12,172 |
 | the same, half of them hidden | 8,132 |
 | the same, all hidden | 1,004 |
+
+### Filled areas and round shapes
+
+Arcs and pies (11 with 2, 3, 6 and 7), v_justified, markers and v_contourfill are not there
+yet.
+
+Both kinds of shape are worked out a row at a time, and every row is drawn like a rectangle:
+clipped first, then filled with the pattern, the color and the writing mode. No pixel is
+drawn twice, so XOR works.
+
+- A **filled area** takes, in every row, the pixels from one crossing with its outline to
+  the next. A crossing is the pixel nearest to where the line is in that row. The rows go
+  from the highest corner to the one above the lowest. With vsf_perimeter the outline is
+  drawn afterwards, with lines in the fill color. Each side is divided once and then steps
+  from row to row with additions.
+- A **round shape** is a rectangle with quarters of an ellipse at its corners; for a circle
+  and an ellipse the rectangle is one pixel. In every row the ellipse goes as far as the
+  pixel nearest to it. Its outline is every pixel of it that has a neighbor outside, above,
+  below, left or right. The corners of v_rbox and v_rfbox are 5 columns of 320 wide and 10
+  of 640, and as high as that looks.
+- The radius of a circle counts columns; its rows come from the size of a pixel, 338 by 372
+  micrometers in low resolution, 169 by 372 in medium, and square in high.
+- Coordinates may be from -16383 to 16383, and a radius up to 1023.
+- The sides of a filled area are kept in 8 KB below `_membot`, which no program gets.
+
+A single row that is short is drawn by the CPU, because setting up the Blitter for every
+plane takes longer than the row; longer rows and everything higher than one row go to the
+Blitter. Calls per second in Hatari, low resolution, with BENCH.PRG:
+
+| Call | Calls per second |
+|---|---|
+| rectangle 80 x 1 | 2,988 |
+| circle, radius 8 | 245 |
+| circle, radius 50 | 40 |
+| ellipse 300 x 180, pattern | 7 |
+| round box 120 x 80 | 191 |
+| triangle 200 x 160 | 17 |
+
+Most of that time is spent getting ready for each row, not drawing it; rows that share
+what they have in common are the next step.
 
 ### Lines
 
