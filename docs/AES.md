@@ -63,7 +63,11 @@ chosen one on the right. It is in the N menu of every program, not only on the d
 - The file is `NOBUOS.INF`, in text, one setting in each line. Lines it does not know are
   skipped, and so are values that cannot be. Holding Control at the start leaves it out,
   which helps against colors that nobody can read.
-- Programs find the settings with the cookie `NOBU`; see `programs/settings.h`.
+- Programs find the settings with the cookie `NOBU`, and may only read there. To change
+  one they ask the system, with the call `SETTINGS_SET` (200), which knows what a value
+  may be and tells whoever has to know. It holds at once, but only the user saves it, and
+  the resolution and the program to start with stay the user's alone. See
+  `programs/settings.h`.
 
 ## How it is built
 
@@ -91,6 +95,8 @@ chosen one on the right. It is in the N menu of every program, not only on the d
 | Dialogs | form_do, form_dial, form_alert, form_error, form_center, form_keybd, form_button, fsel_input, fsel_exinput |
 | Windows | wind_create, wind_open, wind_close, wind_delete, wind_get, wind_set, wind_find, wind_update, wind_calc, wind_new |
 | Shell | shel_read, shel_write, shel_get, shel_put, shel_find, shel_envrn, scrp_read, scrp_write |
+
+NobuOS has one call of its own: 200, to change a setting.
 
 appl_tplay and appl_trecord come last, if anything turns out to need them.
 

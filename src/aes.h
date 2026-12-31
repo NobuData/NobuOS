@@ -178,6 +178,7 @@ extern long aes_critical(short error, short drive);
 extern struct settings settings;
 extern u16 desktop_runs;
 extern void settings_open(void);
+extern int settings_set(short which, u16 v);
 
 /* selector.c */
 extern short fsel_input(char *path, char *file, const char *title, short *button);

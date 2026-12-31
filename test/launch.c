@@ -700,6 +700,34 @@ static int faster_mouse(void)
     return ok;
 }
 
+/* A program changes settings with a call, and only what may be. */
+static int set(short which, u16 v)
+{
+    aes_in[0] = which;
+    aes_in[1] = v;
+    return aes(SETTINGS_SET);
+}
+
+static int by_call(void)
+{
+    int ok;
+
+    Supexec(look);
+    ok = bells == 4 && set(S_BELL, 0) == 1 && settings.value[S_BELL] == 0;
+    Supexec(look);
+    ok &= bells == 0 && set(S_VOLUME, 7) == 1 && settings.value[S_VOLUME] == 7;
+    ok &= set(S_VOLUME, 21) == 0 && set(S_VOLUME, 0xFFFF) == 0 && settings.value[S_VOLUME] == 7;
+    ok &= set(S_REZ, 0) == 0 && set(S_REZ, 1) == 0 && set(S_COUNT, 0) == 0 && set(99, 0) == 0 && set(-1, 0) == 0;
+    ok &= set(S_STEP, 2) == 1;
+    Supexec(look);
+    ok &= step_rate == 2;
+    ok &= set(SET_COLOR + 1, 0x123) == 1 && settings.colors[1] == 0x123 && set(SET_COLOR + 15, 0xFFF) == 1 && settings.colors[15] == 0xFFF;
+    ok &= set(SET_COLOR + 1, 0x1000) == 0 && settings.colors[1] == 0x123 && set(SET_COLOR + 16, 0) == 0;
+    ok &= set(SET_MEDIUM + 3, 0x456) == 1 && settings.medium[3] == 0x456 && set(SET_MEDIUM + 4, 0) == 0 && set(0x300, 0) == 0;
+    Supexec(start_again);
+    return ok;
+}
+
 /* Programs find the settings with a cookie. */
 static long find_cookie(void)
 {
@@ -713,7 +741,7 @@ static long find_cookie(void)
 /* void test_launch(void): called in user mode. */
 void test_launch(void)
 {
-    int next, keeps, resource, start, all, drag, manage, trash, adjust;
+    int next, keeps, resource, start, all, drag, manage, trash, adjust, call;
 
     first = (u32 *)Malloc(96000L);
     a = (struct act *)Malloc(120L * sizeof *a);
@@ -725,6 +753,7 @@ void test_launch(void)
     adjust = first && adjusted();
     next = next_program();
     aes(10);
+    call = by_call();
     keeps = kept();
     resource = in_memory();
     aes(19);
@@ -745,6 +774,7 @@ void test_launch(void)
     check("the desktop, trash", trash);
     check("System Settings", adjust);
     check("settings: the mouse", faster_mouse());
+    check("settings: the call", call);
     check("settings: the cookie", Supexec(find_cookie) == (long)&settings && settings.size == sizeof settings);
     check("the shell starts it", start);
 }

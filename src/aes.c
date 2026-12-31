@@ -13,6 +13,7 @@
 #include "../test/trap.h"
 #include "../programs/page.h"
 #include "../programs/objects.h"
+#include "../programs/settings.h"
 #include "aes.h"
 
 enum { PROCESSES = 24, PIPE = 256, NESTED = 4 };
@@ -984,6 +985,9 @@ void aes_call(const struct aes_block *b)
         break;
     case 123:
         out[0] = shel_put(b->from[0], in[0]);
+        break;
+    case SETTINGS_SET:
+        out[0] = settings_set(in[0], in[1]);
         break;
     default:
         out[0] = 0;

@@ -153,6 +153,47 @@ void settings_apply(void)
         apply(id);
 }
 
+/* int settings_set(short which, u16 v): a program changes a setting, the only way it may.
+   which: one of enum setting, or SET_COLOR + n, or SET_MEDIUM + n; see programs/settings.h.
+   It holds at once, as in the System Settings, but only the user saves it.
+   -> 1 if it holds now; 0 if there is no such setting, the value cannot be, or it is the
+   resolution, which only the user changes. */
+int settings_set(short which, u16 v)
+{
+    if (which >= SET_COLOR) {
+        short n = which & 0xFF;
+
+        if (v > 0xFFF || (which & ~0xFF) > SET_MEDIUM || n >= ((which & ~0xFF) == SET_COLOR ? 16 : 4))
+            return 0;
+        *((which & ~0xFF) == SET_COLOR ? &settings.colors[n] : &settings.medium[n]) = v;
+        set_palette();
+        return 1;
+    }
+    for (short i = 0; i < ROWS; i++) {
+        const struct row *r = &rows[i];
+
+        if (!r->key || r->id != which)
+            continue;
+        if (which == S_REZ || v > r->most)
+            return 0;
+        if (settings.value[which] == v)
+            return 1;
+        settings.value[which] = v;
+        apply(which);
+        if (which < S_SORT) {               /* the background */
+            if (desktop_runs && front()) {
+                short message[8] = { SETTINGS_CHANGED, 0, 0, 0, 0, 0, 0, 0 };
+
+                post(front(), message);
+            } else {
+                wind_refresh(0, 0, 640, 400);
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* The colors as they come from the ROM */
 static void standard_colors(void)
 {
