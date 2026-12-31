@@ -156,6 +156,7 @@ static long prepare(const char *from, const char *name, const char *to, short mo
     copy_text(c->from, from);
     copy_text(c->to, to);
     c->move = move;
+    c->apart = 0;
     c->ask = ask;
     c->show = show;
     asked = shown = cancel_at = unlock = 0;
@@ -357,11 +358,65 @@ static int one_drive(void)
 }
 static long floppies(void) { return *(volatile u16 *)0x4A6; }
 
+static int make_one(const char *path)
+{
+    long h = Fcreate(path, 0);
+
+    return h > 0 && Fwrite(h, 3L, path) == 3 && Fclose(h) == 0;
+}
+
+static int is_there(const char *path) { return copy_look(c, path) == 0; }
+
+/* Move one or two names from D:\DST to its folder BIN, where nothing is ever replaced. */
+static int throw(const char *name, const char *other)
+{
+    long r;
+
+    copy_text(c->from, "D:\\DST\\");
+    copy_text(c->to, "D:\\DST\\BIN\\");
+    c->move = c->apart = 1;
+    asked = 0;
+    r = copy_begin(c);
+    if (!r)
+        r = copy_list(c, name);
+    if (!r && other)
+        r = copy_list(c, other);
+    if (!r)
+        r = copy_check(c);
+    r |= !copy_fits(c) || c->there;
+    return go() == 0 && !r && !asked;
+}
+
+/* Names that are taken get a number, and none is given twice.  Then everything is deleted,
+   what is read only, too. */
+static int thrown(void)
+{
+    long before = free_on(4);
+    int ok = Dcreate("D:\\DST\\BIN") == 0 && Fattrib("D:\\DST\\BIN", 1, 0x12) == 0x12;
+
+    ok &= make_one("D:\\DST\\A.X") && throw("A.X", 0) && is_there("D:\\DST\\BIN\\A.X");
+    ok &= make_one("D:\\DST\\A.X") && make_one("D:\\DST\\A_2.X") && throw("A.X", "A_2.X");
+    ok &= is_there("D:\\DST\\BIN\\A_2.X") && is_there("D:\\DST\\BIN\\A_3.X") && !is_there("D:\\DST\\A.X") && !is_there("D:\\DST\\A_2.X");
+    for (u16 i = 0; i < 12; i++)
+        ok &= make_one("D:\\DST\\LONGNAME.TXT") && throw("LONGNAME.TXT", 0);
+    ok &= is_there("D:\\DST\\BIN\\LONGNAME.TXT") && is_there("D:\\DST\\BIN\\LONGNA_9.TXT") &&
+          is_there("D:\\DST\\BIN\\LONGN_12.TXT") && !is_there("D:\\DST\\BIN\\LONGN_13.TXT");
+    ok &= Dcreate("D:\\DST\\BIN\\SUB") == 0 && make_one("D:\\DST\\BIN\\SUB\\B.X") && Fattrib("D:\\DST\\BIN\\SUB\\B.X", 1, 1) == 1;
+
+    copy_text(c->from, "D:\\DST\\BIN\\");
+    c->to[0] = 0;
+    c->move = 1;
+    ok &= copy_begin(c) == 0 && copy_list_all(c) == 0 && copy_measure(c) == 0 && c->files == 16 && c->n == 17 && c->bytes == 48;
+    ok &= copy_erase(c) == 0 && !asked;
+    copy_end(c);
+    return ok && Ddelete("D:\\DST\\BIN") == 0 && free_on(4) == before;
+}
+
 /* void test_copying(void): called in user mode. */
 void test_copying(void)
 {
     long most = Malloc(-1L);
-    int tree, small, more, stay, stop, same, two, room;
+    int tree, small, more, stay, stop, same, two, room, bin;
     long c_was = free_on(3), d_was = free_on(4);
 
     c = (struct copying *)Malloc((long)sizeof *c);
@@ -375,6 +430,7 @@ void test_copying(void)
     same = same_drive();
     two = beside();
     room = no_room();
+    bin = thrown();
     check("copy a tree", tree);
     check("copy with little memory", small);
     check("copy: skip, replace, retry", more);
@@ -383,6 +439,7 @@ void test_copying(void)
     check("move on one drive", same);
     check("copy beside itself", two);
     check("copy what fits", room);
+    check("move apart, delete", bin);
     check("copy to a full disk", full());
     if (Supexec(floppies) == 1)
         check("two disks, one drive", one_drive());

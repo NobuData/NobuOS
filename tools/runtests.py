@@ -106,7 +106,12 @@ def run(item):
     shutil.copy(f"{disk}.2.st", d / "disk2.st")
     for i in 0, 1:
         subprocess.run(["cp", "--sparse=always", f"{disk}.h{i}", d / f"hard{i}"], check=True)
-    breaks = f"b (${log:x}).l = $54455354 :once :trace :file {act}\n"
+    # Hatari looks at each of these after every instruction, so there are only two at a time:
+    # each change of disks sets the next one.
+    def watch(n):
+        return f"b (${swap:x}).l = {n + 1} :once :trace :file {d}/swap{n}\n" if n < rounds * len(SWAPS) else ""
+
+    breaks = f"b (${log:x}).l = $54455354 :once :trace :file {act}\n" + watch(0)
     for n in range(rounds * len(SWAPS)):
         r, (number, protect) = n // len(SWAPS), SWAPS[n % len(SWAPS)]
         image = d / (f"disk{number}.st" if number < 3 else f"disk{number}-{r}.st")
@@ -115,8 +120,7 @@ def run(item):
         elif not image.exists():
             image.write_bytes(b"\x11" * 737280)
         (d / f"swap{n}").write_text(f"setopt --protect-floppy {'on' if protect else 'off'}\n"
-                                    f"setopt --disk-a {image}\n")
-        breaks += f"b (${swap:x}).l = {n + 1} :once :trace :file {d}/swap{n}\n"
+                                    f"setopt --disk-a {image}\n" + watch(n + 1))
     cmd.write_text(breaks)
     h = subprocess.Popen([os.environ.get("HATARI", "hatari"), *options, "--tos", rom, "--disk-a", d / "disk1.st",
                           "--acsi", f"0={d}/hard0", "--acsi", f"1={d}/hard1", "--patch-tos", "off", "--fast-boot", "off",

@@ -243,32 +243,13 @@ static void light_title(short title, int on)
     aes_show(1);
 }
 
-/* Open the menu of a title. */
-static void drop(short title)
+/* Show a box with entries where it is.  Without memory for what it covers it stays closed. */
+static void unfold(struct object *tree, short box)
 {
-    struct object *tree = open.bar;
-    short box = box_of(tree, title), x, y, w, h, end;
+    short x, y, w = tree[box].w, h = tree[box].h, end;
     u32 size;
 
-    open.title = title;
-    open.box = open.item = -1;
-    open.saved = 0;
-    light_title(title, 1);
-    if (box < 0 || tree[box].head < 0)
-        return;
-    if (title == first_title(tree)) {
-        build_own(tree, box);
-        tree = own;
-        box = 0;
-    }
     objc_offset(tree, box, &x, &y);
-    w = tree[box].w;
-    h = tree[box].h;
-    end = x + w + 1 + SHADOW - width();
-    if (end > 0) {                          /* it would reach over the edge */
-        tree[box].x -= end;
-        x -= end;
-    }
     end = x + w + 1 + SHADOW;
     open.x = x - 1 < 0 ? 0 : (x - 1) & -16;
     open.w = ((end + 15) & -16) - open.x;
@@ -293,6 +274,30 @@ static void drop(short title)
         if (!(tree[n].flags & HIDETREE))
             draw_item(n, 1);
     aes_show(1);
+}
+
+/* Open the menu of a title. */
+static void drop(short title)
+{
+    struct object *tree = open.bar;
+    short box = box_of(tree, title), x, y, end;
+
+    open.title = title;
+    open.box = open.item = -1;
+    open.saved = 0;
+    light_title(title, 1);
+    if (box < 0 || tree[box].head < 0)
+        return;
+    if (title == first_title(tree)) {
+        build_own(tree, box);
+        tree = own;
+        box = 0;
+    }
+    objc_offset(tree, box, &x, &y);
+    end = x + tree[box].w + 1 + SHADOW - width();
+    if (end > 0)                            /* it would reach over the edge */
+        tree[box].x -= end;
+    unfold(tree, box);
 }
 
 static void light_item(short item)
@@ -426,6 +431,79 @@ static void run_menu(struct process *p, short title)
     buttons_out = buttons_in;
     seen = 0;
     pointer_return(room);
+}
+
+/* short menu_popup(...): a menu anywhere on the screen.  Its corner, or the entry m->item, goes to x, y,
+   but it always fits.  A click takes an entry, and so does letting go on one if the button
+   was down before and the mouse has moved.  -> 1 if something was chosen; it is in `chosen` */
+short menu_popup(const struct popup *m, short x, short y, struct popup *chosen)
+{
+    struct object *tree = m->tree, *box = &tree[m->menu];
+    short was_x = box->x, was_y = box->y, at_x, at_y, item = -1, bar = bar_height() + 2;
+    u32 start = mouse_now();
+    u16 room[43], held, moved = 0;
+
+    if (m->item > 0 && m->item != m->menu)
+        y -= tree[m->item].y;
+    if (x > width() - box->w - 1 - SHADOW)
+        x = width() - box->w - 1 - SHADOW;
+    if (x < 1)
+        x = 1;
+    if (y > height() - box->h - 1 - SHADOW)
+        y = height() - box->h - 1 - SHADOW;
+    if (y < bar)
+        y = bar;
+    objc_offset(tree, m->menu, &at_x, &at_y);
+    box->x += x - at_x;
+    box->y += y - at_y;
+    pointer_borrow(room);
+    open.box = open.item = -1;
+    seen = held = *(volatile u16 *)&buttons;    /* clicks from before do not count */
+    buttons_out = buttons_in;
+    unfold(tree, m->menu);
+    while (open.box >= 0) {
+        u32 at = mouse_now();
+
+        x = at >> 16;
+        y = at;
+        if (x - (short)(start >> 16) > 4 || x - (short)(start >> 16) < -4 || y - (short)start > 4 || y - (short)start < -4)
+            moved = 1;
+        if (buttons_out != buttons_in) {
+            const volatile struct button_event *e = EVENT_AT(buttons_out);
+            u16 before = seen;
+
+            x = e->x;
+            y = e->y;
+            seen = e->state;
+            buttons_out = NEXT(buttons_out);
+            if (seen & ~before) {
+                item = item_at(x, y);
+                break;
+            }
+            if (!seen && held) {
+                held = 0;
+                item = moved ? item_at(x, y) : -1;
+                if (item >= 0)
+                    break;
+            }
+        }
+        light_item(item_at(x, y));
+        if (buttons_out == buttons_in && mouse_now() == at)
+            aes_rest();
+    }
+    put_back();
+    while (*(volatile u16 *)&buttons)
+        aes_rest();
+    buttons_out = buttons_in;
+    seen = 0;
+    pointer_return(room);
+    box->x = was_x;
+    box->y = was_y;
+    *chosen = *m;
+    if (item >= 0)
+        chosen->item = item;
+    chosen->keys = shift_keys();
+    return item >= 0;
 }
 
 /* int menu_owns(...): is a click in this line for the bar, not for the program? */

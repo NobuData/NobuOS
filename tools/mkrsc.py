@@ -255,13 +255,14 @@ def desktop():
     """What programs/desktop.c has inside"""
     r, p = Resource(), pictures()
     number = r.menu([("Desk", ["About NobuOS..."]),
-                     ("File", ["Open       ^O", "Close      ^W", "Folder up", "Select all ^A", None, "Drives     ^D", None,
-                               "New folder ^N", "Rename     F2", "Get info...^I", "Format...", None, ("Move to trash", DISABLED), ("Empty trash", DISABLED)]),
+                     ("File", ["Open           ^O", "Close          ^W", "Folder up", "Select all     ^A", None, "Drives         ^D", None,
+                               "New folder     ^N", "Rename         F2", "Get info...    ^I", "Format...", None,
+                               ("Move to trash Del", DISABLED), ("Empty trash", DISABLED)]),
                      ("View", [("By name", CHECKED), "By kind", "By size", "By date"]),
                      ("Options", ["Menus on hover"])])
     blue = lambda rows: ["".join({"Y": "B", "L": "S", "W": "S"}.get(c, c) for c in row) for row in rows]
     r.tree(IBOX, 0, 0, 40, 10)
-    for name in "folder", "trash", "floppy", "harddisk", "program", "document":
+    for name in "folder", "trash", "floppy", "harddisk", "program", "document", "full trash":
         r.add(0, CICON, 0, 0, 4, 3, r.color_icon(p[name], dark=blue(p[name]), medium=True), SELECTABLE)
     r.objects[-1][4] |= LASTOB
     r.tree(BOX, 0, 0, 36, 9, 0x00011100, 0, OUTLINED)
@@ -296,6 +297,9 @@ def desktop():
         r.add(0, BUTTON, 2 + i * 15, 4, 15, 1, ("s", r.string(s)), SELECTABLE | RBUTTON, SELECTED if not i else 0, dh=4)
     r.add(0, BUTTON, 12, 7, 9, 1, ("s", r.string("Cancel")), SELECTABLE | EXIT | DEFAULT, dh=4)
     r.add(0, BUTTON, 23, 7, 9, 1, ("s", r.string("Format")), SELECTABLE | EXIT | LASTOB, dh=4)
+    # The right button on the trash
+    r.tree(BOX, 0, 0, 14, 1, 0x00FF1100)
+    r.add(0, STRING, 0, 0, 14, 1, ("s", r.string("  Empty Trash")), LASTOB)
     return r, number
 
 

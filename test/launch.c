@@ -440,10 +440,56 @@ static int managed(void)
     return ok;
 }
 
+enum { K_DELETE = 0x53, K_D = 0x20, K_W = 0x11 };
+
+/* On a hard disk a file goes to the hidden folder, and is gone when the trash is emptied with
+   the right button.  From a floppy it is gone at once, after a question. */
+static int in_trash(void)
+{
+    short high = Getrez() == 2, wide = Getrez() ? 640 : 320, left = (wide - 272) >> 1, top = high ? 137 : 69;
+    short dock_x = ((wide - 88) >> 1 & -8) + 64, dock_y = (high ? 400 : 200) - 14;
+    static const char mine[] = "C:\\0FIRST.X", there[] = "C:\\TRASH.SYS\\0FIRST.X";
+    char command[128];
+    long before[4], after[4];
+    int ok = Dfree(before, 3) == 0 && make_small(mine);
+
+    n = 0;
+    with_control(1200, K_D);                /* the drives, and the third one */
+    go_right(200, 2);                       /* from the first one */
+    step(20, 'k', K_RETURN, 0, 0);
+    go_right(400, 1);
+    step(20, 'k', K_DELETE, 0, 0);
+    with_control(400, K_W);
+    with_control(200, K_W);
+    step(200, 'k', K_ESC, 0, 0);
+    go_right(400, 4);
+    step(20, 'k', K_RETURN, 0, 0);          /* CHILD.PRG */
+    ok &= desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
+    ok &= size_of(mine) < 0 && size_of(there) == 5 && Fattrib("C:\\TRASH.SYS", 0, 0) == 0x12;
+
+    ok &= make_small("A:\\0FIRST.X");
+    n = 0;
+    step(1200, 'm', 0, dock_x, dock_y);
+    step(10, 'b', 1, 0, 0);
+    step(6, 'b', 0, 0, 0);
+    click_at(60, dock_x + 20, dock_y - (high ? 24 : 22));               /* Empty Trash */
+    click_at(200, left + 27 * 8, top + (high ? 122 : 62));              /* Empty */
+    step(300, 'k', K_ESC, 0, 0);
+    go_right(400, 2);
+    step(20, 'k', K_DELETE, 0, 0);
+    click_at(100, left + 27 * 8, top + (high ? 122 : 62));              /* Delete */
+    step(500, 'k', K_ESC, 0, 0);
+    go_right(400, 4);
+    step(20, 'k', K_RETURN, 0, 0);
+    ok &= desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
+    ok &= size_of("A:\\0FIRST.X") < 0 && size_of(there) < 0 && Fattrib("C:\\TRASH.SYS", 0, 0) == -33;
+    return ok && Dfree(after, 3) == 0 && after[0] == before[0];
+}
+
 /* void test_launch(void): called in user mode. */
 void test_launch(void)
 {
-    int next, keeps, resource, start, all, drag, manage;
+    int next, keeps, resource, start, all, drag, manage, trash;
 
     first = (u32 *)Malloc(96000L);
     a = (struct act *)Malloc(72L * sizeof *a);
@@ -451,6 +497,7 @@ void test_launch(void)
     all = first && whole_way();
     drag = first && dragged();
     manage = first && managed();
+    trash = first && in_trash();
     next = next_program();
     aes(10);
     keeps = kept();
@@ -470,5 +517,6 @@ void test_launch(void)
     check("the desktop", all);
     check("the desktop, dragging", drag);
     check("the desktop, names and information", manage);
+    check("the desktop, trash", trash);
     check("the shell starts it", start);
 }

@@ -461,7 +461,8 @@ static int attributes_and_times(void)
           dta.date == when[1] && length() == 10;
     ok &= Fattrib("DATED.TXT", 1, 1) == 1 && Fopen("DATED.TXT", 2) == -36 && Fattrib("DATED.TXT", 0, 0) == 1 &&
           Fdelete("DATED.TXT") == -36 && Fattrib("DATED.TXT", 1, 2) == 2 && Fsfirst("DATED.TXT", 0) == -33 &&
-          Fattrib("OLD", 1, 1) == -36 && read_all("DATED.TXT", 10, 13) && Fdelete("DATED.TXT") == 0;
+          Fattrib("OLD", 1, 1) == -36 && Fattrib("OLD", 1, 0x13) == 0x12 && Fattrib("OLD", 0, 0) == 0x12 &&
+          Fsfirst("OLD", 0x10) == -33 && Fsfirst("OLD", 0x12) == 0 && Fattrib("OLD", 1, 0x10) == 0x10 && Fattrib("DATED.TXT", 1, 0x10) == 0 && read_all("DATED.TXT", 10, 13) && Fdelete("DATED.TXT") == 0;
     h = Fcreate("THE DISK.NEW", 8);         /* a label: the old one is replaced */
     ok &= h >= 6 && Fclose(h) == 0 && Fsfirst("\\*.*", 8) == 0 && equal(dta.name, "THE DISK.NEW") && Fsnext() == -49;
     return ok;

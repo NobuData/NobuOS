@@ -886,6 +886,9 @@ void aes_call(const struct aes_block *b)
     case 35:
         out[0] = menu_register(in[0] < 0 ? number_of(now) : in[0], b->from[0]);
         break;
+    case 36:
+        out[0] = menu_popup(b->from[0], in[0], in[1], b->from[1]);
+        break;
     case 37:
         out[0] = menu_click(in[0], in[1]);
         break;
