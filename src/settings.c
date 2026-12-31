@@ -14,7 +14,8 @@
  *   Return, Esc         done
  *
  * The form takes its memory when it is opened.  The file, NOBUOS.INF on the drive the system
- * has started from, is text; lines it does not know are skipped.
+ * has started from, is text; lines it does not know are skipped.  From a line that begins
+ * with [ on it belongs to the desktop, which hands it to shel_put: see shell.c.
  */
 #include "boot.h"
 #include "../test/trap.h"
@@ -330,11 +331,18 @@ void settings_load(void)
     file = Fopen(name, 0);
     if (file < 0)
         return;
-    text = (char *)Malloc((long)MOST_TEXT + 1);
+    text = (char *)Malloc((long)MOST_TEXT + SHELL_KEPT + 1);
     if (text) {
-        n = Fread(file, (long)MOST_TEXT, text);
+        n = Fread(file, (long)MOST_TEXT + SHELL_KEPT, text);
         text[n < 0 ? 0 : n] = 0;
         for (s = text; *s;) {
+            if (*s == '[') {                /* the rest is the desktop's */
+                char *kept = shell_kept();
+
+                for (u16 i = 0; kept && i < SHELL_KEPT - 1 && (kept[i] = s[i]); i++)
+                    kept[i + 1] = 0;
+                break;
+            }
             read_line(s);
             while (*s && *s++ != '\n')
                 ;
@@ -347,7 +355,8 @@ void settings_load(void)
 /* 0 or an error */
 static long save(void)
 {
-    char name[16], *text = (char *)Malloc((long)MOST_TEXT), *to = text;
+    char name[16], *text = (char *)Malloc((long)MOST_TEXT + SHELL_KEPT), *to = text;
+    const char *kept = shell_kept();
     long file, r, n;
 
     if (!text)
@@ -362,6 +371,9 @@ static long save(void)
     to = append_colors(to, "colors=", settings.colors, 16);
     to = append_colors(to, "medium=", settings.medium, 4);
     to = append(append(append(to, "start="), settings.start), "\r\n");
+    if (kept && kept[0] == '[')             /* what the desktop has open */
+        for (u16 i = 0; i < SHELL_KEPT && kept[i]; i++)
+            *to++ = kept[i];
     n = to - text;
     name_file(name);
     file = r = Fcreate(name, 0);

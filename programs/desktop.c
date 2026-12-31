@@ -21,7 +21,7 @@ typedef unsigned short u16;
 typedef unsigned long u32;
 
 /* As tools/mkrsc.py numbers them when it makes desktop.rsc */
-enum { ABOUT = 6, OPEN = 9, CLOSE, UP, ALL, DRIVES = 14, NEW = 16, RENAME, INFO, FORMAT, THROW = 21, EMPTY, BY_NAME = 25 };
+enum { ABOUT = 6, OPEN = 9, OPEN_WITH, CLOSE, UP, ALL, DRIVES = 15, NEW = 17, RENAME, INFO, FORMAT, THROW = 22, EMPTY, BY_NAME = 26 };
 enum { MENU, ICONS, ASK, PROGRESS, QUESTION, FORMATTING, POPUP };       /* trees */
 enum { FOLDER = 1, TRASH, FLOPPY, HARD_DISK, PROGRAM, DOCUMENT, FULL_TRASH };    /* in ICONS */
 enum { ASK_NAME = 1, ASK_TEXT = 3, ASK_CANCEL, ASK_OK };
@@ -63,12 +63,11 @@ static const char trash_name[] = "TRASH.SYS";
 static short trash_full;
 
 /* What is kept while a program runs */
-static struct state {
-    u32 magic;
-    short sort, n, width;                   /* width: of the screen */
-    struct { struct rect at; short top, n, chosen; char path[128]; } view[MOST];
-} state;
-enum { MAGIC = 0x4E4F4255 };
+/* What is open, and which program opens which kind of document, as text.  The system keeps
+   it while programs run, and writes it into the settings file when the user saves them. */
+static char state[2400];
+enum { OPENS = 12 };
+static struct { char kind[4], program[64]; } opens[OPENS];     /* program "": free */
 
 static short width, height, small, bar, screen;     /* small: the height of an icon's name */
 static short cell_w, cell_h, sort, ending;
@@ -496,6 +495,20 @@ static short count_chosen(const struct view *v)
     return n;
 }
 
+/* The one item that is chosen, or -1 */
+static short only_chosen(const struct view *v)
+{
+    short one = -1;
+
+    for (short i = 0; i < v->n; i++)
+        if (is_chosen(v, i)) {
+            if (one >= 0)
+                return -1;
+            one = i;
+        }
+    return one;
+}
+
 /* The letter of the floppy drive that is chosen, or that the window shows; 0 for none */
 static char floppy_of(const struct view *v)
 {
@@ -512,6 +525,7 @@ static void update_menu(void)
     struct view *v = top_view();
 
     enable(OPEN, v && v->chosen >= 0);
+    enable(OPEN_WITH, is_folder(v) && only_chosen(v) >= 0 && v->items[only_chosen(v)]->kind == DOCUMENT);
     enable(CLOSE, v != 0);
     enable(UP, is_folder(v));
     enable(ALL, v && v->n);
@@ -796,7 +810,16 @@ static void put_at(struct view *v, struct rect r)
 
 /* ---------------------------------------------------------------- starting --- */
 
-/* Write down what is open, and leave.  The system starts the program, then the desktop. */
+/* Leave.  The system starts the program, then the desktop.  `tail` begins with its length. */
+static void run(const char *command, const char *tail, int text)
+{
+    aes_set(0, 1, !text, 1, 0, 0);
+    aes_from[0] = (void *)command;
+    aes_from[1] = (void *)tail;
+    aes(121);
+    ending = 1;
+}
+
 static void start(const char *path, const char *name)
 {
     static char command[142], tail[40];
@@ -823,11 +846,115 @@ static void start(const char *path, const char *name)
     }
     tail[0] = copy_length(tail + 1);
     copy_text(copy_text(command, path), name);
-    aes_set(0, 1, !text, 1, 0, 0);
-    aes_from[0] = command;
-    aes_from[1] = tail;
-    aes(121);
-    ending = 1;
+    run(command, tail, text);
+}
+
+/* ---------------------------------------------------------------- documents --- */
+
+/* What comes after the point of a name, or "" */
+static const char *kind_in(const char *name)
+{
+    while (*name && *name != '.')
+        name++;
+    return *name ? name + 1 : name;
+}
+
+static int same_text(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+/* The program that opens this kind of document, or 0 */
+static const char *opens_with(const char *kind)
+{
+    for (short i = 0; i < OPENS; i++)
+        if (opens[i].program[0] && same_text(opens[i].kind, kind))
+            return opens[i].program;
+    return 0;
+}
+
+/* From now on.  When there is no more room, the oldest goes. */
+static void remember(const char *kind, const char *program)
+{
+    short i = 0;
+
+    while (i < OPENS && opens[i].program[0] && !same_text(opens[i].kind, kind))
+        i++;
+    if (i == OPENS) {
+        for (i = 0; i < OPENS - 1; i++) {
+            copy_text(opens[i].kind, opens[i + 1].kind);
+            copy_text(opens[i].program, opens[i + 1].program);
+        }
+    }
+    copy_text(opens[i].kind, kind);
+    copy_text(opens[i].program, program);
+}
+
+/* The program runs with the whole name of the document as its command line. */
+static void start_with(const char *program, const struct view *v, const struct item *it)
+{
+    static char tail[130];
+    const char *name = program;
+
+    if (copy_length(v->path) + copy_length(it->name) > 124) {
+        alert("[4][The name of this document,|with its folders, is too long.][ OK ]");
+        return;
+    }
+    copy_text(copy_text(tail + 1, v->path), it->name);
+    tail[0] = copy_length(tail + 1);
+    for (const char *s = program; *s; s++)
+        if (*s == '\\')
+            name = s + 1;
+    run(program, tail, ends_with(name, "TOS") || ends_with(name, "TTP"));
+}
+
+/* The user names the program for this kind of document.  -> 0 if not */
+static const char *ask_program(const struct view *v, const char *kind)
+{
+    static char path[128], file[13], program[142];
+    char *end;
+
+    copy_text(copy_text(path, v->path), "*.*");     /* programs have four endings */
+    file[0] = 0;
+    aes_from[0] = path;
+    aes_from[1] = file;
+    aes_from[2] = (void *)"Open with";
+    if (!aes(91) || !aes_out[1] || !file[0])
+        return 0;
+    end = path + copy_length(path);
+    while (end > path && end[-1] != '\\')
+        end--;
+    copy_text(copy_text(program, path) - (path + copy_length(path) - end), file);
+    if (!(ends_with(file, "PRG") || ends_with(file, "APP") || ends_with(file, "TOS") || ends_with(file, "TTP"))) {
+        alert("[4][This is not a program.][ OK ]");
+        return 0;
+    }
+    if (copy_length(program) > 63) {
+        alert("[4][The name of this program,|with its folders, is too long.][ OK ]");
+        return 0;
+    }
+    remember(kind, program);
+    return program;
+}
+
+/* A document opens with its program.  With `ask`, or when none is known, the user names it. */
+static void open_document(const struct view *v, const struct item *it, int ask)
+{
+    const char *kind = kind_in(it->name), *program = ask ? 0 : opens_with(kind);
+
+    if (!program && !ask) {
+        static char text[80];
+
+        copy_text(copy_text(copy_text(text, "[1][No program opens ."), kind), "|documents yet.][Choose...|Cancel]");
+        if (alert(text) != 1)
+            return;
+    }
+    if (!program)
+        program = ask_program(v, kind);
+    if (program)
+        start_with(program, v, it);
 }
 
 /* A double click, or Return */
@@ -856,7 +983,7 @@ static void open_item(struct view *v, short i)
     } else if (it->kind == PROGRAM) {
         start(v->path, it->name);
     } else {
-        alert("[4][This is not a program.|Documents will open with|their programs later.][ OK ]");
+        open_document(v, it, 0);
     }
 }
 
@@ -1037,7 +1164,7 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = copy_text(text, "[4][NobuOS, milestone 23|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 24|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
     copy_text(to, " of memory free][ OK ]");
@@ -1065,6 +1192,10 @@ static void chosen_from_menu(short item)
     case ALL:
         if (v)
             choose_all(v);
+        break;
+    case OPEN_WITH:
+        if (is_folder(v) && only_chosen(v) >= 0 && v->items[only_chosen(v)]->kind == DOCUMENT)
+            open_document(v, v->items[only_chosen(v)], 1);
         break;
     case DRIVES: show_drives(); break;
     case NEW:
@@ -1439,8 +1570,23 @@ struct target {
     short item;                             /* a folder or drive in it, or -1 */
     short dock;                             /* or the folder or the trash can in the dock, or 0 */
     short trash;                            /* a window with the trash, or the can */
+    short program;                          /* `item` is a program that can open what is carried */
     char path[128];                         /* "": it cannot go there */
 };
+
+/* The one item that is carried, or -1.  What is lit below it is chosen, too, but not carried. */
+static short only_carried(const struct view *v)
+{
+    short one = -1;
+
+    for (short i = 0; i < v->n; i++)
+        if (v->items[i]->was) {
+            if (one >= 0)
+                return -1;
+            one = i;
+        }
+    return one;
+}
 
 static void find_target(const struct view *from, short x, short y, struct target *t)
 {
@@ -1448,7 +1594,7 @@ static void find_target(const struct view *from, short x, short y, struct target
 
     t->v = 0;
     t->item = -1;
-    t->trash = 0;
+    t->trash = t->program = 0;
     t->path[0] = 0;
     aes_in[0] = x;
     aes_in[1] = y;
@@ -1474,6 +1620,11 @@ static void find_target(const struct view *from, short x, short y, struct target
             t->path[0] = it->name[copy_length(it->name) - 1];
             copy_text(t->path + 1, ":\\");
         }
+        return;
+    }
+    if (it && it->kind == PROGRAM && !it->was && is_folder(from) && only_carried(from) >= 0 &&
+        from->items[only_carried(from)]->kind == DOCUMENT) {
+        t->program = 1;                     /* a document over a program: it opens with it */
         return;
     }
     if (it && (it->kind != FOLDER || (t->v == from && it->was)))
@@ -1509,6 +1660,7 @@ static int copies(const struct view *from, const struct target *t, short keys)
 }
 
 static void carry(struct view *from, const char *to, int copy);
+static void start_with(const char *program, const struct view *v, const struct item *it);
 static void draw_waiting(void);
 
 /* Carry what is chosen, as long as the button is down.  It was taken at item i. */
@@ -1593,7 +1745,12 @@ static void drag(struct view *v, short i, short x, short y, short keys)
         Mfree(ghost.memory);
     wind_update(2);
     wind_update(0);
-    if (target->trash) {
+    if (target->program) {
+        static char program[142];
+
+        copy_text(copy_text(program, target->v->path), target->v->items[target->item]->name);
+        start_with(program, v, v->items[only_carried(v)]);
+    } else if (target->trash) {
         if (!is_trash(v))
             throw_away(v);
     } else if (target->path[0]) {
@@ -2771,49 +2928,125 @@ static void draw_waiting(void)
 
 /* ------------------------------------------------------------- coming back --- */
 
+/* A number and a space */
+static char *append_short(char *to, short n)
+{
+    if (n < 0) {
+        *to++ = '-';
+        n = -n;
+    }
+    to = append_number(to, n);
+    *to++ = ' ';
+    return to;
+}
+
 static void leave_state(void)
 {
     short order[MOST], n = 0;
+    char *to = copy_text(state, "[desktop]\r\nscreen=");
 
     for (short h = wind_get(0, 25).x; h > 0; h = wind_get(h, 20).w)
         if (view_of(h) && n < MOST)
             order[n++] = h;
-    state.magic = MAGIC;
-    state.sort = sort;
-    state.n = n;
-    state.width = width;
+    to = copy_text(append_short(to, width), "\r\nsort=");
+    to = copy_text(append_short(to, sort), "\r\n");
     for (short i = 0; i < n; i++) {
         struct view *v = view_of(order[i]);
+        struct rect at = wind_get(v->handle, 5);
 
-        state.view[i].at = wind_get(v->handle, 5);
-        state.view[i].top = v->top;
-        state.view[i].n = v->n;
-        state.view[i].chosen = v->chosen;
-        copy_text(state.view[i].path, v->path);
+        to = append_short(append_short(append_short(append_short(copy_text(to, "window="), at.x), at.y), at.w), at.h);
+        to = append_short(append_short(append_short(to, v->top), v->n), v->chosen);
+        to = copy_text(copy_text(to, v->path), "\r\n");
     }
-    aes_in[0] = sizeof state;
-    aes_from[0] = &state;
+    for (short i = 0; i < OPENS; i++)
+        if (opens[i].program[0])
+            to = copy_text(copy_text(copy_text(copy_text(copy_text(to, "open="), opens[i].kind), " "), opens[i].program), "\r\n");
+    aes_in[0] = to - state + 1;
+    aes_from[0] = state;
     aes(123);
+}
+
+/* If the line begins with `key`: what comes after it */
+static const char *after(const char *line, const char *key)
+{
+    while (*key && *line == *key)
+        line++, key++;
+    return *key ? 0 : line;
+}
+
+static short read_short(const char **from)
+{
+    const char *s = *from;
+    short n = 0, minus = *s == '-';
+
+    s += minus;
+    while (*s >= '0' && *s <= '9')
+        n = n * 10 + (*s++ - '0');
+    while (*s == ' ')
+        s++;
+    *from = s;
+    return minus ? -n : n;
+}
+
+/* Up to the end of the line or a space, and not more than `most` letters */
+static const char *read_word(const char *from, char *to, short most)
+{
+    while (*from > ' ' && most--)
+        *to++ = *from++;
+    *to = 0;
+    while (*from > ' ')
+        from++;
+    return *from == ' ' ? from + 1 : from;
 }
 
 static void come_back(void)
 {
-    aes_in[0] = sizeof state;
-    aes_from[0] = &state;
-    if (aes(122) != 1 || state.magic != MAGIC)
-        return;
-    sort = -1;
-    sort_by(state.sort);
-    for (short i = 0; i < state.n; i++) {
-        struct view *v = open_view(state.view[i].path, state.width == width ? &state.view[i].at : 0);
+    short was = width;
 
-        if (v) {
-            v->top = state.view[i].top;
-            arrange(v);
-            if (v->n == state.view[i].n)
-                choose(v, state.view[i].chosen);
+    aes_in[0] = sizeof state;
+    aes_from[0] = state;
+    if (aes(122) != 1 || !after(state, "[desktop]"))
+        return;
+    state[sizeof state - 1] = 0;
+    for (const char *s = state; *s;) {
+        const char *v;
+
+        if ((v = after(s, "screen="))) {
+            was = read_short(&v);
+        } else if ((v = after(s, "sort="))) {
+            sort = -1;
+            sort_by(read_short(&v) & 3);
+        } else if ((v = after(s, "open="))) {
+            char kind[4], program[64];
+
+            read_word(read_word(v, kind, 3), program, 63);
+            if (program[0])
+                remember(kind, program);
+        } else if ((v = after(s, "window="))) {
+            static char path[128];
+            struct rect at;
+            short top, n, chosen;
+            struct view *view;
+
+            at.x = read_short(&v);
+            at.y = read_short(&v);
+            at.w = read_short(&v);
+            at.h = read_short(&v);
+            top = read_short(&v);
+            n = read_short(&v);
+            chosen = read_short(&v);
+            read_word(v, path, 127);
+            view = open_view(path, was == width ? &at : 0);
+            if (view) {
+                view->top = top;
+                arrange(view);
+                if (view->n == n)
+                    choose(view, chosen);
+            }
+            draw_waiting();
         }
-        draw_waiting();
+        while (*s && *s++ != '\n')
+            ;
     }
 }
 
@@ -2912,8 +3145,8 @@ long main(struct page *page)
             right_click(aes_out[1], aes_out[2]);
         else if (what & MU_BUTTON && !(what & MU_MESAG))
             click(aes_out[1], aes_out[2], aes_out[4]);
+        leave_state();                      /* so that it is what the settings file gets */
     }
-    leave_state();
     vdi(101, 0, 0);
     aes_in[0] = 0;
     aes_from[0] = menu;

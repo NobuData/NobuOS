@@ -18,7 +18,7 @@ emulator=$work/emulator
 mkdir -p "$work"
 
 programs="panes dialogs menus show watch"
-texts="notes bench"                             # these want a text screen: .TOS
+texts="notes bench read"                             # these want a text screen: .TOS
 files=""
 for p in $programs; do files="$files build/$p.prg"; done
 files="$files build/clock.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"

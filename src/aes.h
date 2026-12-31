@@ -196,5 +196,11 @@ extern short shel_read(char *command, char *tail);
 extern short shel_write(short go, short gem, const char *command, const char *tail);
 extern short shel_get(char *to, u16 n);
 extern short shel_put(const char *from, u16 n);
+enum { SHELL_KEPT = 4096 };
+extern char *shell_kept(void);
+extern short shel_find(char *name);
+extern short shel_envrn(const char **value, const char *name);
+extern short scrp_read(char *path);
+extern short scrp_write(const char *path);
 
 #endif

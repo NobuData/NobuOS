@@ -228,9 +228,8 @@ static int started(void)
 static long load_desktop(void) { return load_image(rom_program, 0, 0); }
 
 /* -> what the desktop wants to start when it has done all of that */
-static int desktop(const struct act *what, char *command)
+static int desktop_with(const struct act *what, char *command, char *tail)
 {
-    char tail[128];
     long most = Malloc(-1L), page = Supexec(load_desktop);
     int ok;
 
@@ -239,8 +238,15 @@ static int desktop(const struct act *what, char *command)
     play(what);
     ok = Pexec(6, 0L, page, 0L) == 0;
     ok &= !script && Malloc(-1L) == most;   /* all has happened, and all memory is back */
-    ok &= shel_read(command, tail) == 1 && !tail[0];
+    ok &= shel_read(command, tail) == 1;
     return ok;
+}
+
+static int desktop(const struct act *what, char *command)
+{
+    char tail[128];
+
+    return desktop_with(what, command, tail) && !tail[0];
 }
 
 static struct act *a;                       /* room for 100 */
@@ -700,6 +706,150 @@ static int faster_mouse(void)
     return ok;
 }
 
+/* Is `part` somewhere in `text`? */
+static void copy_name(char *to, const char *from)
+{
+    while ((*to++ = *from++))
+        ;
+}
+
+static int has(const char *text, const char *part)
+{
+    for (; *text; text++) {
+        const char *a = text, *b = part;
+
+        while (*b && *a == *b)
+            a++, b++;
+        if (!*b)
+            return 1;
+    }
+    return 0;
+}
+
+/* A document opens with the program the user names, from then on without a question; over a
+   program it opens with that one.  What is open and known is text, and the settings file
+   has it. */
+static int documents(void)
+{
+    short high = Getrez() == 2, wide = Getrez() ? 640 : 320, cell = high ? 104 : 80, line = high ? 16 : 8;
+    short x = wide == 640 ? 60 + 1 + (cell >> 1) : 61, y = high ? 108 : 58;
+    char command[128], tail[128], *text = (char *)Malloc(4096L);
+    long h, length;
+    int ok = text != 0 && make_small("A:\\0FIRST.X");
+
+    aes(10);                                /* nothing is open; one kind is known, another one */
+    ok &= shel_keep(123, "[desktop]\r\nopen=Q A:\\BAD.PRG\r\n", 31) == 1;
+    aes(19);
+    n = 0;
+    with_control(1200, K_D);
+    go_right(200, 1);
+    step(20, 'k', K_RETURN, 0, 0);          /* A */
+    go_right(400, 2);
+    step(20, 'k', K_RETURN, 0, 0);          /* 0FIRST.X: no program yet */
+    step(200, 'k', K_RETURN, 0, 0);         /* Choose... */
+    step(400, 'k', K_DOWN, 0, 0);
+    step(20, 'k', K_DOWN, 0, 0);            /* FOLDER, 0FIRST.X: that is no program */
+    step(20, 'k', K_RETURN, 0, 0);
+    step(200, 'k', K_RETURN, 0, 0);         /* OK */
+    step(200, 'k', K_RETURN, 0, 0);         /* once more */
+    step(200, 'k', K_RETURN, 0, 0);
+    for (short i = 0; i < 5; i++)
+        step(i ? 20 : 400, 'k', K_DOWN, 0, 0);          /* ... BAD.PRG, BIG.BIN, CHILD.PRG */
+    step(20, 'k', K_RETURN, 0, 0);
+    ok &= desktop_with(a, command, tail) && same_text(command, "A:\\CHILD.PRG") && tail[0] == 11 && same_text(tail + 1, "A:\\0FIRST.X");
+
+    /* "Open with" asks again, and Undo leaves it; the settings are saved; now it is known */
+    n = 0;
+    step(1200, 's', 0x01, 0, 0);            /* nothing is chosen */
+    step(1, 's', 0x81, 0, 0);
+    go_right(400, 2);
+    click_at(60, 72, 5);                    /* File */
+    click_at(40, 72, line + 3 + line + 4);  /* Open with... */
+    step(400, 'k', 0x61, 0, 0);             /* Undo */
+    click_at(300, 20, 5);
+    click_at(20, 40, line + 3 + 2 * line + 4);          /* System Settings */
+    with_control(200, K_S);
+    step(600, 'k', K_RETURN, 0, 0);
+    step(300, 'k', K_RETURN, 0, 0);         /* 0FIRST.X */
+    command[0] = tail[0] = 0;
+    ok &= desktop_with(a, command, tail) && same_text(command, "A:\\CHILD.PRG") && tail[0] == 11 && same_text(tail + 1, "A:\\0FIRST.X");
+
+    /* over another program: with that one, this time */
+    n = 0;
+    step(1200, 's', 0x01, 0, 0);
+    step(1, 's', 0x81, 0, 0);
+    drag_from(x + cell, y, x + 2 * cell, y);            /* onto BAD.PRG */
+    ok &= desktop_with(a, command, tail) && same_text(command, "A:\\BAD.PRG") && tail[0] == 11 && same_text(tail + 1, "A:\\0FIRST.X");
+
+    /* what the system keeps is text, and the file has it behind the settings */
+    aes(10);
+    ok &= shel_keep(122, text, 4096) == 1 && has(text, "[desktop]\r\nscreen=") && has(text, "\r\nopen=X A:\\CHILD.PRG\r\n") &&
+          has(text, "A:\\\r\n") && has(text, "\r\nwindow=");
+    ok &= has(text, "\r\nopen=Q A:\\BAD.PRG\r\nopen=X ");
+    h = Fopen("A:\\NOBUOS.INF", 0);
+    length = Fread(h, 4095L, text);
+    ok &= h >= 0 && length > 0 && Fclose(h) == 0;
+    text[length < 0 ? 0 : length] = 0;
+    ok &= has(text, "\r\nvolume=") && has(text, "\r\n[desktop]\r\nscreen=") && has(text, "\r\nopen=X A:\\CHILD.PRG\r\n") && has(text, "\r\nwindow=");
+    ok &= shel_keep(123, "", 1) == 1;
+    Supexec(load_again);                    /* as after a restart */
+    text[0] = 0;
+    ok &= shel_keep(122, text, 4096) == 1 && has(text, "[desktop]\r\nscreen=") && has(text, "\r\nopen=X A:\\CHILD.PRG\r\n") &&
+          !has(text, "volume=");
+    ok &= shel_keep(123, "", 1) == 1;
+    aes(19);
+    Supexec(start_again);
+    ok &= Fdelete("A:\\NOBUOS.INF") == 0 && Fdelete("A:\\0FIRST.X") == 0 && Mfree(text) == 0;
+    return ok;
+}
+
+/* Where a file is, the environment, and the folder of the clipboard */
+static int finding(void)
+{
+    extern struct page *run;
+    char name[128], *old = run ? run->environment : 0;
+    const char *value = name;
+    int ok = run != 0;
+
+    aes_from[0] = name;
+    name[0] = 'x';
+    ok &= aes(80) == 0 && !name[0];         /* nobody has named a folder */
+    aes_from[0] = "A:\\CLIPBRD\\";
+    ok &= aes(81) == 1;
+    aes_from[0] = name;
+    ok &= aes(80) == 1 && same_text(name, "A:\\CLIPBRD\\");
+    aes_from[0] = "";
+    ok &= aes(81) == 1;
+
+#define FIND(s) (copy_name(name, s), aes_from[0] = name, aes(124))
+    Dsetdrv(0);
+    Dsetpath("\\FOLDER");
+    ok &= FIND("TEST.RSC") == 1 && same_text(name, "TEST.RSC");            /* here */
+    ok &= FIND("CHILD.PRG") == 1 && same_text(name, "A:\\CHILD.PRG");      /* where the system came from */
+    ok &= FIND("NOBODY.X") == 0 && same_text(name, "NOBODY.X");
+    ok &= FIND("A:\\NOBODY.X") == 0 && FIND("DEEP\\NOBODY.X") == 0 && FIND("A:\\CHILD.PRG") == 1;
+    Dsetpath("\\");
+    if (run) {
+        run->environment = "ONE=1\0PATH=A:\\NONE;;A:\\FOLDER\\DEEP\\,A:\\FOLDER\0TWO=2\0";
+        ok &= FIND("TEST.RSC") == 1 && same_text(name, "A:\\FOLDER\\TEST.RSC");
+        ok &= FIND("DEEPER\\LAST.TXT") == 0 && FIND("LAST.TXT") == 0;
+        run->environment = "PATH=A:\\FOLDER\\DEEP\\DEEPER\0";
+        ok &= FIND("LAST.TXT") == 1 && same_text(name, "A:\\FOLDER\\DEEP\\DEEPER\\LAST.TXT");
+        run->environment = "ONE=1\0PATH=A:\\NONE;;A:\\FOLDER\\DEEP\\,A:\\FOLDER\0TWO=2\0";
+        aes_from[0] = &value;
+        aes_from[1] = "TWO=";
+        ok &= aes(125) == 1 && value && same_text(value, "2");
+        aes_from[1] = "PATH=";
+        ok &= aes(125) == 1 && value && same_text(value, "A:\\NONE;;A:\\FOLDER\\DEEP\\,A:\\FOLDER");
+        aes_from[1] = "THREE=";
+        ok &= aes(125) == 1 && !value;
+        aes_from[1] = "NE=";                /* only at the beginning of a name */
+        ok &= aes(125) == 1 && !value;
+        run->environment = old;
+    }
+    return ok;
+}
+
 /* A program changes settings with a call, and only what may be. */
 static int set(short which, u16 v)
 {
@@ -741,7 +891,7 @@ static long find_cookie(void)
 /* void test_launch(void): called in user mode. */
 void test_launch(void)
 {
-    int next, keeps, resource, start, all, drag, manage, trash, adjust, call;
+    int next, keeps, resource, start, all, drag, manage, trash, adjust, call, document, find;
 
     first = (u32 *)Malloc(96000L);
     a = (struct act *)Malloc(120L * sizeof *a);
@@ -752,8 +902,10 @@ void test_launch(void)
     trash = first && in_trash();
     adjust = first && adjusted();
     next = next_program();
+    document = first && documents();
     aes(10);
     call = by_call();
+    find = finding();
     keeps = kept();
     resource = in_memory();
     aes(19);
@@ -775,6 +927,8 @@ void test_launch(void)
     check("System Settings", adjust);
     check("settings: the mouse", faster_mouse());
     check("settings: the call", call);
+    check("the desktop, documents", document);
+    check("shel_find _envrn, scrp_read _write", find);
     check("settings: the cookie", Supexec(find_cookie) == (long)&settings && settings.size == sizeof settings);
     check("the shell starts it", start);
 }
