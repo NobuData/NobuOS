@@ -299,14 +299,14 @@ static long muls(short a, short b)
 }
 
 /* The largest t with t * by <= n, for by > 0: a division that rounds down, without one */
-static short divided(long n, short by)
+static short divided(long n, u16 by)
 {
     short low = -2048, high = 2048;         /* low * by <= n < high * by */
 
     while (high - low > 1) {
         short middle = (low + high) >> 1;
 
-        if (muls(middle, by) <= n)
+        if (2 * muls(middle, by >> 1) + (by & 1 ? middle : 0) <= n)
             low = middle;
         else
             high = middle;
@@ -333,6 +333,15 @@ static int areas(u16 cases)
         case 2: p[2] = p[0]; break;
         case 3: p[2] = p[0]; p[3] = p[1]; break;                    /* the same corner twice */
         case 4: p[5] = p[1]; p[3] = p[1] + 1; break;
+        case 7:                                                     /* far above and below */
+            p[1] -= 15000;
+            p[3] += 15000;
+            vdi1(104, edge = 0);            /* v_pline has lines as long as that */
+            break;
+        case 8:
+            p[1] -= 7000;
+            p[3] += 7000;
+            break;
         case 6:                                                     /* small */
             for (u16 i = 1; i < count; i++) {
                 p[2 * i] = p[0] + (short)below(30) - 15;
@@ -440,6 +449,12 @@ static int rounds(u16 cases)
         pattern = fill_at_random(n, user, &inside, &mode, &color, &edge);
         a = n % 7 == 3 ? below(MOST_ROUND + 1) : below(40);
         b = n % 11 == 5 ? below(MOST_ROUND + 1) : below(40);
+        if (n % 5 == 2) {                   /* thin and high, where both sides are one pixel: once is enough */
+            a = below(3);
+            b = 3 + below(37);
+            vdi1(32, mode = 3);
+            vdi1(104, edge = 1);
+        }
         start_from_noise();
         if (kind == 0) {                    /* a circle is as high as it looks wide */
             b = 0;

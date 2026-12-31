@@ -142,7 +142,8 @@ drawn twice, so XOR works.
   of 640, and as high as that looks.
 - The radius of a circle counts columns; its rows come from the size of a pixel, 338 by 372
   micrometers in low resolution, 169 by 372 in medium, and square in high.
-- Coordinates may be from -16383 to 16383, and a radius up to 1023.
+- Coordinates may be from -16383 to 16383, and a radius up to 1023. A side of an outline,
+  like any line, may be 16383 pixels long.
 - The sides of a filled area are kept in 8 KB below `_membot`, which no program gets.
 
 A single row that is short is drawn by the CPU, because setting up the Blitter for every

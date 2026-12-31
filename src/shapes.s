@@ -127,7 +127,6 @@ shapes_fillarea:
         move.w  d3,d5
         sub.w   d1,d5                   | rows above the first one: all in one step
         ble     14f
-        move.w  d3,E_TOP(a1)
         move.w  E_Q(a1),d1
         muls    d5,d1
         add.w   d1,d0
@@ -393,12 +392,8 @@ fill_style:
         tst.w   W_EDGE(a5)
         beq     9f
         cmpi.w  #1,W_INTERIOR(a5)
-        bne     1f
-        cmpi.w  #4,d0
-        bne     9f                      | a solid shape is its own outline
-        move.w  #3,R_STYLE(a6)
-        rts
-1:      move.w  #1,R_STYLE(a6)
+        beq     9f                      | a solid shape is its own outline
+        move.w  #1,R_STYLE(a6)
         cmpi.w  #4,d0
         bne     9f
         move.w  #1,R_ESKIP(a6)
