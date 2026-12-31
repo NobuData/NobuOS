@@ -186,7 +186,11 @@ objects, menus, dialogs and windows. Calls that are missing return 0.
 | 114 | rsrc_obfix | |
 | 115 | rsrc_rcfix | a resource file that is in memory already, such as one inside a program |
 | 120, 121 | shel_read, shel_write | what to start when this program has ended |
-| 122, 123 | shel_get, shel_put | 4 KB; -1 as the length for shel_get asks for the size |
+| 122, 123 | shel_get, shel_put | 4 KB; -1 as the length for shel_get asks for the size. Text that begins with `[` goes into the settings file when the user saves, and is back after a restart |
+| 124 | shel_find | looks here, then in the folders of `PATH`, then on the drive the system started from; the name needs 128 bytes |
+| 125 | shel_envrn | the name with its `=`, as in `PATH=` |
+| 80, 81 | scrp_read, scrp_write | the folder that programs agree on for what is cut and copied. Nobody has named one at the start: scrp_read answers 0 |
+| 200 | (NobuOS) change a setting | see `programs/settings.h`; the cookie `NOBU` is for reading |
 
 Up to 24 programs share the machine and take turns while they wait. When nobody has
 anything to do, the processor stops until the next interrupt, 5 milliseconds at most.
@@ -533,6 +537,16 @@ are read as many at once as memory can hold, and then written. An existing file 
 only when the new one is complete, if the disk has room for both. An error in the middle
 offers "Retry", "Skip" or "Cancel". A move deletes a file when its copy is complete. On one
 drive nothing is copied for a move: only the entries change.
+
+A document opens with the program that the user has named for its kind, the part of the
+name after the point. The first time a question leads to the file selector; "Open with..."
+in the File menu asks again. A document that is dropped on a program opens with that one,
+once. The program gets the whole name of the document as its command line.
+
+The desktop keeps what is open, and which program opens what, as text below `[desktop]`,
+and hands it to shel_put after everything that the user does. So "Save" in the System
+Settings writes it into `NOBUOS.INF` behind the settings, and after a restart the windows
+are open again and the programs are known.
 
 To start a program it calls shel_put with its open windows and shel_write with the name, and
 ends. So the program gets all of the memory that the desktop had. A box shows how much of

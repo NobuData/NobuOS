@@ -60,7 +60,8 @@ chosen one on the right. It is in the N menu of every program, not only on the d
 - The resolution changes without a reset, but only on the desktop. The windows come back.
 - The RAM test and the drive to start from are not among them: both come before any file
   can be read, and an STE has nothing else that remembers.
-- The file is `NOBUOS.INF`, in text, one setting in each line. Lines it does not know are
+- The file is `NOBUOS.INF`, in text, one setting in each line. From `[desktop]` on it is the
+  desktop's: its windows, and which program opens which kind of document. Lines it does not know are
   skipped, and so are values that cannot be. Holding Control at the start leaves it out,
   which helps against colors that nobody can read.
 - Programs find the settings with the cookie `NOBU`, and may only read there. To change
@@ -147,5 +148,13 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
   folder, or for several things, it is how many files there are, and their size.
 - **Formatting** offers 720 KB with two sides, the default, and 360 KB with one. No denser
   formats: some drives cannot read them reliably.
+- **A document opens with a program** that the user names once for its kind: the first double
+  click asks, later ones do not. "Open with..." asks again. Dropping a document on a program
+  opens it with that one, without changing what is known.
+- **One "Save" for everything:** the settings, the open windows and the programs for
+  documents are in one file, written by "Save" in the System Settings and by nothing else.
+- **Programs change settings with a call,** not through the cookie, which is for reading.
+  The system checks the value. Only the user saves, and the resolution and the program to
+  start with are the user's alone.
 - **Context menus** on files, with the right button, are an idea for a later desktop.
 - **Dragging over the folder in the dock** and staying there brings the drives to the front.

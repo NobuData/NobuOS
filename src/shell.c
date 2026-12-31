@@ -6,7 +6,8 @@
  * At boot the programs of the AUTO folder, then the accessories, then the desktop.  The
  * desktop is a program like any other, only that it comes from the ROM.  When something is
  * to be started it says so with shel_write and ends, so its memory is free, too.  Before
- * that it hands its windows to shel_put, and finds them there when it comes back.
+ * that it hands its windows to shel_put, and finds them there when it comes back.  They are
+ * text, and the settings file has them, too, so they are there again after a restart.
  */
 #include "boot.h"
 #include "../test/trap.h"

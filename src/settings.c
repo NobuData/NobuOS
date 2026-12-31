@@ -14,7 +14,8 @@
  *   Return, Esc         done
  *
  * The form takes its memory when it is opened.  The file, NOBUOS.INF on the drive the system
- * has started from, is text; lines it does not know are skipped.
+ * has started from, is text; lines it does not know are skipped.  From a line that begins
+ * with [ on it belongs to the desktop, which hands it to shel_put: see shell.c.
  */
 #include "boot.h"
 #include "../test/trap.h"
