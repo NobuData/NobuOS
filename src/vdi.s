@@ -107,6 +107,7 @@ vdi_direct:
         DO_CALL
         movem.l (sp)+,d2-d7/a2-a6
         rts
+| A call that is not there: a2 = contrl.  It is noted, and nothing else happens.
 vdi_missing:
 no_vdi: move.w  (a2),d0
 missing:
@@ -896,6 +897,7 @@ v_pline:
 .Lc4\@: cmp.w   d1,d3
         blt     \hidden
         .endm
+| Fill the visible part of a rectangle; see above.  Also for shapes.s.
 vdi_fill:
 fill:   CLIP    9f
         move.l  d6,-(sp)
