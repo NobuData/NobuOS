@@ -45,6 +45,7 @@
         .equ    P_EDGES,    -8
         .equ    P_PTS,      -12
         .equ    P_XEND,     -16
+        .equ    P_ROWS,     -48         | what its rows share; see blit.s
 
 | void v_fillarea(short handle, short count, short points[])
 | a1 = workstation, a2 = contrl, a4 = ptsin
@@ -54,7 +55,7 @@ shapes_fillarea:
         beq     9f
         cmpi.w  #MOST,d7
         bhi     9f
-        link    a6,#-16
+        link    a6,#-48
         move.l  _membot.w,a3
         lea     -ROOM(a3),a3            | a3 = the lines
         move.w  d7,P_N(a6)
@@ -86,6 +87,14 @@ shapes_fillarea:
         blt     outline
         move.w  d3,P_Y(a6)
         move.w  d4,P_END(a6)
+        move.l  W_X1(a5),P_ROWS(a6)
+        move.l  W_X2(a5),P_ROWS+4(a6)
+        movem.w d3-d4,-(sp)
+        jsr     vdi_how
+        lea     P_ROWS(a6),a0
+        jsr     rows_begin
+        movem.w (sp)+,d3-d4
+        move.l  P_PTS(a6),a4
 
         | the lines that cross these rows; d3 = the first row
         move.l  a4,a0
@@ -187,8 +196,8 @@ shapes_fillarea:
         move.w  (a2)+,d0
         move.w  (a2)+,d2
         move.w  d7,d1
-        move.w  d7,d3
-        jsr     vdi_area
+        lea     P_ROWS(a6),a0
+        jsr     rows_span
         bra     27b
 28:     addq.w  #1,d7
         move.w  d7,P_Y(a6)
@@ -255,7 +264,9 @@ outline:
         .equ    R_Q,        -56         | A^2 (B^2 - 4 dy^2)
         .equ    R_D,        -64         | 4 B^2 (2w + 1)
         .equ    R_EE,       -72         | 4 A^2 (2 dy - 1)
-        .equ    R_SIZE,     72
+        .equ    R_IN,       -104        | what the rows inside share, and those of the outline
+        .equ    R_OUT,      -136
+        .equ    R_SIZE,     136
 
 | Generalized drawing primitives 4, 5, 8 and 9.  a1 = workstation, a2 = contrl, a4 = ptsin
 shapes_round:
@@ -439,6 +450,23 @@ round:  move.w  R_B(a6),d0
         clr.w   R_W(a6)
         move.w  #-1,R_WP(a6)
         move.w  R_B(a6),R_DY(a6)
+        move.l  W_X1(a5),d0
+        move.l  W_X2(a5),d1
+        move.l  d0,R_IN(a6)
+        move.l  d1,R_IN+4(a6)
+        move.l  d0,R_OUT(a6)
+        move.l  d1,R_OUT+4(a6)
+        jsr     vdi_how
+        lea     R_IN(a6),a0
+        jsr     rows_begin
+        move.w  R_COLOR(a6),d4
+        move.w  R_MODE(a6),d5
+        tst.w   R_ESKIP(a6)
+        beq     1f
+        moveq   #0,d5
+1:      moveq   #0,d6
+        lea     R_OUT(a6),a0
+        jsr     rows_begin
 
 rows:   move.w  R_W(a6),d7
         move.w  R_A(a6),d6
@@ -538,8 +566,49 @@ outline_from:
 2:      move.w  #-1,R_E(a6)
         rts
 
-| Rows d1 to d3: the outline on both sides and what is between.
-band:   cmp.w   W_Y2(a5),d1
+| Rows d1 to d3: the outline on both sides and what is between.  One row goes the
+| short way; several at once are rectangles.
+band:   cmp.w   d1,d3
+        bne     block
+        move.w  d1,R_Y1(a6)
+        move.w  R_XL(a6),d0
+        sub.w   R_W(a6),d0
+        move.w  R_XR(a6),d2
+        add.w   R_W(a6),d2
+        move.w  R_STYLE(a6),d4
+        beq     inside
+        cmpi.w  #3,d4
+        beq     9f
+        move.w  R_E(a6),d4
+        bmi     rim                     | all of it is outline
+        bne     1f
+        move.w  R_XL(a6),d5
+        cmp.w   R_XR(a6),d5
+        beq     rim                     | both sides meet in one column
+1:      move.w  R_XL(a6),d2
+        sub.w   d4,d2
+        bsr     rim                     | left
+        move.w  R_XR(a6),d0
+        move.w  d0,d2
+        add.w   R_E(a6),d0
+        add.w   R_W(a6),d2
+        move.w  R_Y1(a6),d1
+        bsr     rim                     | right
+        cmpi.w  #1,R_STYLE(a6)
+        bne     9f
+        move.w  R_XL(a6),d0
+        sub.w   R_E(a6),d0
+        addq.w  #1,d0
+        move.w  R_XR(a6),d2
+        add.w   R_E(a6),d2
+        subq.w  #1,d2
+        move.w  R_Y1(a6),d1
+inside: lea     R_IN(a6),a0
+        jmp     rows_span
+rim:    lea     R_OUT(a6),a0
+        jmp     rows_span
+
+block:  cmp.w   W_Y2(a5),d1
         bgt     9f
         cmp.w   W_Y1(a5),d3
         blt     9f

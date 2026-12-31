@@ -2,7 +2,8 @@
 /* Copyright 2026 The NobuOS Authors */
 /*
  * Shows what the VDI fills: circles, ellipses, boxes with round corners and areas with
- * corners, in any resolution, with colors, patterns and outlines.  A key ends it.
+ * corners, in any resolution, with colors, patterns and outlines.  After a key it draws
+ * 600 of them and says how long that took; another key ends it.
  *
  *   make build/shapes.prg               a program for any TOS; it wants a text screen (.TOS)
  */
@@ -91,6 +92,54 @@ static void area(short x, short y, short size, const signed char *corners_of, sh
     vdi(9, n, 0);
 }
 
+static long read_clock(void) { return *(volatile long *)0x4BA; }
+
+static unsigned short seed = 1;
+
+/* 0 to n - 1, the same numbers every time */
+static short any(short n)
+{
+    unsigned long wide_one;
+
+    seed = seed * 25173 + 13849;
+    wide_one = (unsigned short)(seed >> 3) * (unsigned long)(unsigned short)n;
+    return wide_one >> 13;
+}
+
+/* 600 shapes of all kinds and sizes, and the time they took in hundredths of a second */
+static void many(const signed char *star, const signed char *six)
+{
+    static char line[] = "600 shapes in   .   seconds";
+    unsigned long start = Supexec(read_clock), ticks;
+    unsigned short whole;
+
+    for (short i = 0; i < 600; i++) {
+        short x = 10 + any(300), y = 26 + any(160), size = 5 + any(i % 6 ? 16 : 44);
+
+        fill(1 + i % 3, 1 + any(8), i % 14, i & 1);
+        switch (i & 3) {
+        case 0: circle(x, y, size); break;
+        case 1: ellipse(x, y, size, 4 + any(20)); break;
+        case 2: box(x - size, y - size / 2, x + size, y + size / 2, 1); break;
+        case 3: area(x - size, y - size, 2 * size, i & 4 ? star : six, i & 4 ? 5 : 6); break;
+        }
+    }
+    ticks = (Supexec(read_clock) - start) >> 1;         /* 200 in a second */
+    whole = ticks;
+    __asm__("divu.w #100,%0" : "+d"(ticks) : : "cc");
+    line[14] = (unsigned short)ticks >= 10 ? '0' + (unsigned short)ticks / 10 : ' ';
+    line[15] = '0' + (unsigned short)ticks % 10;
+    whole = ticks >> 16;
+    line[17] = '0' + whole / 10;
+    line[18] = '0' + whole % 10;
+    vdi1(23, 0);
+    vdi1(104, 0);
+    corners(0, 0, 320 * wide - 1, 14 * high);
+    contrl[5] = 1;
+    vdi(11, 2, 0);
+    text(8, 10, line);
+}
+
 /* Draw them all, and wait for a key. */
 long main(const struct page *page)
 {
@@ -146,6 +195,9 @@ long main(const struct page *page)
     area(190, 160, 36, arrow, 7);
     fill(1, 1, 13, 0);
     area(250, 160, 36, star, 5);
+    Crawcin();
+    vdi(3, 0, 0);                           /* v_clrwk */
+    many(star, six);
     Crawcin();
     vdi(handle == 1 ? 2 : 101, 0, 0);
     return 0;

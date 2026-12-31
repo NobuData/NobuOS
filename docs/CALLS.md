@@ -146,21 +146,32 @@ drawn twice, so XOR works.
   like any line, may be 16383 pixels long.
 - The sides of a filled area are kept in 8 KB below `_membot`, which no program gets.
 
-A single row that is short is drawn by the CPU, because setting up the Blitter for every
-plane takes longer than the row; longer rows and everything higher than one row go to the
-Blitter. Calls per second in Hatari, low resolution, with BENCH.PRG:
+A shape asks for many single rows with the same color, mode and pattern. What they share
+is worked out once (`rows_begin` in `src/blit.s`); each row then only clips, finds its
+place and writes (`rows_span`). When a shape replaces or turns what is there, which is
+nearly always, the CPU writes the row, two planes at a time: setting up the Blitter for
+every plane of every row took longer than the rows. The other two modes still go to the
+Blitter row by row, and so do rectangles, which have many rows that are alike.
 
-| Call | Calls per second |
-|---|---|
-| rectangle 80 x 1 | 2,988 |
-| circle, radius 8 | 245 |
-| circle, radius 50 | 40 |
-| ellipse 300 x 180, pattern | 7 |
-| round box 120 x 80 | 191 |
-| triangle 200 x 160 | 17 |
+Calls per second in Hatari, low resolution, with BENCH.PRG:
 
-Most of that time is spent getting ready for each row, not drawing it; rows that share
-what they have in common are the next step.
+| Call | Row by row | Shared | |
+|---|---|---|---|
+| circle, radius 8 | 245 | 352 | 1.4x |
+| circle, radius 50 | 40 | 60 | 1.5x |
+| ellipse 300 x 180, pattern | 7 | 13 | 1.9x |
+| round box 120 x 80 | 191 | 234 | 1.2x |
+| triangle 200 x 160 | 17 | 24 | 1.4x |
+
+SHAPES.TOS draws 600 shapes of all kinds in 4.29 seconds instead of 6.10.
+
+What is left: about a third of a circle's time is working out its rows, with numbers of 64
+bits that small circles do not need; the two rows above and below the middle are alike and
+could share more; an outline beside a pattern takes three pieces for each row; and the
+outline of a filled area is drawn with slanted lines, which cost the most.
+
+A single row of a rectangle or a line, up to about 160 pixels in low resolution, is drawn
+by the CPU as well (2,988 rectangles of 80 x 1 in a second instead of 2,740).
 
 ### Lines
 
