@@ -106,6 +106,28 @@ static void rounded(void)
     contrl[5] = 9;
     vdi(11, 2, 0);
 }
+static void pie(void)
+{
+    intin[0] = 300;
+    intin[1] = 1200;
+    ptsin[0] = 160;
+    ptsin[1] = 100;
+    ptsin[2] = ptsin[3] = ptsin[4] = ptsin[5] = ptsin[7] = 0;
+    ptsin[6] = 50;
+    contrl[5] = 3;
+    vdi(11, 4, 2);
+}
+static void arc(void)
+{
+    intin[0] = 0;
+    intin[1] = 3600;
+    ptsin[0] = 160;
+    ptsin[1] = 100;
+    ptsin[2] = ptsin[3] = ptsin[4] = ptsin[5] = ptsin[7] = 0;
+    ptsin[6] = 50;
+    contrl[5] = 2;
+    vdi(11, 4, 2);
+}
 static void triangle(void)
 {
     corners(60, 20, 260, 100);
@@ -136,6 +158,8 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "ellipse 300 x 180, pat", ellipse },
     { "round box 120 x 80    ", rounded },
     { "triangle 200 x 160    ", triangle },
+    { "pie, radius 50, 90 deg", pie },
+    { "arc, radius 50, round ", arc },
 };
 enum { TESTS = sizeof tests / sizeof *tests };
 

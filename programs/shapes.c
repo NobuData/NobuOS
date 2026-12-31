@@ -2,8 +2,8 @@
 /* Copyright 2026 The NobuOS Authors */
 /*
  * Shows what the VDI fills: circles, ellipses, boxes with round corners and areas with
- * corners, in any resolution, with colors, patterns and outlines.  After a key it draws
- * 600 of them and says how long that took; another key ends it.
+ * corners, in any resolution, with colors, patterns and outlines.  After a key come pies
+ * and arcs, after another one 600 shapes and how long they took; a third key ends it.
  *
  *   make build/shapes.prg               a program for any TOS; it wants a text screen (.TOS)
  */
@@ -76,6 +76,52 @@ static void box(short x1, short y1, short x2, short y2, short filled)
     corners(x1 * wide, y1 * high, x2 * wide, y2 * high);
     contrl[5] = filled ? 9 : 8;
     vdi(11, 2, 0);
+}
+
+/* A part of a circle or an ellipse, from one angle to another in tenths of a degree,
+   against the clock from the right.  `down` 0: a circle.  Filled, it is a pie. */
+static void part(short x, short y, short across, short down, short from, short to, short filled)
+{
+    intin[0] = from;
+    intin[1] = to;
+    if (down) {
+        corners(x * wide, y * high, across * wide, down * high);
+        contrl[5] = filled ? 7 : 6;
+        vdi(11, 2, 2);
+    } else {
+        ptsin[0] = x * wide;
+        ptsin[1] = y * high;
+        ptsin[2] = ptsin[3] = ptsin[4] = ptsin[5] = ptsin[7] = 0;
+        ptsin[6] = across * wide;
+        contrl[5] = filled ? 3 : 2;
+        vdi(11, 4, 2);
+    }
+}
+
+/* Pies and arcs */
+static void second_page(void)
+{
+    static const short slices[] = { 0, 650, 1500, 2100, 2900, 3600 };
+
+    text(8, 10, "Pies, of circles and of ellipses");
+    for (short i = 0; i < 5; i++) {
+        fill(i == 2 ? 1 : 2 + (i & 1), 2 + 2 * i, 2 * i, 1);
+        part(i == 1 ? 60 : 66, i == 1 ? 62 : 68, 46, 0, slices[i], slices[i + 1], 1);
+    }
+    for (short i = 0; i < 3; i++) {
+        fill(2, 3 + 5 * i, 5 + 3 * i, 1);
+        part(220, 66, 84, 34, 300 + 1200 * i, 1400 + 1200 * i, 1);
+    }
+
+    text(8, 128, "Arcs take the type of the line");
+    for (short i = 0; i < 6; i++) {
+        vdi1(15, 1 + i);
+        vdi1(17, pens > 4 ? 2 + 2 * i : 1);
+        part(60, 190, 12 + 7 * i, 0, 0, 1800, 0);
+        part(220, 164, 20 + 12 * i, 5 + 4 * i, 3150, 2250, 0);
+    }
+    vdi1(15, 1);
+    vdi1(17, 1);
 }
 
 /* Corners in hundredths of a square that is `size` wide, at x and y */
@@ -197,6 +243,9 @@ long main(const struct page *page)
     area(250, 160, 36, star, 5);
     Crawcin();
     vdi(3, 0, 0);                           /* v_clrwk */
+    second_page();
+    Crawcin();
+    vdi(3, 0, 0);
     many(star, six);
     Crawcin();
     vdi(handle == 1 ? 2 : 101, 0, 0);

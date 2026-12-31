@@ -93,6 +93,8 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 125, 126, 127, 118 | vex_butv, vex_motv, vex_curv, vex_timv | put back if their program ends |
 | 114 | vr_recfl | |
 | 11, 1 | v_bar | |
+| 11, 2 and 3 | v_arc, v_pieslice | angles in tenths of a degree, against the clock from the right; the same angle twice is all the way round |
+| 11, 6 and 7 | v_ellarc, v_ellpie | |
 | 11, 4 and 5 | v_circle, v_ellipse | a circle is as round as the monitor shows it; see below |
 | 11, 8 and 9 | v_rbox, v_rfbox | the outline is always solid |
 | 9 | v_fillarea | up to 512 corners |
@@ -122,8 +124,7 @@ Hatari, low resolution, including the trap:
 
 ### Filled areas and round shapes
 
-Arcs and pies (11 with 2, 3, 6 and 7), v_justified, markers and v_contourfill are not there
-yet.
+v_justified, markers and v_contourfill are not there yet.
 
 Both kinds of shape are worked out a row at a time, and every row is drawn like a rectangle:
 clipped first, then filled with the pattern, the color and the writing mode. No pixel is
@@ -142,6 +143,13 @@ drawn twice, so XOR works.
   of 640, and as high as that looks.
 - The radius of a circle counts columns; its rows come from the size of a pixel, 338 by 372
   micrometers in low resolution, 169 by 372 in medium, and square in high.
+- An **arc** is a line through points on the ellipse, and a **pie** is the filled area with
+  those points and the middle as its corners. So an arc has the type of the line, dashes
+  and all, and a pie the pattern and the outline of a filled area. All the way round there
+  are 16 steps and one more for every two pixels of the larger radius, at most 120; the
+  line is then nowhere a fifth of a pixel from the ellipse. The points come from a table
+  of sines for every tenth of a degree. A pie all the way round is not quite the pixels of
+  v_circle, and it has a line from the middle to the right.
 - Coordinates may be from -16383 to 16383, and a radius up to 1023. A side of an outline,
   like any line, may be 16383 pixels long.
 - The sides of a filled area are kept in 8 KB below `_membot`, which no program gets.
@@ -162,6 +170,8 @@ Calls per second in Hatari, low resolution, with BENCH.PRG:
 | ellipse 300 x 180, pattern | 7 | 13 | 1.9x |
 | round box 120 x 80 | 191 | 234 | 1.2x |
 | triangle 200 x 160 | 17 | 24 | 1.4x |
+| pie, radius 50, a quarter | | 52 | |
+| arc, radius 50, all round | | 60 | |
 
 SHAPES.TOS draws 600 shapes of all kinds in 4.29 seconds instead of 6.10.
 
