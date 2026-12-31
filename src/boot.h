@@ -91,6 +91,9 @@ extern const u8 font8x8[], font8x16[];  /* characters 32 to 127 */
 extern void clear_line(u16 y);
 extern void system_init(void);
 extern void set_palette(void);
+extern void settings_init(void);
+extern void settings_load(void);
+extern void settings_apply(void);
 extern void shell(void);
 extern long accessory(const char *path);
 extern void accessory_page(struct page *page, void *room);

@@ -12,6 +12,7 @@
 #include "../test/trap.h"
 #include "../programs/page.h"
 #include "../programs/objects.h"
+#include "../programs/settings.h"
 #include "aes.h"
 
 extern const u16 rom_program[];             /* the desktop */
@@ -359,6 +360,16 @@ void shell_start(void)
     set_palette();
 }
 
+/* The resolution of the System Settings, on a color monitor */
+static void set_resolution(void)
+{
+    u8 want = settings.value[S_REZ];
+
+    if (REG8(0x44C) != 2 && REG8(0x44C) != want)
+        Setscreen(-1L, -1L, want);
+    set_palette();
+}
+
 /* void shell(void): never comes back. */
 void shell(void)
 {
@@ -378,20 +389,39 @@ void shell(void)
     }
     if (REG8(REG32(0xE00024)) & 4) {        /* Control held: nothing but the ROM */
         Cconws("Control is held: AUTO programs and\r\naccessories are left out.\r\n");
+        settings_apply();
         pause(400);
-    } else if (run_auto() + load_accessories()) {
-        pause(300);                         /* long enough to read the end of it */
+    } else {
+        settings_load();
+        settings_apply();
+        set_resolution();
+        if ((settings.value[S_AUTO] ? run_auto() : 0) + (settings.value[S_ACCESSORIES] ? load_accessories() : 0))
+            pause(300);                     /* long enough to read the end of it */
+        if (settings.start[0]) {
+            const char *s = settings.start;
+
+            while (*s)
+                s++;
+            shel_write(1, s[-1] != 'S' && s[-2] != 'T', settings.start, 0);     /* .TOS, .TTP */
+        }
     }
     Cconws("\033f");
+    while (next.go)
+        shell_start();
     for (;;) {
-        long page = load_image(rom_program, 0, 0);
+        long page;
+
+        set_resolution();
+        page = load_image(rom_program, 0, 0);
 
         if (page < 0) {
             Cconws("\033ENot enough memory for the desktop.");
             for (;;)
                 ;
         }
+        desktop_runs = 1;
         Pexec(6, 0L, page, 0L);
+        desktop_runs = 0;
         while (next.go)                     /* a program may name another one */
             shell_start();
     }

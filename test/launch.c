@@ -8,6 +8,7 @@
 #include "trap.h"
 #include "../programs/aes.h"
 #include "../programs/objects.h"
+#include "../programs/settings.h"
 #include "script.h"
 #include "child.h"
 
@@ -242,7 +243,7 @@ static int desktop(const struct act *what, char *command)
     return ok;
 }
 
-static struct act *a;                       /* room for 72 */
+static struct act *a;                       /* room for 100 */
 static short n;
 
 static __attribute__((noinline)) void step(u16 after, char what, u16 value, short x, short y)
@@ -486,20 +487,273 @@ static int in_trash(void)
     return ok && Dfree(after, 3) == 0 && after[0] == before[0];
 }
 
+/* ------------------------------------------------------- system settings --- */
+
+extern struct settings settings;
+enum { K_TAB = 0x0F, K_SPACE = 0x39, K_S = 0x1F };
+
+static long start_again(void)
+{
+    settings_init();
+    settings_apply();
+    set_palette();
+    return 0;
+}
+static long load_again(void)
+{
+    settings_init();
+    settings_load();
+    return 0;
+}
+
+/* The parts of the machine that the settings change */
+static u16 step_rate, verifies;
+static u8 bells, sync;
+static u16 color[2];
+static long look(void)
+{
+    step_rate = *(volatile u16 *)0x440;
+    verifies = *(volatile u16 *)0x444;
+    bells = REG8(0x484) & 5;
+    sync = REG8(0xFFFF820A) & 2;
+    color[0] = *(volatile u16 *)0xFFFF8240 & 0xFFF;
+    color[1] = *(volatile u16 *)0xFFFF825E & 0xFFF;
+    return 0;
+}
+
+static short from_x, from_y, by_x, by_y, button_bits;
+static long roll(void)
+{
+    from_x = mouse_x[0];
+    from_y = mouse_x[1];
+    keyboard_byte(0xF8 | button_bits);
+    keyboard_byte(by_x & 255);
+    keyboard_byte(by_y & 255);
+    by_x = mouse_x[0] - from_x;
+    by_y = mouse_x[1] - from_y;
+    return 0;
+}
+
+/* With this speed and more: where does the mouse go? */
+static int goes(u8 speed, u8 more, short x, short y, short to_x_, short to_y_)
+{
+    mouse_to(100, 100);
+    settings.value[S_SPEED] = speed;
+    settings.value[S_ACCELERATION] = more;
+    Supexec(settings_apply);
+    by_x = x;
+    by_y = y;
+    Supexec(roll);
+    settings.value[S_SPEED] = 3;
+    settings.value[S_ACCELERATION] = 0;
+    Supexec(settings_apply);
+    return by_x == to_x_ && by_y == to_y_;
+}
+
+/* Every kind of setting is changed with keys: the machine has it, and so has the file. */
+static int adjusted(void)
+{
+    short high = Getrez() == 2, medium = Getrez() == 1, line = high ? 16 : 8;
+    static const u8 want[S_COUNT] = { 7, 2, 0, 6, 6, 3, 1, 0, 1, 4, 1, 2, 1, 1, 3, 1, 0, 0, 1, 19, 0, 1, 2, 0, 0, 0 };
+    u8 *saved = (u8 *)Malloc((long)sizeof settings);
+    static const char junk[] = "speed=77\r\nspeed\r\nnobody=1\r\nvolume=5\r\ncolors=12\r\nbell=\r\nclick=1";
+    char command[128];
+    long h;
+    u16 date = Tgetdate();
+    int ok;
+
+    n = 0;
+    step(1200, 'm', 0, 20, 5);
+    step(10, 'b', 2, 0, 0);
+    step(6, 'b', 0, 0, 0);
+    click_at(20, 40, line + 3 + 2 * line + 4);
+    click_at(60, high || medium ? 180 : 20, high ? 253 : 129);          /* Date & time: */
+    click_at(30, high || medium ? 464 : 304, high ? 109 : 45);          /* another year */
+    click_at(60, high || medium ? 180 : 20, high ? 109 : 45);           /* the first section */
+    step(20, 'k', K_LEFT, 0, 0);            /* Desktop: another color, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_LEFT, 0, 0);             /* pattern, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_RIGHT, 0, 0);            /* order; */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_SPACE, 0, 0);            /* do not ask */
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_SPACE, 0, 0);           /* Menus: without a click */
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_RIGHT, 0, 0);           /* Mouse: speed, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_RIGHT, 0, 0);            /* more, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_LEFT, 0, 0);             /* double clicks, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_RIGHT, 0, 0);            /* the other button */
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_LEFT, 0, 0);            /* Keyboard: delay, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_LEFT, 0, 0);             /* repeat, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_SPACE, 0, 0);            /* click */
+    step(4, 'k', K_TAB, 0, 0);
+    if (high) {
+        step(20, 'k', K_SPACE, 0, 0);       /* Screen: white on black */
+    } else {
+        step(20, 'k', 0x50, 0, 0);
+        step(4, 'k', K_LEFT, 0, 0);         /* 50 Hz, */
+        step(4, 'k', 0x50, 0, 0);
+        step(4, 'k', K_RIGHT, 0, 0);        /* black */
+        step(4, 'k', 0x50, 0, 0);
+        step(4, 'k', K_RIGHT, 0, 0);        /* with some red */
+    }
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_LEFT, 0, 0);            /* Sound: volume, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_SPACE, 0, 0);            /* bell */
+    step(4, 'k', K_TAB, 0, 0);
+    for (short i = 0; i < 5; i++)
+        step(i ? 4 : 20, 'k', 0x50, 0, 0);
+    step(4, 'k', K_LEFT, 0, 0);             /* Time: 12 hours, on the left */
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_LEFT, 0, 0);            /* Drives: steps, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_SPACE, 0, 0);            /* read back */
+    step(4, 'k', K_TAB, 0, 0);
+    step(20, 'k', K_SPACE, 0, 0);           /* Startup: AUTO, */
+    step(4, 'k', 0x50, 0, 0);
+    step(4, 'k', K_SPACE, 0, 0);            /* accessories */
+    with_control(10, K_S);
+    step(400, 'k', K_RETURN, 0, 0);
+    step(100, 'k', K_ESC, 0, 0);
+    go_right(400, 4);
+    step(20, 'k', K_RETURN, 0, 0);          /* CHILD.PRG */
+    ok = desktop(a, command) && same_text(command, "A:\\CHILD.PRG");
+    ok &= Tgetdate() == date + (1 << 9) && Tsetdate(date) == 0;
+
+    /* What is not for this resolution has not changed. */
+    for (short i = 0; i < S_COUNT; i++) {
+        short is = want[i];
+
+        if (i < S_SORT && i % 3 != Getrez())
+            is = i == 0 ? 8 : i == 1 ? 3 : i == 2 ? 1 : i == 5 ? 4 : 7;
+        if (i == S_60HZ && high)
+            is = 1;
+        if (i == S_INVERSE)
+            is = high;
+        ok &= settings.value[i] == (i == S_REZ ? 0 : is);
+    }
+    Supexec(look);
+    ok &= step_rate == 2 && verifies == 0 && bells == 1 && sync == (high ? 0 : 2);
+    ok &= high ? color[0] == 0 : medium ? settings.medium[3] == 0x100 : settings.colors[15] == 0x100 && color[1] == 0x800;
+    aes(10);
+    aes_in[0] = aes_in[1] = 0;
+    ok &= aes(37) == 0 && aes(26) == 2 && Kbrate(-1, -1) == (10 << 8 | 3);
+
+    aes(19);
+
+    /* The file has all of it, and only the good parts of a damaged one count. */
+    for (u16 i = 0; i < sizeof settings; i++)
+        saved[i] = ((u8 *)&settings)[i];
+    Supexec(load_again);
+    for (u16 i = 0; i < sizeof settings; i++)
+        ok &= saved[i] == ((u8 *)&settings)[i];
+    h = Fcreate("A:\\NOBUOS.INF", 0);
+    ok &= Fwrite(h, (long)sizeof junk - 1, junk) == sizeof junk - 1 && Fclose(h) == 0;
+    Supexec(load_again);
+    ok &= settings.value[S_SPEED] == 3 && settings.value[S_VOLUME] == 5 && settings.value[S_BELL] == 1 && settings.value[S_CLICK] == 1;
+    ok &= settings.colors[0] == 0xFFF && settings.colors[1] == 0xD33;
+    ok &= Fdelete("A:\\NOBUOS.INF") == 0 && Mfree(saved) == 0;
+    Supexec(start_again);
+    Supexec(look);
+    return ok && step_rate == 3 && verifies == 1 && bells == 4;
+}
+
+/* The mouse: half a pixel is not lost, and faster is further. */
+static int faster_mouse(void)
+{
+    extern u16 buttons;
+    int ok = goes(3, 0, 10, -7, 10, -7) && goes(6, 0, 10, -7, 30, -21) && goes(2, 0, 8, -8, 6, -6);
+
+    ok &= goes(3, 2, 1, -1, 1, -2) && goes(3, 2, 8, 0, 24, 0);
+    mouse_to(100, 100);
+    settings.value[S_SPEED] = 0;            /* three eighths, eight times */
+    Supexec(settings_apply);
+    {
+        short x = mouse_x[0], y = mouse_x[1];
+
+        for (short i = 0; i < 8; i++) {
+            by_x = 1;
+            by_y = -1;
+            Supexec(roll);
+        }
+        ok &= mouse_x[0] - x == 3 && y - mouse_x[1] == 3;
+    }
+    settings.value[S_LEFT_HAND] = 1;
+    Supexec(settings_apply);
+    for (short i = 0; i < 4; i++) {
+        button_bits = i;                    /* 1 = right, 2 = left, as the controller has it */
+        by_x = by_y = 0;
+        Supexec(roll);
+        ok &= buttons == i;
+    }
+    button_bits = by_x = by_y = 0;
+    Supexec(roll);
+    Supexec(start_again);
+    return ok;
+}
+
+/* A program changes settings with a call, and only what may be. */
+static int set(short which, u16 v)
+{
+    aes_in[0] = which;
+    aes_in[1] = v;
+    return aes(SETTINGS_SET);
+}
+
+static int by_call(void)
+{
+    int ok;
+
+    Supexec(look);
+    ok = bells == 4 && set(S_BELL, 0) == 1 && settings.value[S_BELL] == 0;
+    Supexec(look);
+    ok &= bells == 0 && set(S_VOLUME, 7) == 1 && settings.value[S_VOLUME] == 7;
+    ok &= set(S_VOLUME, 21) == 0 && set(S_VOLUME, 0xFFFF) == 0 && settings.value[S_VOLUME] == 7;
+    ok &= set(S_REZ, 0) == 0 && set(S_REZ, 1) == 0 && set(S_COUNT, 0) == 0 && set(99, 0) == 0 && set(-1, 0) == 0;
+    ok &= set(S_STEP, 2) == 1;
+    Supexec(look);
+    ok &= step_rate == 2;
+    ok &= set(SET_COLOR + 1, 0x123) == 1 && settings.colors[1] == 0x123 && set(SET_COLOR + 15, 0xFFF) == 1 && settings.colors[15] == 0xFFF;
+    ok &= set(SET_COLOR + 1, 0x1000) == 0 && settings.colors[1] == 0x123 && set(SET_COLOR + 16, 0) == 0;
+    ok &= set(SET_MEDIUM + 3, 0x456) == 1 && settings.medium[3] == 0x456 && set(SET_MEDIUM + 4, 0) == 0 && set(0x300, 0) == 0;
+    Supexec(start_again);
+    return ok;
+}
+
+/* Programs find the settings with a cookie. */
+static long find_cookie(void)
+{
+    const long *c = *(const long *const *)0x5A0;
+
+    while (c[0] && c[0] != SETTINGS_COOKIE)
+        c += 2;
+    return c[1];
+}
+
 /* void test_launch(void): called in user mode. */
 void test_launch(void)
 {
-    int next, keeps, resource, start, all, drag, manage, trash;
+    int next, keeps, resource, start, all, drag, manage, trash, adjust, call;
 
     first = (u32 *)Malloc(96000L);
-    a = (struct act *)Malloc(72L * sizeof *a);
+    a = (struct act *)Malloc(120L * sizeof *a);
     Supexec(hook);
     all = first && whole_way();
     drag = first && dragged();
     manage = first && managed();
     trash = first && in_trash();
+    adjust = first && adjusted();
     next = next_program();
     aes(10);
+    call = by_call();
     keeps = kept();
     resource = in_memory();
     aes(19);
@@ -518,5 +772,9 @@ void test_launch(void)
     check("the desktop, dragging", drag);
     check("the desktop, names and information", manage);
     check("the desktop, trash", trash);
+    check("System Settings", adjust);
+    check("settings: the mouse", faster_mouse());
+    check("settings: the call", call);
+    check("settings: the cookie", Supexec(find_cookie) == (long)&settings && settings.size == sizeof settings);
     check("the shell starts it", start);
 }

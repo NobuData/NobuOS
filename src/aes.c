@@ -13,6 +13,7 @@
 #include "../test/trap.h"
 #include "../programs/page.h"
 #include "../programs/objects.h"
+#include "../programs/settings.h"
 #include "aes.h"
 
 enum { PROCESSES = 24, PIPE = 256, NESTED = 4 };
@@ -29,7 +30,7 @@ static u16 station;                         /* the AES's own workstation */
 u16 aes_used;                               /* has a program called appl_init? */
 u16 seen;
 struct process *clicker;
-static u16 double_click;                    /* speed, 0 to 4 */
+u16 double_click;                           /* speed, 0 to 4 */
 static struct process *asked;               /* the one the AES asks something for */
 static u16 asks;                            /* how deep: a disk error in the file selector */
 static u16 alone;                           /* nobody else may run */
@@ -984,6 +985,9 @@ void aes_call(const struct aes_block *b)
         break;
     case 123:
         out[0] = shel_put(b->from[0], in[0]);
+        break;
+    case SETTINGS_SET:
+        out[0] = settings_set(in[0], in[1]);
         break;
     default:
         out[0] = 0;

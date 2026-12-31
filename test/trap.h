@@ -107,6 +107,7 @@
     TRAP(14, W(9) "move.l #0x87654321,-(sp)\n\t" W(8) W(7) W(6) W(5) W(4) L(3) L(2) W(1), 26, \
          IW(10), IL(p), IL(o), IW(d), IW(n), IW(t), IW(h), IW(i), IW(v))
 #define Protobt(p, s, k, x)   TRAP(14, W(5) W(4) L(3) L(2) W(1), 14, IW(18), IL(p), IL(s), IW(k), IW(x))
+#define Kbrate(d, r)          ((unsigned short)TRAP(14, W(3) W(2) W(1), 6, IW(35), IW(d), IW(r)))
 #define Floprate(d, r)        ((short)T_www(14, 41, d, r))
 #define Malloc(n)             T_wl(1, 0x48, n)
 #define Mfree(p)              T_wl(1, 0x49, p)

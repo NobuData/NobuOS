@@ -60,7 +60,7 @@ return with nothing done.
 | | 64 | Blitmode | records the setting; nothing uses it yet |
 
 Also running: the 200 Hz clock (`_hz_200`), `etv_timer` at 50 Hz, the VBL counters
-and queue, `colorptr`, `screenpt`, and a cookie jar with `_CPU`, `_VDO`, `_SND`
+and queue, `colorptr`, `screenpt`, and a cookie jar with `NOBU`, `_CPU`, `_VDO`, `_SND`
 and `_MCH`.
 
 ## Convention

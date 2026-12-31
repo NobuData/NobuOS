@@ -451,24 +451,24 @@ static int looks(short title, short item, struct object *tree, short box, short 
     return ok;
 }
 
-/* The first menu with three names in it, as if the program had made it itself */
+/* The first menu with the settings, a line, and three names, as if the program had made it itself */
 static int first_looks(void)
 {
-    static struct object like[7];
-    static const char *const text[] = { 0, "  About tests", "-", "  Bell", "  Alarm with a long name", "  Clock" };
+    static struct object like[8];
+    static const char *const text[] = { 0, "  About tests", "-", "  System Settings", "-", "  Bell", "  Alarm with a long name", "  Clock" };
 
-    for (short i = 0; i < 6; i++) {
-        like[i].next = i == 5 ? 0 : i + 1;
+    for (short i = 0; i < 8; i++) {
+        like[i].next = i == 7 ? 0 : i + 1;
         like[i].head = like[i].tail = -1;
         like[i].type = G_STRING;
         like[i].flags = 0;
-        like[i].state = i == 2 ? DISABLED : 0;
+        like[i].state = i == 2 || i == 4 ? DISABLED : 0;
         like[i].spec = (long)text[i];
         like[i].x = 0;
         like[i].y = (i - 1) * line;
         like[i].w = 25 * 8;                 /* one letter more than the longest */
         like[i].h = line;
-        if (i > 2) {
+        if (i > 4) {
             aes_in[0] = aes_global[2];
             aes_from[0] = (void *)text[i];
             aes(35);
@@ -476,13 +476,13 @@ static int first_looks(void)
     }
     like[0].next = -1;
     like[0].head = 1;
-    like[0].tail = 5;
+    like[0].tail = 7;
     like[0].type = G_BOX;
     like[0].spec = 0xFF1100;
     like[0].x = 16;
     like[0].y = line + 3;
-    like[0].h = 5 * line;
-    return looks(DESK, 0, like, 0, 4);
+    like[0].h = 7 * line;
+    return looks(DESK, 0, like, 0, 5);
 }
 
 /* A program that starts another gets its bar back when that one ends. */
@@ -535,22 +535,26 @@ static int first_menu(void)
                                          "  Fonts", "  Games", "  Help" };
     int ok;
 
-    to_title(3, DESK);                      /* nobody else: one line */
+    to_title(3, DESK);
     to_item(3, ABOUT);
     click(3);
     ok = act_out() == MU_MESAG && told(DESK, ABOUT) && message[7] == BOX0;
     normal(DESK);
     ok &= as_before();
     to_title(3, DESK);
-    to_item(3, ACC);
+    step(3, 'm', 0, 60, line + 3 + line + 3);       /* the line in it */
     click(3);
     ok &= act_out() == MU_TIMER && as_before();
 
     for (short i = 0; i < 8; i++)
         ok &= name_it(names[i]) == i;
+    to_title(3, DESK);
+    step(3, 'm', 0, 60, line + 3 + 3 * line + 3);   /* the line above the accessories */
+    click(3);
+    ok &= act_out() == MU_TIMER && as_before();
     for (short i = 0; i < 8; i++) {
         to_title(3, DESK);
-        step(3, 'm', 0, 60, line + 3 + (i + 2) * line + 3);
+        step(3, 'm', 0, 60, line + 3 + (i + 4) * line + 3);
         click(3);
         ok &= act_out() == MU_MESAG && message[0] == 40 && message[4] == i && message[3] == i && menu[DESK].state == 0;
         ok &= as_before() && nothing_more();

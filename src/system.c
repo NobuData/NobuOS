@@ -5,6 +5,9 @@
  */
 #include "boot.h"
 #include "../test/trap.h"
+#include "../programs/settings.h"
+
+extern struct settings settings;
 
 static u32 cookies[16];             /* name, value pairs; a zero name ends it */
 extern u16 blit_state;              /* traps.s */
@@ -37,27 +40,27 @@ static u16 cookie(u16 used, u32 name, u32 value)
 }
 
 /*
- * The first 16 colors.  Same roles as the VDI's default pens, so programs that
- * never set a palette look right, but picked from the STE's 4096 colors.
+ * void set_palette(void): the colors of the System Settings.  Those that are standard have the
+ * same roles as the VDI's default pens, so programs that never set a palette look right, but
+ * they are picked from the STE's 4096 colors.
  */
 void set_palette(void)
 {
-    static const u16 rgb[16] = {
-        0xFFF, 0xD33, 0x293, 0xEB3, 0x36C, 0x94B, 0x2AB, 0xCCC,
-        0x777, 0xF99, 0x9D9, 0xFE9, 0x9BF, 0xD9E, 0x9DE, 0x000 };
     static const u8 pen[16] = { 0, 15, 1, 2, 4, 6, 3, 5, 7, 8, 9, 10, 12, 14, 11, 13 };
-    static const u16 medium[4] = { 0xFFF, 0x36C, 0xCCC, 0x000 };
     extern u16 asked[16][3];                /* vdi.s: 0 to 1000 for each gun */
     u8 rez = REG8(0x44C);
 
     for (u16 i = 0; i < 16; i++) {
-        /* medium has white, blue, light gray and black; in high the second is black */
-        u16 c = rez == 1 && i < 4 ? medium[i] : rez == 2 && i == 1 ? 0 : rgb[i];
+        /* medium has white, blue, light gray and black; in high there are only two */
+        u16 c = rez == 1 && i < 4 ? settings.medium[i] : settings.colors[i];
+
+        if (rez == 2 && i < 2)
+            c = i == settings.value[S_INVERSE] ? 0xFFF : 0;
 
         /* the STE keeps the lowest bit of each gun in bit 3 */
         ((volatile u16 *)0xFFFF8240)[i] = (c >> 1 & 0x777) | (c & 0x111) << 3;
 
-        c = rez == 1 && (i == 2 || i == 3) ? medium[i - 1] : rgb[pen[i]];
+        c = rez == 1 && (i == 2 || i == 3) ? settings.medium[i - 1] : rez == 2 ? (i ? 0 : 0xFFF) : settings.colors[pen[i]];
         for (u16 gun = 0; gun < 3; gun++, c <<= 4)
             asked[i][gun] = (u16)((c >> 8 & 15) * 1000 + 7) / 15;
     }
@@ -71,6 +74,7 @@ void system_init(void)
     int ste = mste || probe_byte(&REG8(0xFFFF8901));
     u16 n = 0;
 
+    settings_init();
     vectors_init();
     move_screen();
     REG32(0x4F2) = 0xE00000;        /* _sysbase */
@@ -93,6 +97,7 @@ void system_init(void)
     n = cookie(n, 0x5F56444F, ste ? 0x10000 : 0);               /* _VDO */
     n = cookie(n, 0x5F534E44, ste ? 3 : 1);                     /* _SND */
     n = cookie(n, 0x5F4D4348, mste ? 0x10010 : ste ? 0x10000 : 0); /* _MCH */
+    n = cookie(n, SETTINGS_COOKIE, (u32)&settings);
     cookie(n, 0, sizeof cookies / 8);
     REG32(0x5A0) = (u32)cookies;    /* _p_cookies */
 }
