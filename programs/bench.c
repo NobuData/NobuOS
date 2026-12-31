@@ -49,6 +49,7 @@ static void console_scroll(void) { Cconws("\033Y8 \n"); }
 static void memory(void)        { Mfree(Malloc(1000L)); }
 static void small(void)         { rectangle(8, 60, 23, 75); }
 static void large(void)         { rectangle(0, 0, 319, 99); }
+static void row(void)           { rectangle(120, 60, 199, 60); }
 static void hidden(void)        { rectangle(0, 1000, 319, 1099); }
 static void letter(void)        { letters(16, 1); }
 static void words40(void)       { letters(0, 40); }
@@ -79,11 +80,46 @@ static void pattern(void)
     vdi1(23, 1);
 }
 
+static void circle(short radius)
+{
+    ptsin[0] = 160;
+    ptsin[1] = 100;
+    ptsin[2] = ptsin[3] = ptsin[5] = 0;
+    ptsin[4] = radius;
+    contrl[5] = 4;
+    vdi(11, 3, 0);
+}
+static void circle8(void)       { circle(8); }
+static void circle50(void)      { circle(50); }
+static void ellipse(void)
+{
+    vdi1(23, 2);
+    vdi1(24, 9);
+    corners(160, 100, 150, 90);
+    contrl[5] = 5;
+    vdi(11, 2, 0);
+    vdi1(23, 1);
+}
+static void rounded(void)
+{
+    corners(100, 60, 219, 139);
+    contrl[5] = 9;
+    vdi(11, 2, 0);
+}
+static void triangle(void)
+{
+    corners(60, 20, 260, 100);
+    ptsin[4] = 100;
+    ptsin[5] = 180;
+    vdi(9, 3, 0);
+}
+
 static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "Malloc and Mfree      ", memory },
     { "Cconws, 38 letters    ", console_line },
     { "console, scroll a line", console_scroll },
     { "rectangle 16 x 16     ", small },
+    { "rectangle 80 x 1      ", row },
     { "rectangle 320 x 100   ", large },
     { "the same, pattern     ", pattern },
     { "the same, clipped away", hidden },
@@ -95,6 +131,11 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "line, 45 degrees 200  ", diagonal },
     { "line, 320 x 20        ", shallow },
     { "scroll all the screen ", scroll },
+    { "circle, radius 8      ", circle8 },
+    { "circle, radius 50     ", circle50 },
+    { "ellipse 300 x 180, pat", ellipse },
+    { "round box 120 x 80    ", rounded },
+    { "triangle 200 x 160    ", triangle },
 };
 enum { TESTS = sizeof tests / sizeof *tests };
 

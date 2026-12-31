@@ -156,5 +156,10 @@ Each step is an issue and a pull request, with tests in all resolutions and a vi
 - **Programs change settings with a call,** not through the cookie, which is for reading.
   The system checks the value. Only the user saves, and the resolution and the program to
   start with are the user's alone.
+- **The desktop hands over its state after everything the user does,** a short text and one
+  call. It is one way to write, and "Save" always has what is on the screen. If it is ever
+  measured to matter, the answer is to hand over only what changed.
+- **Only "Save" writes to the disk,** also the program named for a kind of document: a
+  double click must not start a write to a floppy that may be protected or full.
 - **Context menus** on files, with the right button, are an idea for a later desktop.
 - **Dragging over the folder in the dock** and staying there brings the drives to the front.

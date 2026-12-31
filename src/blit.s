@@ -40,7 +40,9 @@ blit_fill:
         movem.l d2-d7/a2-a4,-(sp)
         lea     BLT.w,a1
         movem.w (a0)+,d0-d5         | x1 y1 x2 y2 colour mode
-
+        cmp.w   d1,d3
+        beq     row                 | one line: mostly the CPU is done before the Blitter is set up
+blit:
         | Pattern
         moveq   #0,d7               | HOP: ones
         move.l  (a0),d6
@@ -202,6 +204,214 @@ blit_fill:
         dbra    d7,6b
         movem.l (sp)+,d2-d7/a2-a4
         rts
+
+| ---------------------------------------------------------------- one line ---
+
+| The Blitter needs each plane set up, which costs more than a short line takes, so
+| the CPU draws those.  Measured in low resolution: 80 pixels take a sixth less time
+| this way, and 320 pixels as long as with the Blitter.
+| d0-d5 = x1 y1 x2 y2 colour mode, a0 = where the address of the pattern is
+longest:
+        .word   10,20,20            | columns - 1 from which the Blitter takes over
+row:    cmpi.w  #4,d5
+        bhi     blit
+        move.w  d2,d6
+        lsr.w   #4,d6
+        move.w  d0,d7
+        lsr.w   #4,d7
+        sub.w   d7,d6
+        moveq   #0,d7
+        move.b  sshiftmd.w,d7
+        add.w   d7,d7
+        cmp.w   longest(pc,d7.w),d6
+        bhs     blit
+2:      moveq   #-1,d6              | d6 = the pattern in this line
+        move.l  (a0),d7
+        beq.s   3f
+        move.l  d7,a0
+        moveq   #15,d6
+        and.w   d1,d6
+        add.w   d6,d6
+        move.w  (a0,d6.w),d6
+3:      cmpi.w  #4,d5               | reverse: what is drawn are the gaps
+        bne.s   4f
+        not.w   d6
+        moveq   #2,d5
+4:      moveq   #0,d7
+        move.b  sshiftmd.w,d7
+        lsl.w   #3,d7
+        lea     tables(pc),a0
+        lea     modes-tables(a0,d7.w),a2
+        move.l  _v_bas_ad.w,a3
+        mulu    (a2)+,d1
+        adda.l  d1,a3
+        move.w  (a2)+,d7            | d7 = planes
+        move.w  (a2),d3
+        move.w  d0,d1
+        lsr.w   #4,d1
+        move.w  d2,a4
+        lsr.w   #4,d2
+        sub.w   d1,d2               | d2 = columns - 1
+        lsl.w   d3,d1
+        adda.w  d1,a3               | a3 = the first word
+        moveq   #15,d1
+        and.w   d1,d0
+        add.w   d0,d0
+        move.w  left-tables(a0,d0.w),d0
+        move.w  a4,d3
+        and.w   d3,d1
+        add.w   d1,d1
+        move.w  right-tables(a0,d1.w),d1
+        tst.w   d2
+        bne.s   5f
+        and.w   d1,d0               | one column: both edges in one word
+5:      subq.w  #2,d5
+        bmi.s   replace
+        beq     through
+
+        | XOR: every plane the same
+        and.w   d6,d0
+        and.w   d6,d1
+        move.w  d7,d5
+        subq.w  #1,d5
+        move.w  d5,d3
+6:      eor.w   d0,(a3)+
+        dbra    d3,6b
+        subq.w  #1,d2
+        bmi     row_done
+        beq.s   8f
+        mulu    d7,d2
+        subq.w  #1,d2
+7:      eor.w   d6,(a3)+
+        dbra    d2,7b
+8:      eor.w   d1,(a3)+
+        dbra    d5,8b
+        bra     row_done
+
+        | Replace: the pattern where the colour has a bit, nothing where it has none.
+        | Two planes are one long word: d3 = planes 0 and 1, d5 = planes 2 and 3.
+        .macro  EDGE mask,size,value
+        move.w  \mask,d6
+        .ifc    \size,l
+        swap    d6
+        move.w  \mask,d6
+        .endif
+        move.\size d6,d0
+        not.\size d0
+        move.\size (a3),d4
+        and.\size d0,d4
+        move.\size \value,d7
+        and.\size d6,d7
+        or.\size d7,d4
+        move.\size d4,(a3)+
+        .endm
+replace:
+        moveq   #0,d3
+        moveq   #0,d5
+        btst    #0,d4
+        beq.s   1f
+        move.w  d6,d3
+1:      cmpi.w  #1,d7
+        beq     one_plane
+        swap    d3
+        btst    #1,d4
+        beq.s   2f
+        move.w  d6,d3
+2:      cmpi.w  #2,d7
+        beq.s   two_planes
+        btst    #2,d4
+        beq.s   3f
+        move.w  d6,d5
+3:      swap    d5
+        btst    #3,d4
+        beq.s   4f
+        move.w  d6,d5
+4:
+        EDGE    d0,l,d3
+        move.l  (a3),d4
+        and.l   d0,d4
+        move.l  d5,d7
+        and.l   d6,d7
+        or.l    d7,d4
+        move.l  d4,(a3)+
+        subq.w  #1,d2
+        bmi     row_done
+        beq.s   6f
+        subq.w  #1,d2
+5:      move.l  d3,(a3)+
+        move.l  d5,(a3)+
+        dbra    d2,5b
+6:      EDGE    d1,l,d3
+        move.l  (a3),d4
+        and.l   d0,d4
+        and.l   d6,d5
+        or.l    d5,d4
+        move.l  d4,(a3)
+        bra     row_done
+two_planes:
+        EDGE    d0,l,d3
+        subq.w  #1,d2
+        bmi     row_done
+        beq.s   2f
+        subq.w  #1,d2
+1:      move.l  d3,(a3)+
+        dbra    d2,1b
+2:      EDGE    d1,l,d3
+        bra     row_done
+one_plane:
+        EDGE    d0,w,d3
+        subq.w  #1,d2
+        bmi     row_done
+        beq.s   2f
+        subq.w  #1,d2
+1:      move.w  d3,(a3)+
+        dbra    d2,1b
+2:      EDGE    d1,w,d3
+row_done:
+        movem.l (sp)+,d2-d7/a2-a4
+        rts
+
+        | Transparent: a plane takes the pattern's bits, or loses them
+through:
+        move.w  d7,d3
+        add.w   d3,d3               | d3 = from a word to the next of its plane
+        move.w  d7,d5
+        subq.w  #1,d5
+        and.w   d6,d0
+        and.w   d6,d1
+1:      move.l  a3,a1
+        addq.l  #2,a3
+        move.w  d2,d7
+        subq.w  #1,d7               | columns between the edges, or -1: there is one
+        lsr.w   #1,d4
+        bcs.s   5f
+        not.w   d0
+        not.w   d1
+        not.w   d6
+        and.w   d0,(a1)
+        adda.w  d3,a1
+        tst.w   d7
+        bmi.s   4f
+        bra.s   3f
+2:      and.w   d6,(a1)
+        adda.w  d3,a1
+3:      dbra    d7,2b
+        and.w   d1,(a1)
+4:      not.w   d0
+        not.w   d1
+        not.w   d6
+        bra.s   9f
+5:      or.w    d0,(a1)
+        adda.w  d3,a1
+        tst.w   d7
+        bmi.s   9f
+        bra.s   7f
+6:      or.w    d6,(a1)
+        adda.w  d3,a1
+7:      dbra    d7,6b
+        or.w    d1,(a1)
+9:      dbra    d5,1b
+        bra     row_done
 
         | Words per slice.  At worst 8 cycles each, so under a millisecond:
         | less than the time one keyboard byte takes to arrive.

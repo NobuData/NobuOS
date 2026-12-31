@@ -14,35 +14,9 @@
         .include "src/hw.inc"
         .text
         .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
+        .globl  vdi_fill,vdi_area,vdi_missing
 
-        .equ    STATIONS,   32
-        .equ    PENS,       16
-
-        | A workstation; colors are already those of the hardware
-        .equ    W_OWNER,    0           | base page; 0 = closed, 1 = stays for good
-        .equ    W_X1,       4           | always a part of the screen
-        .equ    W_Y1,       6
-        .equ    W_X2,       8
-        .equ    W_Y2,       10
-        .equ    W_CLIP,     12          | as set by the program
-        .equ    W_MODE,     14
-        .equ    W_INTERIOR, 16
-        .equ    W_STYLE,    18
-        .equ    W_FPEN,     20          | the color number the program gave
-        .equ    W_FCOLOR,   22
-        .equ    W_EDGE,     24
-        .equ    W_PATTERN,  26          | address; 0 = solid
-        .equ    W_TPEN,     30
-        .equ    W_TCOLOR,   32
-        .equ    W_HALIGN,   34
-        .equ    W_VALIGN,   36
-        .equ    W_USER,     38          | 16 words
-        .equ    W_LTYPE,    70
-        .equ    W_LPEN,     72
-        .equ    W_LCOLOR,   74
-        .equ    W_LUSER,    76          | the user's dashes
-        .equ    W_LENDS,    78          | 2 words
-        .equ    W_SHIFT,    7           | 128 bytes each
+        .include "src/vdi.inc"
 
         .macro  RESULTS points,words
         .if     \points
@@ -133,6 +107,8 @@ vdi_direct:
         DO_CALL
         movem.l (sp)+,d2-d7/a2-a6
         rts
+| A call that is not there: a2 = contrl.  It is noted, and nothing else happens.
+vdi_missing:
 no_vdi: move.w  (a2),d0
 missing:
         moveq   #2,d1
@@ -159,6 +135,7 @@ calls:  OP      1,v_opnwk
         OP      3,v_clrwk
         OP      6,v_pline
         OP      8,v_gtext
+        OP      9,v_fillarea
         OP      11,v_gdp
         OP      12,vst_height
         OP      13,vst_rotation
@@ -181,6 +158,7 @@ calls:  OP      1,v_opnwk
         OP      101,v_clswk
         OP      102,vq_extnd
         OP      104,vsf_perimeter
+        OP      105,v_get_pixel
         OP      106,vst_effects
         OP      107,vst_point
         OP      108,vsl_ends
@@ -382,7 +360,7 @@ vq_extnd:
         rts
 extended:
         .word   4,1,0,0,0,1,500,0,0,4   | one screen, colors, no effects, planes, ...
-        .word   0,1,0,0,-1,-1,0,0,0,0
+        .word   0,1,0,0,512,-1,0,0,0,0     | ..., corners of a filled area, ...
         .rept   25
         .word   0
         .endr
@@ -919,6 +897,8 @@ v_pline:
 .Lc4\@: cmp.w   d1,d3
         blt     \hidden
         .endm
+| Fill the visible part of a rectangle; see above.  Also for shapes.s.
+vdi_fill:
 fill:   CLIP    9f
         move.l  d6,-(sp)
         movem.w d0-d5,-(sp)
@@ -932,7 +912,8 @@ vr_recfl:
         move.l  a1,a5
         movem.w (a4),d0-d3
         bsr     sort
-| The same with the fill attributes of workstation a5
+| The same with the fill attributes of workstation a5        changes d0-d6/a0-a1
+vdi_area:
 area:   movem.w W_MODE(a5),d5-d6    | mode, interior
         move.w  W_FCOLOR(a5),d4
         tst.w   d6
@@ -956,9 +937,18 @@ area:   movem.w W_MODE(a5),d5-d6    | mode, interior
         moveq   #0,d4
         bra     fill
 
-| Generalized drawing primitives: contrl[5] says which.
+v_round:
+        jmp     shapes_round
+| void v_fillarea(short handle, short count, short points[])
+v_fillarea:
+        jmp     shapes_fillarea
+| void v_get_pixel(short handle, short x, short y, short *bits, short *pen)
+v_get_pixel:
+        jmp     shapes_pixel
+
+| Generalized drawing primitives: contrl[5] says which.  The round ones are in shapes.s.
 v_gdp:  cmpi.w  #1,10(a2)
-        bne     no_vdi
+        bne     v_round
 | void v_bar(short handle, short corners[4])
 | The edge is a solid line in the fill color.
 v_bar:  move.l  a1,a5
