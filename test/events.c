@@ -413,6 +413,8 @@ static int shapes(void)
 static int recording(void)
 {
     static const struct act acts[] = { { 3, 'k', 0x1E }, { 4, 'b', 2 }, { 2, 'b', 0 }, { 3, 'm', 0, 90, 60 }, { 0, 0 } };
+    static const struct act enough[] = { { 3, 'k', 0x1E }, { 3, 's', 0x2A }, { 1, 's', 0x36 }, { 2, 's', 0xAA }, { 0, 's', 0xB6 },
+                                         { 0, 0 } };
     static const struct act jump[] = { { 3, 'j', 0, 20, 10 }, { 2, 'b', 0 }, { 0, 0 } };
     struct { u16 what; u32 value; } r[10], little[8];
     u32 sum = 0, before, took;
@@ -451,6 +453,13 @@ static int recording(void)
     ok &= button_event(1, 1, 1) == 1 && aes_out[1] == 70 && button_event(1, 1, 0) == 1;
     aes_in[0] = 0;                          /* and for none */
     ok &= aes(15) == 0;
+    /* both Shift keys end it: a key and the time before it, and the Shift keys are no keys */
+    play(enough);
+    aes_in[0] = 8;
+    aes_from[0] = little;
+    ok &= aes(15) == 2 && little[0].what == 0 && little[1].what == 3 && (u16)little[1].value == 0x1E61;
+    finish_script();
+    ok &= aes(20) == 0x1E61 && multi(MU_KEYBD | MU_TIMER, 1, 20) == MU_TIMER;
 
     /* again, as slowly as it was: the mouse is where it went, and the key and the click wait */
     mouse_to(10, 10);

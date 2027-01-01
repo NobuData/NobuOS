@@ -113,6 +113,10 @@ called waits; all others go on and get everything as always.
 Keys and clicks are written down as they happen, a click with where it was. Where the
 mouse is, is written down at most 50 times a second while it moves.
 
+Pressing both Shift keys together ends it before the room is full; the call returns how
+many things there are. GEM has no way to end but to fill the room. Shift keys are not
+keys that are written down.
+
 Both calls do their work in the vertical blank, so they go on while a menu is open or a
 window is dragged, when no program has a turn. One recording or playing runs at a time;
 a second waits for the first.

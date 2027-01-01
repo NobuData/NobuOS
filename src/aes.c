@@ -735,8 +735,8 @@ void aes_tick(void)
             n = note(r, n, room, &tape.then, tape.moved, 2, (u32)(u16)tape.y << 16 | (u16)tape.x);
         }
         tape.n = n;
-        if (n >= room)
-            aes_tape = 0;
+        if (n >= room || (shift_keys() & 3) == 3)
+            aes_tape = 0;                   /* full, or both Shift keys say that it is enough */
         return;
     }
     for (; tape.n > 0; tape.n--, tape.r++) {
@@ -775,6 +775,8 @@ static void tape_free(void)
  * appl_trecord: write down what the user does until there are `room` things.  The other
  * programs go on and get all of it as always; this one waits.  Keys and clicks are
  * written down as they happen, and where the mouse is 50 times a second while it moves.
+ * Both Shift keys together end it before the room is full: that is not in GEM, where
+ * the only way to end is to fill the room.
  */
 static short appl_trecord(struct record *r, short room)
 {

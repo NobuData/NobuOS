@@ -2,8 +2,9 @@
 /* Copyright 2026 The NobuOS Authors */
 /*
  * Does again what the user did: a desk accessory for appl_trecord and appl_tplay.  It
- * writes down the next 600 things the mouse and the keys do, in any program, and then
- * plays them, as fast as they were or twice as fast.
+ * writes down what the mouse and the keys do, in any program, until both Shift keys are
+ * pressed or there are 2000 things, and then plays them, as fast as they were or twice as fast.  What it wrote down it keeps in the
+ * file AGAIN.REC, six bytes a thing, and plays that again whenever it is asked to.
  *
  *   make build/again.acc                for any TOS; goes into the root folder of the boot disk
  */
@@ -11,7 +12,7 @@
 #include "page.h"
 #include "aes.h"
 
-enum { THINGS = 600 };
+enum { THINGS = 2000 };
 
 /* What the AES writes down: 0 time, 1 buttons, 2 mouse, 3 key */
 static struct { unsigned short what; unsigned long value; } things[THINGS];
@@ -23,12 +24,37 @@ static short alert(const char *text)
     return aes(52);
 }
 
-/* Write down, ask, play. */
+static const char file[] = "AGAIN.REC";
+
+static void play(short n, short speed)
+{
+    aes_in[0] = n;
+    aes_in[1] = speed;
+    aes_from[0] = things;
+    aes(14);                                /* appl_tplay */
+}
+
+/* Write down, keep, ask, play; or play what was kept. */
 static void again(void)
 {
-    short n, how;
+    short n, how, handle;
 
-    if (alert("[1][What you do next with the mouse|and the keys is written down,|for a few seconds of moving.][ Begin | Cancel ]") != 1)
+    how = alert("[1][What you do next is|written down.  Press both|Shift keys to end.][ Begin | Play file | Cancel ]");
+    if (how == 2) {
+        long size = -1;
+
+        handle = Fopen(file, 0);
+        if (handle >= 0) {
+            size = Fread(handle, (long)sizeof things, things);
+            Fclose(handle);
+        }
+        if (size < 6)
+            alert("[1][There is no AGAIN.REC here.][ OK ]");
+        else
+            play((unsigned short)size / 6, 100);
+        return;
+    }
+    if (how != 1)
         return;
     aes_in[0] = THINGS;
     aes_from[0] = things;
@@ -38,12 +64,13 @@ static void again(void)
         return;
     }
     how = alert("[2][That is written down.|Do it again?][ Again | Faster | No ]");
-    if (how == 3)
-        return;
-    aes_in[0] = n;
-    aes_in[1] = how == 2 ? 200 : 100;
-    aes_from[0] = things;
-    aes(14);                                /* appl_tplay */
+    if (how != 3)
+        play(n, how == 2 ? 200 : 100);
+    handle = Fcreate(file, 0);              /* and keep it */
+    if (handle >= 0) {
+        Fwrite(handle, (long)n * 6, things);
+        Fclose(handle);
+    }
 }
 
 /* As an accessory it waits in the menu; as a program it does it once. */
