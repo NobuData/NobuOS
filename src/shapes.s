@@ -25,6 +25,7 @@
         .include "src/vdi.inc"
         .text
         .globl  shapes_fillarea,shapes_round,shapes_pixel,sines
+        .globl  shapes_wide,shapes_markers,shapes_across
 
         .equ    MOST,       512         | corners; they have the 8 KB below _membot
         .equ    ROOM,       0x2000
@@ -817,6 +818,445 @@ sine:   moveq   #0,d2
 
 | const short sines[901]: the sine of every tenth of a degree up to 90
 sines:  .include "build/sines.inc"
+
+| ------------------------------------------------------------- wide lines ---
+
+| A wide line is a filled area for each of its parts, as wide as the line says where
+| it is upright and as thick as that looks elsewhere, with a circle where two parts
+| meet.  An end is cut off, round, or an arrow: a triangle 4 widths and 4 pixels long
+| and a width and 2 pixels to each side.  Lines of one pixel have arrows as well.
+| Wide lines are solid.  Where parts lie on each other, XOR turns the pixels twice.
+|
+| The way a part goes is worked out from numbers below 128, which is exact enough for
+| half a degree; a pixel counts as 10 by 11, 5 by 11 or 1 by 1, which is its shape.
+        .equ    L_CTL,      -4
+        .equ    L_PTS,      -8
+        .equ    L_N,        -10         | points
+        .equ    L_I,        -12         | this part
+        .equ    L_HALF,     -14         | pixels to each side
+        .equ    L_LEN,      -16         | an arrow: how long, and how far to each side
+        .equ    L_BASE,     -18
+        .equ    L_KEEP,     -24         | the fill attributes of the program: 3 words
+        .equ    L_P,        -32         | this part: from, to
+        .equ    L_UX,       -34         | the way it goes
+        .equ    L_UY,       -36
+        .equ    L_L,        -38         | how long that is
+        .equ    L_LY,       -40
+        .equ    L_AX,       -42         | a pixel is this wide and high
+        .equ    L_AY,       -44
+        .equ    L_QUAD,     -60         | corners for the filled area
+        .equ    L_SIZE,     60
+
+| v_pline when the line is wide or has ends: a1 = workstation, a2 = contrl, a4 = ptsin
+shapes_wide:
+        move.l  a1,a5
+        move.w  2(a2),d0
+        cmpi.w  #2,d0
+        blt     9f
+        link    a6,#-L_SIZE
+        move.l  a2,L_CTL(a6)
+        move.l  a4,L_PTS(a6)
+        move.w  d0,L_N(a6)
+        moveq   #0,d1
+        move.b  sshiftmd.w,d1
+        lsl.w   #2,d1
+        lea     squares(pc),a0
+        move.l  (a0,d1.w),L_AY(a6)      | both
+        move.w  W_LWIDTH(a5),d0
+        move.w  d0,d1
+        lsr.w   #1,d1
+        move.w  d1,L_HALF(a6)
+        addq.w  #2,d0
+        move.w  d0,L_BASE(a6)
+        move.w  W_LWIDTH(a5),d0
+        lsl.w   #2,d0
+        addq.w  #4,d0
+        move.w  d0,L_LEN(a6)
+        move.w  W_INTERIOR(a5),L_KEEP(a6)       | all of it is solid, in the color of the line
+        move.w  W_FCOLOR(a5),L_KEEP+2(a6)
+        move.w  W_EDGE(a5),L_KEEP+4(a6)
+        move.w  #1,W_INTERIOR(a5)
+        move.w  W_LCOLOR(a5),W_FCOLOR(a5)
+        move.w  #1,W_EDGE(a5)
+        tst.w   L_HALF(a6)
+        bne     1f
+        move.l  a5,a1                   | one pixel wide: the line, then its ends
+        jsr     vdi_thin
+        bra     7f
+
+1:      clr.w   L_I(a6)
+2:      move.w  L_I(a6),d0
+        lsl.w   #2,d0
+        move.l  L_PTS(a6),a0
+        adda.w  d0,a0
+        move.l  (a0)+,L_P(a6)
+        move.l  (a0),L_P+4(a6)
+        tst.w   L_I(a6)
+        beq     3f
+        move.w  L_P(a6),d0              | where two parts meet
+        move.w  L_P+2(a6),d1
+        bsr     dot
+3:      bsr     direction
+        beq     6f
+        tst.w   L_I(a6)
+        bne     4f
+        cmpi.w  #1,W_LENDS(a5)
+        bne     4f
+        move.w  L_UX(a6),d0             | an arrow at the beginning takes its length from the line
+        move.w  L_UY(a6),d1
+        move.w  L_LEN(a6),d2
+        bsr     vec
+        add.w   d0,L_P(a6)
+        add.w   d1,L_P+2(a6)
+4:      move.w  L_I(a6),d0
+        addq.w  #2,d0
+        cmp.w   L_N(a6),d0
+        bne     5f
+        cmpi.w  #1,W_LENDS+2(a5)
+        bne     5f
+        move.w  L_UX(a6),d0             | and one at the end
+        move.w  L_UY(a6),d1
+        move.w  L_LEN(a6),d2
+        bsr     vec
+        sub.w   d0,L_P+4(a6)
+        sub.w   d1,L_P+6(a6)
+5:      move.w  L_UX(a6),d0             | is anything left between the arrows?
+        move.w  L_P+4(a6),d2
+        sub.w   L_P(a6),d2
+        move.w  L_UY(a6),d1
+        move.w  d0,d3
+        bpl     51f
+        neg.w   d3
+51:     move.w  d1,d4
+        bpl     52f
+        neg.w   d4
+52:     cmp.w   d4,d3
+        bge     53f
+        move.w  d1,d0                   | it goes more up or down than across
+        move.w  L_P+6(a6),d2
+        sub.w   L_P+2(a6),d2
+53:     tst.w   d2
+        beq     6f
+        eor.w   d0,d2
+        bmi     6f
+        bsr     quad
+6:      addq.w  #1,L_I(a6)
+        move.w  L_I(a6),d0
+        addq.w  #1,d0
+        cmp.w   L_N(a6),d0
+        blt     2b
+
+7:      move.l  L_PTS(a6),a0            | the first end: the line comes from the second point
+        move.l  4(a0),L_P(a6)
+        move.l  (a0),L_P+4(a6)
+        move.w  W_LENDS(a5),d0
+        bsr     end
+        move.w  L_N(a6),d0              | the last
+        subq.w  #2,d0
+        lsl.w   #2,d0
+        move.l  L_PTS(a6),a0
+        adda.w  d0,a0
+        move.l  (a0)+,L_P(a6)
+        move.l  (a0),L_P+4(a6)
+        move.w  W_LENDS+2(a5),d0
+        bsr     end
+        move.w  L_KEEP(a6),W_INTERIOR(a5)
+        move.w  L_KEEP+2(a6),W_FCOLOR(a5)
+        move.w  L_KEEP+4(a6),W_EDGE(a5)
+        unlk    a6
+9:      rts
+squares:
+        .word   11,10, 11,5, 1,1        | how high and wide a pixel is, roughly
+
+| An end of kind d0 at the second point of L_P; the line comes from the first.
+end:    subq.w  #1,d0
+        beq     arrow
+        subq.w  #1,d0
+        bne     9f
+        tst.w   L_HALF(a6)
+        beq     9f
+        move.w  L_P+4(a6),d0
+        move.w  L_P+6(a6),d1
+| A circle as wide as the line, at d0 d1
+dot:    clr.w   -(sp)
+        move.w  L_HALF(a6),-(sp)
+        clr.l   -(sp)
+        move.w  d1,-(sp)
+        move.w  d0,-(sp)
+        move.l  sp,a4
+        bsr     circle
+        lea     12(sp),sp
+9:      rts
+
+| The way from the first point of L_P to the second, and its length.  Z: there is none.
+direction:
+        move.w  L_P+4(a6),d0
+        sub.w   L_P(a6),d0
+        move.w  L_P+6(a6),d1
+        sub.w   L_P+2(a6),d1
+1:      move.w  d0,d2
+        bpl     2f
+        neg.w   d2
+2:      cmpi.w  #128,d2
+        bhs     4f
+        move.w  d1,d2
+        bpl     3f
+        neg.w   d2
+3:      cmpi.w  #128,d2
+        blo     5f
+4:      asr.w   #1,d0
+        asr.w   #1,d1
+        bra     1b
+5:      muls    L_AX(a6),d0
+        muls    L_AY(a6),d1
+        move.w  d0,L_UX(a6)
+        move.w  d1,L_UY(a6)
+        muls    d0,d0
+        muls    d1,d1
+        add.l   d1,d0
+        beq     9f
+        moveq   #0,d1                   | the root, bit by bit
+        move.l  #0x40000000,d2
+6:      cmp.l   d0,d2
+        bls     7f
+        lsr.l   #2,d2
+        bra     6b
+7:      move.l  d1,d3
+        add.l   d2,d3
+        lsr.l   #1,d1
+        cmp.l   d3,d0
+        blo     8f
+        sub.l   d3,d0
+        add.l   d2,d1
+8:      lsr.l   #2,d2
+        bne     7b
+        move.w  d1,L_L(a6)
+        mulu    L_AY(a6),d1
+        move.w  d1,L_LY(a6)
+        moveq   #1,d0
+9:      rts
+
+| d2 pixels, counted across, the way d0 d1 -> d0 d1 = how far that is across and down
+| changes d3-d5
+vec:    move.w  d1,d3
+        muls    d2,d0
+        move.w  L_L(a6),d1
+        bsr     nearest
+        move.w  d0,d4
+        move.w  d3,d0
+        muls    L_AX(a6),d0
+        muls    d2,d0
+        move.w  L_LY(a6),d1
+        bsr     nearest
+        move.w  d0,d1
+        move.w  d4,d0
+        rts
+| d0.l / d1.w, to the nearest; d1 is more than 0
+nearest:
+        moveq   #0,d5
+        move.w  d1,d5
+        lsr.w   #1,d5
+        tst.l   d0
+        bmi     1f
+        add.l   d5,d0
+        divu    d1,d0
+        rts
+1:      neg.l   d0
+        add.l   d5,d0
+        divu    d1,d0
+        neg.w   d0
+        rts
+
+| The part in L_P as a filled area
+quad:   bsr     direction
+        beq     9f
+        move.w  L_UY(a6),d0
+        neg.w   d0
+        move.w  L_UX(a6),d1
+        move.w  L_HALF(a6),d2
+        bsr     vec                     | to one side
+        lea     L_QUAD(a6),a0
+        move.w  L_P(a6),d2
+        add.w   d0,d2
+        move.w  d2,(a0)+
+        move.w  L_P+2(a6),d2
+        add.w   d1,d2
+        move.w  d2,(a0)+
+        move.w  L_P+4(a6),d2
+        add.w   d0,d2
+        move.w  d2,(a0)+
+        move.w  L_P+6(a6),d2
+        add.w   d1,d2
+        move.w  d2,(a0)+
+        move.w  L_P+4(a6),d2
+        sub.w   d0,d2
+        move.w  d2,(a0)+
+        move.w  L_P+6(a6),d2
+        sub.w   d1,d2
+        move.w  d2,(a0)+
+        move.w  L_P(a6),d2
+        sub.w   d0,d2
+        move.w  d2,(a0)+
+        move.w  L_P+2(a6),d2
+        sub.w   d1,d2
+        move.w  d2,(a0)+
+        moveq   #4,d0
+| d0 corners in L_QUAD
+polygon:
+        move.w  d0,-(sp)
+        clr.w   -(sp)
+        move.l  sp,a2
+        lea     L_QUAD(a6),a4
+        move.l  a5,a1
+        bsr     shapes_fillarea
+        addq.l  #4,sp
+9:      rts
+
+| An arrow with its point at the second point of L_P
+arrow:  bsr     direction
+        beq     9b
+        move.w  L_UX(a6),d0
+        move.w  L_UY(a6),d1
+        move.w  L_LEN(a6),d2
+        bsr     vec
+        move.w  L_P+4(a6),d6
+        sub.w   d0,d6                   | d6 d7 = the middle of its other side
+        move.w  L_P+6(a6),d7
+        sub.w   d1,d7
+        move.w  L_UY(a6),d0
+        neg.w   d0
+        move.w  L_UX(a6),d1
+        move.w  L_BASE(a6),d2
+        bsr     vec
+        lea     L_QUAD(a6),a0
+        move.l  L_P+4(a6),(a0)+
+        move.w  d6,d2
+        add.w   d0,d2
+        move.w  d2,(a0)+
+        move.w  d7,d2
+        add.w   d1,d2
+        move.w  d2,(a0)+
+        sub.w   d0,d6
+        move.w  d6,(a0)+
+        sub.w   d1,d7
+        move.w  d7,(a0)+
+        moveq   #3,d0
+        bra     polygon
+
+| ---------------------------------------------------------------- markers ---
+
+| A marker is a few lines around its point: as many rows up and down as vsm_height
+| says, and as many columns as look the same.  In XOR the square and the diamond
+| have each corner once; where the lines of the others cross, they turn it twice.
+        .equ    M_HX,       -2
+        .equ    M_HY,       -4
+
+| void v_pmarker(short handle, short count, short points[])
+| a1 = workstation, a2 = contrl, a4 = ptsin
+shapes_markers:
+        move.l  a1,a5
+        move.w  2(a2),d7
+        beq     9f
+        link    a6,#-4
+        move.w  W_MSIZE(a5),d0
+        move.w  d0,M_HY(a6)
+        bsr     shapes_across
+        move.w  d0,M_HX(a6)
+        move.l  W_X2(a5),-(sp)          | what `line` wants to know
+        move.l  W_X1(a5),-(sp)
+        clr.w   -(sp)
+        move.w  #-1,-(sp)
+        move.w  W_MODE(a5),-(sp)
+        move.w  W_MCOLOR(a5),-(sp)
+        subq.l  #8,sp
+        move.w  W_MTYPE(a5),d0
+        subq.w  #1,d0
+        add.w   d0,d0
+        lea     marks(pc),a3
+        adda.w  (a3,d0.w),a3
+        move.b  (a3)+,d6                | 1: its lines go round
+        cmpi.w  #3,W_MODE(a5)
+        beq     1f
+        moveq   #0,d6
+1:      ext.w   d6
+        subq.w  #1,d7
+2:      move.l  a3,a2
+3:      move.b  (a2)+,d0
+        cmpi.b  #99,d0
+        beq     4f
+        bsr     across
+        add.w   (a4),d0
+        move.w  d0,(sp)
+        move.b  (a2)+,d0
+        bsr     down
+        add.w   2(a4),d0
+        move.w  d0,2(sp)
+        move.b  (a2)+,d0
+        bsr     across
+        add.w   (a4),d0
+        move.w  d0,4(sp)
+        move.b  (a2)+,d0
+        bsr     down
+        add.w   2(a4),d0
+        move.w  d0,6(sp)
+        move.w  #-1,12(sp)
+        move.w  d6,14(sp)
+        pea     (sp)
+        jsr     line
+        addq.l  #4,sp
+        bra     3b
+4:      addq.l  #4,a4
+        dbra    d7,2b
+        lea     24(sp),sp
+        unlk    a6
+9:      rts
+
+| d0.b = quarters of the way to the edge -> d0 = pixels     changes d1
+across: move.w  M_HX(a6),d1
+        bra     1f
+down:   move.w  M_HY(a6),d1
+1:      ext.w   d0
+        bmi     2f
+        mulu    d1,d0
+        addq.w  #2,d0
+        lsr.w   #2,d0
+        rts
+2:      neg.w   d0
+        mulu    d1,d0
+        addq.w  #2,d0
+        lsr.w   #2,d0
+        neg.w   d0
+        rts
+
+| d0 = rows -> d0 = the columns that are as long on the monitor       changes d1
+shapes_across:
+        move.l  d2,-(sp)
+        moveq   #0,d1
+        move.b  sshiftmd.w,d1
+        add.w   d1,d1
+        lea     widths(pc),a0
+        moveq   #0,d2
+        move.w  (a0,d1.w),d2            | as wide as a pixel is
+        mulu    #372,d0
+        move.l  d2,d1
+        lsr.w   #1,d1
+        add.l   d1,d0
+        divu    d2,d0
+        move.l  (sp)+,d2
+        rts
+
+| The markers: whether the lines go round, then lines in quarters, from and to
+marks:  .word   m_dot-marks,m_plus-marks,m_star-marks,m_square-marks,m_cross-marks,m_diamond-marks
+m_dot:  .byte   0, 0,0,0,0, 99
+m_plus: .byte   0, -4,0,4,0, 0,-4,0,4, 99
+m_star: .byte   0, -4,0,4,0, 0,-4,0,4, -3,-3,3,3, -3,3,3,-3, 99
+m_square:
+        .byte   1, -4,-4,4,-4, 4,-4,4,4, 4,4,-4,4, -4,4,-4,-4, 99
+m_cross:
+        .byte   0, -4,-4,4,4, -4,4,4,-4, 99
+m_diamond:
+        .byte   1, 0,-4,4,0, 4,0,0,4, 0,4,-4,0, -4,0,0,-4, 99
+        .even
 
 | ------------------------------------------------------------------ pixels ---
 

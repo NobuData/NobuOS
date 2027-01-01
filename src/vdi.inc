@@ -30,4 +30,9 @@
         .equ    W_LCOLOR,   74
         .equ    W_LUSER,    76          | the user's dashes
         .equ    W_LENDS,    78          | 2 words
+        .equ    W_LWIDTH,   82          | odd, 1 to 127
+        .equ    W_MTYPE,    84
+        .equ    W_MSIZE,    86          | rows from the middle of a marker to its edge
+        .equ    W_MPEN,     88
+        .equ    W_MCOLOR,   90
         .equ    W_SHIFT,    7           | 128 bytes each

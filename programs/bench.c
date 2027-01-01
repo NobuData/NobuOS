@@ -128,6 +128,23 @@ static void arc(void)
     contrl[5] = 2;
     vdi(11, 4, 2);
 }
+static void wide_line(void)
+{
+    ptsin[0] = 7;
+    vdi(16, 1, 0);                          /* vsl_width */
+    corners(60, 40, 260, 160);
+    vdi(6, 2, 0);
+    ptsin[0] = 1;
+    vdi(16, 1, 0);
+}
+static void marks(void)
+{
+    for (short i = 0; i < 8; i++) {
+        ptsin[2 * i] = 20 + 38 * i;
+        ptsin[2 * i + 1] = 40 + 16 * i;
+    }
+    vdi(7, 8, 0);
+}
 static void triangle(void)
 {
     corners(60, 20, 260, 100);
@@ -160,6 +177,8 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "triangle 200 x 160    ", triangle },
     { "pie, radius 50, 90 deg", pie },
     { "arc, radius 50, round ", arc },
+    { "line 200 x 120, 7 wide", wide_line },
+    { "8 markers, 11 high    ", marks },
 };
 enum { TESTS = sizeof tests / sizeof *tests };
 

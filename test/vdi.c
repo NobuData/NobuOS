@@ -439,8 +439,39 @@ static int in_round(const struct round *r, short x, short y)
     return dy <= r->b && dx <= r->far[dy];
 }
 
-/* Circles, ellipses and boxes with round corners: every pixel is asked whether it is in the
-   shape, and whether a neighbor is not. */
+/* A round shape as the model sees it; r has the rectangle in its middle.  Every pixel is
+   asked whether it is in the shape, and whether a neighbor is not.  -> 0: the model is wrong */
+static int slow_round(struct round *r, u16 a, u16 b, int outline, u16 inside, const u16 *pattern, u16 mode, u16 color, u16 edge)
+{
+    r->b = b;
+    for (u16 dy = 0, w = a + 1; dy <= b; dy++) {
+        while (w && !reaches(a, b, w, dy))
+            w--;
+        r->far[dy] = w;
+        if ((dy == 0 && w != a) || !reaches(a, b, 0, dy) || reaches(a, b, 0, b + 1))
+            return 0;                       /* as wide and as high as it says */
+    }
+    for (short y = higher(r->yt - (short)b, clip[1]); y <= r->yb + (short)b && y <= clip[3]; y++)
+        for (short x = higher(r->xl - (short)a, clip[0]); x <= r->xr + (short)a && x <= clip[2]; x++) {
+            int rim;
+
+            if (!in_round(r, x, y))
+                continue;
+            rim = !in_round(r, x - 1, y) || !in_round(r, x + 1, y) || !in_round(r, x, y - 1) || !in_round(r, x, y + 1);
+            if (outline) {
+                if (rim)
+                    pixel(x, y, 1, mode, color, 0);
+            } else if (edge && rim) {
+                if (mode != 4)
+                    pixel(x, y, 1, mode, color, 0);
+            } else {
+                pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
+            }
+        }
+    return 1;
+}
+
+/* Circles, ellipses and boxes with round corners */
 static int rounds(u16 cases)
 {
     static const u16 width[] = { 338, 169, 372 };
@@ -492,34 +523,11 @@ static int rounds(u16 cases)
         }
         r.xl = r.xr = x1;                   /* round the middle, or in the corners of the box */
         r.yt = r.yb = y1;
-        r.b = b;
         if (kind > 1) {
             r.xl = x1 + a; r.xr = x2 - a; r.yt = y1 + b; r.yb = y2 - b;
         }
-        for (u16 dy = 0, w = a + 1; dy <= b; dy++) {
-            while (w && !reaches(a, b, w, dy))
-                w--;
-            r.far[dy] = w;
-            if ((dy == 0 && w != a) || !reaches(a, b, 0, dy) || reaches(a, b, 0, b + 1))
-                return 0;                   /* the model itself: as wide and as high as it says */
-        }
-        for (short y = higher(r.yt - (short)b, clip[1]); y <= r.yb + (short)b && y <= clip[3]; y++)
-            for (short x = higher(r.xl - (short)a, clip[0]); x <= r.xr + (short)a && x <= clip[2]; x++) {
-                int rim;
-
-                if (!in_round(&r, x, y))
-                    continue;
-                rim = !in_round(&r, x - 1, y) || !in_round(&r, x + 1, y) || !in_round(&r, x, y - 1) || !in_round(&r, x, y + 1);
-                if (kind == 2) {
-                    if (rim)
-                        pixel(x, y, 1, mode, color, 0);
-                } else if (edge && rim) {
-                    if (mode != 4)
-                        pixel(x, y, 1, mode, color, 0);
-                } else {
-                    pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
-                }
-            }
+        if (!slow_round(&r, a, b, kind == 2, inside, pattern, mode, color, edge))
+            return 0;                       /* the model itself */
         if (!same())
             return 0;
 
@@ -647,6 +655,259 @@ static int arcs(u16 cases)
                 at = slow_line(p + 2 * i, type == 7 ? dashes : types[type - 1], at, mode, color,
                                mode == 3 && (i + 2 < count || closed));
         }
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
+/* n / by to the nearest, for by > 0 */
+static short nearest(long n, u16 by)
+{
+    u32 part = (n < 0 ? -n : n) + (by >> 1);
+
+    __asm__("divu.w %1,%0" : "+d"(part) : "d"(by));
+    return n < 0 ? -(short)part : (short)part;
+}
+
+/* The rows a circle of that many columns has, and the columns for rows */
+static u16 rows_for(u16 columns)
+{
+    static const u16 width[] = { 338, 169, 372 };
+
+    return nearest(mulu(columns, width[rez]), 372);
+}
+
+static u16 columns_for(u16 rows)
+{
+    static const u16 width[] = { 338, 169, 372 };
+
+    return nearest(mulu(rows, 372), width[rez]);
+}
+
+/* The way a wide line goes, as the ROM works it out: from numbers below 128, with pixels
+   that are 10 by 11, 5 by 11 or 1 by 1 */
+struct way { short x, y; u16 length, down; };
+
+static int way_of(const short *p, struct way *w)
+{
+    static const short across[] = { 10, 5, 1 }, high[] = { 11, 11, 1 };
+    short dx = p[2] - p[0], dy = p[3] - p[1];
+    u32 square;
+    u16 root = 0;
+
+    while (dx >= 128 || dx <= -128 || dy >= 128 || dy <= -128) {
+        dx >>= 1;
+        dy >>= 1;
+    }
+    w->x = dx * across[rez];
+    w->y = dy * high[rez];
+    square = muls(w->x, w->x) + muls(w->y, w->y);
+    if (!square)
+        return 0;
+    while (mulu(root + 1, root + 1) <= square)
+        root++;
+    w->length = root;
+    w->down = mulu(root, high[rez]);
+    return 1;
+}
+
+/* `far` pixels, counted across, the way vx vy */
+static void go(const struct way *w, short vx, short vy, short far, short *x, short *y)
+{
+    static const short across[] = { 10, 5, 1 };
+
+    *x = nearest(muls(vx, far), w->length);
+    *y = nearest(muls(vy * across[rez], far), w->down);
+}
+
+static void slow_dot(short x, short y, u16 half, u16 mode, u16 color)
+{
+    struct round r;
+
+    r.xl = r.xr = x;
+    r.yt = r.yb = y;
+    slow_round(&r, half, rows_for(half), 0, 1, 0, mode, color, 1);
+}
+
+static void slow_arrow(const short *from_to, u16 width, u16 mode, u16 color)
+{
+    struct way w;
+    short p[6], ax, ay, bx, by;
+
+    if (!way_of(from_to, &w))
+        return;
+    go(&w, w.x, w.y, 4 * width + 4, &ax, &ay);
+    go(&w, -w.y, w.x, width + 2, &bx, &by);
+    p[0] = from_to[2];
+    p[1] = from_to[3];
+    p[2] = from_to[2] - ax + bx;
+    p[3] = from_to[3] - ay + by;
+    p[4] = from_to[2] - ax - bx;
+    p[5] = from_to[3] - ay - by;
+    slow_area(p, 3, 1, 0, mode, color, 1);
+}
+
+/* v_pline with vsl_width and vsl_ends: filled areas, circles where parts meet, and ends */
+static int wides(u16 cases)
+{
+    static const u16 types[] = { 0xFFFF, 0xFFF0, 0xC0C0, 0xFF18, 0xFF00, 0xF191 };
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 count = 2 + below(3), type = 1 + below(7), color = below(20), mode = 1 + below(4), dashes = rnd(), at = 0;
+        u16 asked = n % 5 == 0 ? 1 : n % 5 == 1 ? 1 + below(130) : 2 + below(20), width, half, first = below(4), last = below(4);
+        short p[8];
+        int closed;
+
+        random_clip();
+        width = asked < 1 ? 1 : asked > 127 ? 127 : ((asked - 1) & ~1) + 1;
+        half = width >> 1;
+        ptsin[0] = asked;
+        ptsin[1] = 0;
+        vdi(16, 1, 0);
+        if (ptsout[0] != (short)width)
+            return 0;
+        intin[0] = first;
+        intin[1] = last;
+        vdi(108, 0, 2);
+        vdi(35, 0, 0);
+        first = first > 2 ? 0 : first;
+        last = last > 2 ? 0 : last;
+        if (ptsout[0] != (short)width || intout[3] != (short)first || intout[4] != (short)last)
+            return 0;
+        vdi1(113, dashes);
+        vdi1(15, type);
+        vdi1(17, color);
+        vdi1(32, mode);
+        for (u16 i = 0; i < count; i++) {
+            p[2 * i] = around(screen_w[rez]);
+            p[2 * i + 1] = around(screen_h[rez]);
+        }
+        switch (n % 9) {                    /* the special ones */
+        case 1: p[3] = p[1]; break;
+        case 2: p[2] = p[0]; break;
+        case 3: p[2] = p[0]; p[3] = p[1]; break;                    /* no way to go */
+        case 4: p[2] = p[0] + (short)below(12) - 6; p[3] = p[1] + (short)below(12) - 6; break;     /* shorter than an arrow */
+        case 5: p[2 * count - 2] = p[2 * count - 4]; p[2 * count - 1] = p[2 * count - 3]; break;
+        case 6: p[2] = p[0] + 300; p[3] = p[1] + 7; break;
+        }
+        for (u16 i = 0; i < 2 * count; i++)
+            ptsin[i] = p[i];
+        start_from_noise();
+        vdi(6, count, 0);
+        color = color_of(color);
+
+        if (width == 1) {
+            closed = count > 2 && p[2 * count - 2] == p[0] && p[2 * count - 1] == p[1];
+            for (u16 i = 0; i + 1 < count; i++)
+                at = slow_line(p + 2 * i, type == 7 ? dashes : types[type - 1], at, mode, color,
+                               mode == 3 && (i + 2 < count || closed));
+        } else {
+            for (u16 i = 0; i + 1 < count; i++) {
+                short part[4] = { p[2 * i], p[2 * i + 1], p[2 * i + 2], p[2 * i + 3] }, q[8], x, y, left;
+                struct way w;
+
+                if (i)
+                    slow_dot(part[0], part[1], half, mode, color);
+                if (!way_of(part, &w))
+                    continue;
+                if (i == 0 && first == 1) {
+                    go(&w, w.x, w.y, 4 * width + 4, &x, &y);
+                    part[0] += x;
+                    part[1] += y;
+                }
+                if (i + 2 == count && last == 1) {
+                    go(&w, w.x, w.y, 4 * width + 4, &x, &y);
+                    part[2] -= x;
+                    part[3] -= y;
+                }
+                if ((w.x < 0 ? -w.x : w.x) >= (w.y < 0 ? -w.y : w.y))
+                    left = part[2] - part[0], x = w.x;
+                else
+                    left = part[3] - part[1], x = w.y;
+                if (!left || (left ^ x) < 0 || !way_of(part, &w))
+                    continue;               /* the arrows have taken all of it */
+                go(&w, -w.y, w.x, half, &x, &y);
+                q[0] = part[0] + x; q[1] = part[1] + y;
+                q[2] = part[2] + x; q[3] = part[3] + y;
+                q[4] = part[2] - x; q[5] = part[3] - y;
+                q[6] = part[0] - x; q[7] = part[1] - y;
+                slow_area(q, 4, 1, 0, mode, color, 1);
+            }
+        }
+        for (u16 end = 0; end < 2; end++) {
+            u16 kind = end ? last : first, i = end ? count - 2 : 0;
+            short to[4] = { p[2 * i], p[2 * i + 1], p[2 * i + 2], p[2 * i + 3] };
+
+            if (!end) {
+                to[0] = p[2]; to[1] = p[3]; to[2] = p[0]; to[3] = p[1];
+            }
+            if (kind == 1)
+                slow_arrow(to, width, mode, color);
+            else if (kind == 2 && half)
+                slow_dot(to[2], to[3], half, mode, color);
+        }
+        if (!same())
+            return 0;
+    }
+    ptsin[0] = 1;                           /* as it was */
+    vdi(16, 1, 0);
+    intin[0] = intin[1] = 0;
+    vdi(108, 0, 2);
+    return 1;
+}
+
+/* v_pmarker and what sets it up */
+static int markers(u16 cases)
+{
+    static const signed char shapes[6][18] = {
+        { 0, 0, 0, 0, 0, 99 },
+        { 0, -4, 0, 4, 0, 0, -4, 0, 4, 99 },
+        { 0, -4, 0, 4, 0, 0, -4, 0, 4, -3, -3, 3, 3, -3, 3, 3, -3, 99 },
+        { 1, -4, -4, 4, -4, 4, -4, 4, 4, 4, 4, -4, 4, -4, 4, -4, -4, 99 },
+        { 0, -4, -4, 4, 4, -4, 4, 4, -4, 99 },
+        { 1, 0, -4, 4, 0, 4, 0, 0, 4, 0, 4, -4, 0, -4, 0, 0, -4, 99 },
+    };
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 count = 1 + below(4), type = n % 8 == 7 ? 7 + below(3) : 1 + n % 6, color = below(20), mode = 1 + below(4);
+        short asked = n % 5 == 0 ? 11 : (short)below(70) - 4, rows, columns, p[8];
+
+        random_clip();
+        if (vdi1(18, type) != (short)(type > 6 ? 3 : type))
+            return 0;
+        type = type > 6 ? 3 : type;
+        rows = ((asked < 1 ? 1 : asked > 199 ? 199 : asked) - 1) >> 1;
+        columns = columns_for(rows);
+        ptsin[0] = 0;
+        ptsin[1] = asked;
+        vdi(19, 1, 0);
+        if (ptsout[0] != 2 * columns + 1 || ptsout[1] != 2 * rows + 1)
+            return 0;
+        vdi1(20, color);
+        vdi1(32, mode);
+        vdi(36, 0, 0);
+        if (intout[0] != (short)type || intout[1] != (short)(color < (16 >> (rez * 2 + (rez == 2 ? -1 : 0))) ? color : 1) || intout[2] != (short)mode ||
+            ptsout[0] != 2 * columns + 1 || ptsout[1] != 2 * rows + 1)
+            return 0;
+        for (u16 i = 0; i < 2 * count; i += 2) {
+            p[i] = ptsin[i] = around(screen_w[rez]);
+            p[i + 1] = ptsin[i + 1] = around(screen_h[rez]);
+        }
+        start_from_noise();
+        vdi(7, count, 0);
+        color = color_of(color);
+        for (u16 i = 0; i < count; i++)
+            for (const signed char *s = shapes[type - 1] + 1; *s != 99; s += 4) {
+                short side[4];
+
+                for (u16 k = 0; k < 4; k++) {
+                    short far = s[k] < 0 ? -s[k] : s[k], pixels = (mulu(far, k & 1 ? rows : columns) + 2) >> 2;
+
+                    side[k] = p[2 * i + (k & 1)] + (s[k] < 0 ? -pixels : pixels);
+                }
+                slow_line(side, 0xFFFF, 0, mode, color, mode == 3 && shapes[type - 1][0]);
+            }
         if (!same())
             return 0;
     }
@@ -877,7 +1138,7 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[11];
+static u16 passed[13];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
@@ -888,6 +1149,8 @@ static void draw_all(short handle)
     passed[8] += areas(70);
     passed[9] += rounds(60);
     passed[10] += arcs(60);
+    passed[11] += wides(70);
+    passed[12] += markers(50);
     passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
@@ -925,6 +1188,8 @@ void test_vdi(void)
     check("v_fillarea", passed[8] == 3);
     check("v_circle v_ellipse v_rbox v_rfbox v_get_pixel", passed[9] == 3);
     check("v_arc v_pieslice v_ellarc v_ellpie", passed[10] == 3);
+    check("vsl_width vsl_ends, wide lines", passed[11] == 3);
+    check("v_pmarker vsm_type _height _color vqm_attributes", passed[12] == 3);
     check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);
@@ -980,10 +1245,14 @@ void test_vdi(void)
     vdi1(17, 1);
     ptsin[0] = 7;
     vdi(16, 1, 0);
-    ok = ptsout[0] == 1 && contrl[2] == 1;
+    ok = ptsout[0] == 7 && contrl[2] == 1;
     vdi(35, 0, 0);
-    ok &= intout[0] == 4 && intout[1] == 1 && intout[2] == 3 && intout[3] == 1 && intout[4] == 2 && ptsout[0] == 1;
+    ok &= intout[0] == 4 && intout[1] == 1 && intout[2] == 3 && intout[3] == 1 && intout[4] == 2 && ptsout[0] == 7;
     check("line attributes", ok && contrl[2] == 1 && contrl[4] == 5 && vdi1(15, 8) == 1);
+    ptsin[0] = 1;                           /* thin and plain again */
+    vdi(16, 1, 0);
+    intin[0] = intin[1] = 0;
+    vdi(108, 0, 2);
     ok = vdi1(32, 9) == 1 && vdi1(23, 7) == 0 && vdi1(25, 77) == 1 && vdi1(22, -3) == 1 && vdi1(104, 5) == 1;
     vdi1(23, 3);
     check("values out of range", ok && vdi1(24, 13) == 1 && vdi1(24, 12) == 12);
@@ -1029,8 +1298,8 @@ void test_vdi(void)
     contrl[6] = first;
     unimplemented[0] = 0;
     vdi(200, 0, 0);
-    vdi(7, 0, 0);
-    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 7);
+    vdi(103, 0, 0);
+    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 103);
     contrl[6] = first;
     vdi(101, 0, 0);
 }
