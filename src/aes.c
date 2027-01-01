@@ -249,6 +249,8 @@ void aes_leave(void)
 
 /* const char *aes_named(...): the names that a program has in the first menu: the first one
    behind place `after`, or 0 */
+static void tape_stop(const struct process *p);
+
 const char *aes_named(short number, short after)
 {
     return menu_name(number, after);
@@ -272,6 +274,7 @@ void aes_end(const struct page *page)
         now = 0;
     if (p == clicker)
         clicker = 0;
+    tape_stop(p);
     if (!p->accessory) {
         if (front() && !front()->accessory) {
             to_front();
@@ -672,44 +675,6 @@ static short note(struct record *r, short n, short room, u32 *then, u32 when, u1
     return n;
 }
 
-/*
- * appl_trecord: write down what the user does until there are `room` things.  The other
- * programs go on and get all of it as always; this one waits.  Keys and clicks are
- * written down when they happen, and where the mouse is 50 times a second while it moves.
- */
-static short appl_trecord(struct record *r, short room)
-{
-    u16 keys = 0xFFFF, clicks = buttons_in;
-    short x = mouse_x[0], y = mouse_x[1], n = 0;
-    u32 then = clock_now_200(), moved = then, key;
-
-    keyboard_after(&keys);
-    while (n < room) {
-        aes_yield();
-        while (clicks != buttons_in && n < room) {
-            const volatile struct button_event *e = EVENT_AT(clicks);
-
-            if (e->x != x || e->y != y) {
-                x = e->x;
-                y = e->y;
-                n = note(r, n, room, &then, e->time, 2, (u32)(u16)y << 16 | (u16)x);
-            }
-            n = note(r, n, room, &then, e->time, 1, 0x10000 | e->state);
-            clicks = NEXT(clicks);
-        }
-        while (n < room && (key = keyboard_after(&keys)) != 0)
-            n = note(r, n, room, &then, clock_now_200(), 3,
-                     (u32)shift_keys() << 16 | (u16)(key >> 8 & 0xFF00) | (u8)key);
-        if ((mouse_x[0] != x || mouse_x[1] != y) && clock_now_200() - moved >= 4) {
-            x = mouse_x[0];
-            y = mouse_x[1];
-            moved = clock_now_200();
-            n = note(r, n, room, &then, moved, 2, (u32)(u16)y << 16 | (u16)x);
-        }
-    }
-    return n;
-}
-
 /* Milliseconds as ticks of the 200 Hz clock, at a speed in hundredths */
 static u32 at_speed(u32 ms, u16 speed)
 {
@@ -729,23 +694,64 @@ static u32 at_speed(u32 ms, u16 speed)
 }
 
 /*
- * appl_tplay: do what was written down, as if the user did it, `speed` hundredths as
- * fast.  The Shift keys that were written down with a key are not pressed again: the key
- * is what they made of it.
+ * Writing down and playing happen in the vertical blank, not in the turn of the program
+ * that asked: while a menu is open or a window is dragged no program has a turn, and
+ * that is just when the mouse has to be watched, or moved.
  */
-static short appl_tplay(const struct record *r, short n, u16 speed)
-{
-    if (!speed)
-        speed = 100;
-    for (; n > 0; n--, r++)
-        switch (r->what) {
-        case 0: {
-            u32 until = clock_now_200() + at_speed(r->value, speed);
+u16 aes_tape;                               /* 1: writing down, 2: playing; irq.s looks at it */
+static struct {
+    struct record *r;                       /* the next one */
+    short n, room;                          /* written down, or left to play */
+    const struct process *whose;
+    u32 then;                               /* when the last thing happened, or the next one is due */
+    u32 moved;
+    u16 speed, keys, clicks;
+    short x, y;
+} tape;
 
-            while ((long)(clock_now_200() - until) < 0)
-                aes_yield();
-            break;
+/* void aes_tick(void): every vertical blank while something is written down or played */
+void aes_tick(void)
+{
+    u32 key;
+
+    if (aes_tape == 1) {
+        struct record *r = tape.r;
+        short n = tape.n, room = tape.room;
+
+        while (tape.clicks != buttons_in && n < room) {
+            const volatile struct button_event *e = EVENT_AT(tape.clicks);
+
+            if (e->x != tape.x || e->y != tape.y) {
+                tape.x = e->x;
+                tape.y = e->y;
+                n = note(r, n, room, &tape.then, e->time, 2, (u32)(u16)tape.y << 16 | (u16)tape.x);
+            }
+            n = note(r, n, room, &tape.then, e->time, 1, 0x10000 | e->state);
+            tape.clicks = NEXT(tape.clicks);
         }
+        while (n < room && (key = keyboard_after(&tape.keys)) != 0)
+            n = note(r, n, room, &tape.then, clock_now_200(), 3,
+                     (u32)shift_keys() << 16 | (u16)(key >> 8 & 0xFF00) | (u8)key);
+        if ((mouse_x[0] != tape.x || mouse_x[1] != tape.y) && clock_now_200() - tape.moved >= 4) {
+            tape.x = mouse_x[0];
+            tape.y = mouse_x[1];
+            tape.moved = clock_now_200();
+            n = note(r, n, room, &tape.then, tape.moved, 2, (u32)(u16)tape.y << 16 | (u16)tape.x);
+        }
+        tape.n = n;
+        if (n >= room)
+            aes_tape = 0;
+        return;
+    }
+    for (; tape.n > 0; tape.n--, tape.r++) {
+        const struct record *r = tape.r;
+
+        switch (r->what) {
+        case 0:                             /* from when the last wait was over, so that nothing adds up */
+            if ((long)(clock_now_200() - (tape.then + at_speed(r->value, tape.speed))) < 0)
+                return;
+            tape.then += at_speed(r->value, tape.speed);
+            break;
         case 1:
             mouse_play(mouse_x[0], mouse_x[1], r->value & 3);
             break;
@@ -756,6 +762,66 @@ static short appl_tplay(const struct record *r, short n, u16 speed)
             keyboard_play((r->value & 0xFF00) << 8 | (r->value & 0xFF));
             break;
         }
+    }
+    aes_tape = 0;
+}
+
+/* Its program has ended: the room for the things is gone */
+static void tape_stop(const struct process *p)
+{
+    if (tape.whose == p)
+        aes_tape = 0;
+}
+
+/* One at a time: wait until nothing is written down or played. */
+static void tape_free(void)
+{
+    while (aes_tape)
+        aes_yield();
+    tape.whose = now;
+    tape.then = tape.moved = clock_now_200();
+}
+
+/*
+ * appl_trecord: write down what the user does until there are `room` things.  The other
+ * programs go on and get all of it as always; this one waits.  Keys and clicks are
+ * written down as they happen, and where the mouse is 50 times a second while it moves.
+ */
+static short appl_trecord(struct record *r, short room)
+{
+    if (room <= 0)
+        return 0;
+    tape_free();
+    tape.r = r;
+    tape.n = 0;
+    tape.room = room;
+    tape.keys = 0xFFFF;
+    keyboard_after(&tape.keys);
+    tape.clicks = buttons_in;
+    tape.x = mouse_x[0];
+    tape.y = mouse_x[1];
+    aes_tape = 1;
+    while (aes_tape)
+        aes_yield();
+    return tape.n;
+}
+
+/*
+ * appl_tplay: do what was written down, as if the user did it, `speed` hundredths as
+ * fast.  The Shift keys that were written down with a key are not pressed again: the key
+ * is what they made of it.
+ */
+static short appl_tplay(const struct record *r, short n, u16 speed)
+{
+    if (n <= 0)
+        return 1;
+    tape_free();
+    tape.r = (struct record *)r;
+    tape.n = n;
+    tape.speed = speed ? speed : 100;
+    aes_tape = 2;
+    while (aes_tape)
+        aes_yield();
     return 1;
 }
 

@@ -113,6 +113,10 @@ called waits; all others go on and get everything as always.
 Keys and clicks are written down as they happen, a click with where it was. Where the
 mouse is, is written down at most 50 times a second while it moves.
 
+Both calls do their work in the vertical blank, so they go on while a menu is open or a
+window is dragged, when no program has a turn. One recording or playing runs at a time;
+a second waits for the first.
+
 appl_tplay does those things again as if the user did them, at a speed in hundredths:
 100 as fast as they were, 200 twice as fast, 0 means 100. The mouse goes to the places
 themselves, whatever its speed is set to. The Shift keys of a key are not pressed again;
