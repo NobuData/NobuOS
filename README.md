@@ -180,10 +180,14 @@ program to use; build.sh in the same folder says which version the patch is for.
     make build/panes.prg build/panes.rsc          # windows
     make build/clock.acc build/memory.prg         # an accessory; one for the AUTO folder
 
-    make tos-test                         # build/calltest.prg
+    make suite                            # build/suite/CALLS.TOS and VDI.TOS
 
-builds the same checks as a program. Run it on another TOS to check the tests
-themselves; it writes `RESULT.TXT`.
+builds the test suite: the system call tests and the drawing tests as programs, which
+check the ROM of the machine they are started on. Nothing of them is in the ROM. They are in
+the folder `TESTS` of the hard disk image that the [web page](https://nobudata.github.io/NobuOS/)
+runs and offers as a download, with a [README](test/SUITE.txt) that says what each one does.
+CALLS.TOS checks what every TOS has to do, so it also runs on another TOS, to check the
+tests themselves. Each program saves its list of results beside itself.
 
     make build/bench.prg                  # time the system calls, on any TOS
     make B=build/bench PROGRAM=bench      # the same as a ROM

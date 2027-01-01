@@ -949,8 +949,8 @@ static int markers(u16 cases)
 
 /* Two maps of the screen with a bit for each pixel, above the pictures: what may be filled,
    and what is */
-#define MAY 0x38000UL
-#define IN  0x40000UL
+#define MAY WORK_A
+#define IN  WORK_B
 
 static int bit_of(u32 map, short x, short y)
 {
@@ -1172,8 +1172,8 @@ static short shared(short a, short b, short *left)
 }
 
 /* The picture of a text, a byte for each pixel, 1024 in a row; and one more to outline it */
-#define CELLS 0x38000UL
-#define RINGS 0x40000UL
+#define CELLS WORK_A
+#define RINGS WORK_B
 
 static u8 *cell(u32 map, short u, short v)
 {
@@ -1343,9 +1343,26 @@ static int styled(u16 cases)
 /* As if the controller had sent it: 1 = right button, 2 = left */
 static void packet(u16 buttons, short dx, short dy)
 {
+#ifndef PROGRAM
     keyboard_byte(0xF8 | buttons);
     keyboard_byte(dx & 255);
     keyboard_byte(dy & 255);
+#else
+    /* A program hands it to the vector Kbdvbase gives out, as the interrupt would. */
+    static u8 bytes[4];
+    u32 vector = *(u32 *)(Kbdvbase() + 16);
+
+    bytes[0] = 0xF8 | buttons;
+    bytes[1] = dx;
+    bytes[2] = dy;
+    register u8 *a0 __asm__("a0") = bytes;
+    register u32 a1 __asm__("a1") = vector;
+
+    __asm__ volatile("movem.l d2-d7/a2-a6,-(sp)\n\tmove.w sr,-(sp)\n\tori.w #0x0700,sr\n\t"
+                     "move.l a0,-(sp)\n\tjsr (a1)\n\taddq.l #4,sp\n\t"
+                     "move.w (sp)+,sr\n\tmovem.l (sp)+,d2-d7/a2-a6"
+                     : "+a"(a0), "+a"(a1) : : "d0", "d1", "cc", "memory");
+#endif
 }
 
 static void frames(u16 n)
@@ -1385,8 +1402,13 @@ static int pointer(void)
     vdi(124, 0, 0);
     x = ptsout[0];
     y = ptsout[1];
-    if (x != clip[2] >> 1 || y != clip[3] >> 1 || intout[0])
+#ifndef PROGRAM
+    if (x != clip[2] >> 1 || y != clip[3] >> 1 || intout[0])    /* as the system starts */
         return 0;
+#else
+    vdi1(122, 0);                           /* whatever was before: hidden once */
+    vdi(123, 0, 0);
+#endif
     for (u16 n = 0; n < 60; n++) {
         u16 hides = 1 + (n & 1);
 
@@ -1481,8 +1503,8 @@ static int hooks(void)
 }
 
 /* One plane, or as many as the screen, in memory */
-#define stored ((u16 *)0x38000UL)
-#define before ((u16 *)0x39000UL)       /* as it was */
+#define stored ((u16 *)WORK_A)
+#define before ((u16 *)(WORK_A + 0x1000))       /* as it was */
 
 static int copies(u16 opcode, u16 cases)
 {
@@ -1594,7 +1616,11 @@ void test_vdi(void)
     u8 shift = REG8(0x44C);
     short first, second;
     int ok;
+#ifdef PROGRAM
+    u16 colors[16];
+#endif
 
+#ifndef PROGRAM
     for (rez = 0; rez < 3; rez++) {
         short handle;
 
@@ -1607,21 +1633,33 @@ void test_vdi(void)
         REG32(0x44E) = screen;
         REG8(0x44C) = shift;
     }
-    check("vr_recfl", passed[0] == 3);
-    check("v_bar", passed[1] == 3);
-    check("v_gtext", passed[2] == 3);
-    check("v_pline", passed[6] == 3);
-    check("v_fillarea", passed[8] == 3);
-    check("v_circle v_ellipse v_rbox v_rfbox v_get_pixel", passed[9] == 3);
-    check("v_arc v_pieslice v_ellarc v_ellpie", passed[10] == 3);
-    check("vsl_width vsl_ends, wide lines", passed[11] == 3);
-    check("v_pmarker vsm_type _height _color vqm_attributes", passed[12] == 3);
-    check("v_contourfill", passed[13] == 3);
-    check("text: sizes, effects, directions, v_justified", passed[14] == 3);
-    check("mouse pointer", passed[7] == 3);
-    check("vro_cpyfm", passed[3] == 3);
-    check("vrt_cpyfm", passed[4] == 3);
-    check("v_clrwk", passed[5] == 3);
+#define ALL 3
+#else
+    /* a program draws on the screen, in the resolution it was started in */
+    rez = shift;
+    planes = 4 >> rez;
+    first = open_vdi(100);
+    draw_all(first);
+    vdi(101, 0, 0);
+    for (u16 i = 0; i < 16; i++)
+        colors[i] = (*(volatile u16 *)(0xFFFF8240UL + 2 * i));
+#define ALL 1
+#endif
+    check("vr_recfl", passed[0] == ALL);
+    check("v_bar", passed[1] == ALL);
+    check("v_gtext", passed[2] == ALL);
+    check("v_pline", passed[6] == ALL);
+    check("v_fillarea", passed[8] == ALL);
+    check("v_circle v_ellipse v_rbox v_rfbox v_get_pixel", passed[9] == ALL);
+    check("v_arc v_pieslice v_ellarc v_ellpie", passed[10] == ALL);
+    check("vsl_width vsl_ends, wide lines", passed[11] == ALL);
+    check("v_pmarker vsm_type _height _color vqm_attributes", passed[12] == ALL);
+    check("v_contourfill", passed[13] == ALL);
+    check("text: sizes, effects, directions, v_justified", passed[14] == ALL);
+    check("mouse pointer", passed[7] == ALL);
+    check("vro_cpyfm", passed[3] == ALL);
+    check("vrt_cpyfm", passed[4] == ALL);
+    check("v_clrwk", passed[5] == ALL);
 
     rez = shift;
     planes = 4 >> rez;
@@ -1702,6 +1740,7 @@ void test_vdi(void)
     intin[1] = 0;
     vdi(26, 0, 2);
     check("vs_color vq_color", ok && (rez == 2 || (intout[1] == 1000 && intout[2] == 333)) && contrl[4] == 4);
+#ifndef PROGRAM
     set_palette();
 
     /* the screen workstation: clear, and no cursor blinking on it */
@@ -1717,6 +1756,12 @@ void test_vdi(void)
     intout[0] = 99;
     vdi1(25, 1);
     check("v_clswk", intout[0] == 99);
+#else
+    /* the screen workstation belongs to the desktop the program was started from */
+    for (u16 i = 0; i < 16; i++)
+        (*(volatile u16 *)(0xFFFF8240UL + 2 * i)) = colors[i];
+    (void)screen;
+#endif
 
     /* closed or invented handles must do nothing */
     contrl[6] = second;
@@ -1728,11 +1773,13 @@ void test_vdi(void)
     contrl[6] = -1;
     vdi1(25, 1);
     check("closed handle", ok && intout[0] == 99);
+#ifndef PROGRAM
     contrl[6] = first;
     unimplemented[0] = 0;
     vdi(200, 0, 0);
     vdi(110, 0, 0);
     check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 110);
+#endif
     contrl[6] = first;
     vdi(101, 0, 0);
 }

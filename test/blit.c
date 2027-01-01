@@ -37,7 +37,8 @@ u16 below(u16 n)
     return (u32)rnd() * n >> 16;
 }
 
-static void make_noise(void)
+/* Fill NOISE with random bits: what every picture is drawn over. */
+void make_noise(void)
 {
     u32 *a = (u32 *)NOISE;
 
@@ -70,6 +71,7 @@ int same(void)
     return 1;
 }
 
+#ifndef PROGRAM     /* the rest tests what only the ROM has */
 /* The definition of each writing mode, one pixel in one plane at a time. */
 static void slow_fill(const struct fill *f, u16 planes, u16 line)
 {
@@ -335,3 +337,4 @@ void test_blitter(void)
                            copy_cases(0, SAME_RASTER, cpu_copy, 1, 64));
 #endif
 }
+#endif

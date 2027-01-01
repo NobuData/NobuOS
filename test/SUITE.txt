@@ -1,0 +1,42 @@
+THE NOBUOS TEST SUITE
+
+These programs check the ROM a machine runs.  Nothing of them is in
+the ROM.  Start one with a double click, or by its name from another
+program.  Each ends with its count of checks passed and failed and
+the names of those that failed, and saves the whole list beside
+itself.
+
+CALLS.TOS   The system calls (GEMDOS, BIOS, XBIOS) against what Atari
+            documented, 76 checks.  About ten seconds.
+            The list is saved as CALLS.TXT.
+
+VDI.TOS     Everything the VDI draws: rectangles, lines, polygons,
+            round shapes, arcs, wide lines, markers, filling from a
+            point, text in every size, effect and direction, the
+            mouse pointer and copying.  Each picture is drawn on the
+            screen over noise and compared, pixel for pixel, with a
+            slow model in the program.  28 checks made of several
+            thousand pictures; a quarter of an hour on an 8 MHz
+            machine.  Do not move the mouse while it runs.
+            It tests the resolution it is started in, so run it
+            three times: in low, in medium, and on a monochrome
+            monitor.  The list is saved as VDI.TXT and begins each
+            line with the resolution.
+
+BENCH.TOS   Not a test: it times the calls programs use most and
+            shows the numbers.  Run it under another ROM on the same
+            machine to compare.
+
+On another TOS
+
+CALLS.TOS checks what every TOS has to do, so it can be run on
+Atari's ROMs too; that is how the test itself is checked.
+VDI.TOS goes further than the documents do.  Which pixels a circle
+or a slanted letter is made of was Atari's choice, and NobuOS made
+its own, so VDI.TOS passes on NobuOS only.
+
+More tests (files, the AES, the desktop) are run for every change
+to NobuOS inside a test build of the ROM; see the README in the
+source.  They will follow as programs here.
+
+https://github.com/NobuData/NobuOS

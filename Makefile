@@ -166,16 +166,28 @@ build/tables.inc: tools/mktables.py tools/mouse.txt tools/logo.txt tools/alerts.
 $(B):
 	mkdir -p $@
 
-# The same system call tests as a program for any TOS: writes RESULT.TXT
-tos-test: build/calltest.prg
-build/calltest.prg: test/calls.c test/trap.h test/start.s tools/mkprg.py | $(B)
-	$(CC) $(AFLAGS) -c test/start.s -o build/start.o
-	$(CC) $(filter-out -flto,$(CFLAGS)) -DPROGRAM -c test/calls.c -o build/calls-prg.o
-	python3 tools/mkprg.py $(CROSS) $@ build/start.o build/calls-prg.o
+# The test suite: the tests as programs for any TOS, each saving its log.
+# They go into the TESTS folder of the hard disk image (web/build.sh).
+PCFLAGS := $(filter-out -flto,$(CFLAGS)) -DPROGRAM -Wno-maybe-uninitialized
+suite: build/suite/CALLS.TOS build/suite/VDI.TOS
+build/suite:
+	mkdir -p $@
+build/suite/start.o: test/start.s | build/suite
+	$(CC) $(AFLAGS) -c $< -o $@
+build/suite/tables.o: test/tables.s build/tables.inc | build/suite
+	$(CC) $(AFLAGS) -c $< -o $@
+build/suite/%.o: test/%.c test/log.h test/draw.h test/trap.h programs/vdi.h src/boot.h | build/suite
+	$(CC) $(PCFLAGS) -S $< -o build/suite/$*.s
+	@! grep -nE $(ODD) build/suite/$*.s || { echo "$<: word access at an odd address"; exit 1; }
+	$(CROSS)as -m68000 --register-prefix-optional build/suite/$*.s -o $@
+build/suite/CALLS.TOS: build/suite/start.o build/suite/calls.o tools/mkprg.py
+	python3 tools/mkprg.py $(CROSS) $@ build/suite/start.o build/suite/calls.o
+build/suite/VDI.TOS: $(addprefix build/suite/,start.o vdiprog.o vdi.o blit.o tables.o) tools/mkprg.py
+	python3 tools/mkprg.py $(CROSS) $@ $(filter %.o,$^)
 
 run: $(B)/nobuos.img
 	hatari --machine ste --memsize 4 --tos $< --patch-tos off
 
 clean:
 	rm -rf build
-.PHONY: run clean tos-test
+.PHONY: run clean suite

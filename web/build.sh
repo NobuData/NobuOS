@@ -23,7 +23,7 @@ files=""
 for p in $programs; do files="$files build/$p.prg"; done
 files="$files build/clock.acc build/again.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
 make build/nobuos.img
-make $files build/memory.prg
+make $files build/memory.prg suite
 for p in $texts; do
     make "build/$p.prg"
     cp "build/$p.prg" "build/web/$p.tos"
@@ -37,6 +37,11 @@ mkdir -p "$work/hard/AUTO"
 cp build/memory.prg "$work/hard/AUTO/MEMORY.PRG"
 for f in $files; do cp "$f" "$work/hard/$(basename "$f" | tr a-z A-Z)"; done
 sed 's/$/\r/' LICENSE > "$work/hard/LICENSE.TXT"
+# The test suite: programs that check a ROM, and the benchmark
+mkdir -p "$work/hard/TESTS"
+cp build/suite/*.TOS "$work/hard/TESTS/"
+cp build/web/bench.tos "$work/hard/TESTS/BENCH.TOS"
+sed 's/$/\r/' test/SUITE.txt > "$work/hard/TESTS/README.TXT"
 truncate -s 17M "$work/hard.img"
 # type 6, from sector 2048 on, 32768 sectors
 printf '\000\000\000\000\006\000\000\000\000\010\000\000\000\200\000\000' | dd of="$work/hard.img" bs=1 seek=446 conv=notrunc status=none

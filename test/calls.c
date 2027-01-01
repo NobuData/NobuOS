@@ -4,8 +4,8 @@
  * NobuOS tests - system calls, checked from user mode against the published
  * documentation.
  *
- * Built into the ROM with TESTS=1, and as CALLTEST.PRG (make tos-test) so the
- * same checks can be run on another TOS to test the tests.
+ * Built into the ROM with TESTS=1, and as CALLS.TOS of the test suite (make
+ * suite), which runs on any TOS: it checks a ROM, and another TOS checks it.
  */
 #include "trap.h"
 
@@ -16,40 +16,11 @@
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned long u32;
+
+const char result_name[] = "CALLS.TXT";     /* test/start.s saves the log there */
 #endif
 
-/* The log: "ok   name" or "FAIL name" lines, read by tools/runtests.py. */
-struct log { u32 magic; u16 length; u16 passed; u16 failed; char text[2560]; };
-struct log test_log;
-
-/* Medium resolution gets the same tests, marked in the log. */
-static const char *where;
-
-static void put(const char *s)
-{
-    while (*s)
-        test_log.text[test_log.length++] = *s++;
-}
-
-/* Record one result, and show it.  When the log gets long, only failures are kept. */
-void check(const char *name, int ok)
-{
-    u16 from = test_log.length;
-
-    put(ok ? "ok   " : "FAIL ");
-    if (where)
-        put(where);
-    put(name);
-    put("\r\n");
-    test_log.text[test_log.length] = 0;
-    Cconws(test_log.text + from);
-    if (ok && from > 1536)
-        test_log.length = from;
-    if (ok)
-        test_log.passed++;
-    else
-        test_log.failed++;
-}
+#include "log.h"
 
 /* ------------------------------------------------ supervisor-mode helpers --- */
 
@@ -306,40 +277,6 @@ static void test_cookies(void)
     check("cookie jar", found);
 }
 
-/* End with a clean screen: the totals, and whatever failed. */
-static void report(void)
-{
-    char number[8];
-    const char *line = test_log.text;
-
-    Cconws("\033E");
-    for (u16 i = 0; i < 2; i++) {
-        u16 n = i ? test_log.failed : test_log.passed, at = 7;
-
-        number[at] = 0;
-        do {
-            number[--at] = '0' + n % 10;
-            n /= 10;
-        } while (n);
-        Cconws(number + at);
-        Cconws(i ? " failed\r\n\n" : " passed, ");
-    }
-    while (line < test_log.text + test_log.length) {
-        char *end = (char *)line;
-
-        while (*end != '\n')
-            end++;
-        if (line[0] == 'F') {
-            char keep = end[1];
-
-            end[1] = 0;
-            Cconws(line);
-            end[1] = keep;
-        }
-        line = end + 1;
-    }
-}
-
 static void test_all(void)
 {
     test_gemdos();
@@ -386,6 +323,8 @@ static int switch_to(short rez)
  * Run everything in every resolution the monitor can show: low and medium on
  * a color monitor, high on a mono one.  Called in user mode.
  */
+
+/* All system call tests, in low and medium resolution if the screen can; then the report. */
 void test_main(void)
 {
     test_all();
