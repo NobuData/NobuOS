@@ -105,7 +105,10 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 109, 121 | vro_cpyfm, vrt_cpyfm | screen and memory, all 16 operations; copies to memory are not clipped |
 | 8 | v_gtext | at any pixel position |
 | 22, 39 | vst_color, vst_alignment | |
-| 12, 107, 13, 21, 106 | vst_height, vst_point, vst_rotation, vst_font, vst_effects | one font in one size, upright and plain: they return that |
+| 12, 107 | vst_height, vst_point | three sizes: 6 x 6, 8 x 8 and 8 x 16; see Text |
+| 13, 106 | vst_rotation, vst_effects | right, up, left or down; bold, light, slanted, underlined, outlined |
+| 21 | vst_font | there is one font: it returns 1 |
+| 11 (10) | v_justified | spreads after spaces, or after every letter |
 | 116, 117, 131 | vqt_extent, vqt_width, vqt_fontinfo | |
 | 37, 38 | vqf_attributes, vqt_attributes | |
 | 14, 26 | vs_color, vq_color | 4096 colors; no effect on a mono monitor |
@@ -126,8 +129,6 @@ Hatari, low resolution, including the trap:
 | the same, all hidden | 1,004 |
 
 ### Filled areas and round shapes
-
-v_justified is not there yet.
 
 Both kinds of shape are worked out a row at a time, and every row is drawn like a rectangle:
 clipped first, then filled with the pattern, the color and the writing mode. No pixel is
@@ -217,6 +218,40 @@ by up to half a degree in its thickness and its arrow, not in where it goes.
 
 A wide line costs what its filled areas cost: 32 lines of 200 x 120, 7 wide, in a second,
 against 24 triangles of 200 x 160. Most of that is the outline of each area, as above.
+
+### Text
+
+There is one font in three sizes. vst_point takes the largest that is not larger than
+8, 9 or 10 points; vst_height does the same with the rows from the base line to the
+top, 4, 6 or 13. A workstation starts with the size of its screen: 8 x 8 in color,
+8 x 16 in monochrome. The sizes are not stretched to others.
+
+The effects are defined by what they do to the pixels, in this order:
+
+| Bit | Effect | What it does |
+|---|---|---|
+| 1 | bold | every pixel is also set in the column after it; letters are a column further apart |
+| 2 | light | pixels stay whose column and row, from the first letter, add up to an even number |
+| 4 | slanted | a row moves right by half of the rows below it |
+| 8 | underlined | the last row of the letters is set, from the first letter to after the last |
+| 16 | outlined | what is left is every pixel that was not set and touches one that was; one pixel larger on each side |
+
+Shadowed text (32) is not there. vst_rotation takes the nearest of 0, 900, 1800 and
+2700: text goes right, up, left or down, and the point given stays where the text
+begins, by its alignment. In replace mode the whole box of the text is painted.
+
+v_justified makes the text as long as it is told to, up or down. The pixels that are
+missing are shared out after the spaces if that is asked for and there are any, else
+after every letter if that is asked for; the first places get one more. A letter keeps
+one column at least and a space may get none; if that cannot be, the text is drawn as
+long as it is.
+
+vqt_extent, vqt_width, vqt_fontinfo and vqt_attributes answer for the size, the
+effects and the direction that are set.
+
+Plain text in the size of the screen goes the short way, as before. All other text is
+put together in memory first and then copied: it is at most 1000 pixels long, and what
+is longer loses its last letters.
 
 ### Filling from a point
 

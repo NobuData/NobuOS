@@ -44,6 +44,19 @@ static void letters(short x, short n)
     vdi(8, 1, n);
 }
 
+static void bold20(void)
+{
+    vdi1(106, 1);                           /* vst_effects */
+    letters(80, 20);
+    vdi1(106, 0);
+}
+static void upward20(void)
+{
+    vdi1(13, 900);                          /* vst_rotation */
+    letters(160, 20);
+    vdi1(13, 0);
+}
+
 static void console_line(void)  { Cconws("\033HThe quick brown fox jumps over the dog"); }
 static void console_scroll(void) { Cconws("\033Y8 \n"); }
 static void memory(void)        { Mfree(Malloc(1000L)); }
@@ -215,6 +228,8 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "arc, radius 50, round ", arc },
     { "line 200 x 120, 7 wide", wide_line },
     { "8 markers, 11 high    ", marks },
+    { "text, 20 letters, bold", bold20 },
+    { "text, 20 letters, up  ", upward20 },
     { "pour, circle radius 50", pour_round },
     { "pour, box 120 x 80    ", pour_box },
 };

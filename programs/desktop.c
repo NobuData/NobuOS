@@ -1164,7 +1164,7 @@ static void about(void)
 {
     static char text[120];
     u32 kb = Malloc(-1L);
-    char *to = copy_text(text, "[4][NobuOS, milestone 29|For the Atari STE.|");
+    char *to = copy_text(text, "[4][NobuOS, milestone 30|For the Atari STE.|");
 
     to = append_size(to, kb >> 10);
     copy_text(to, " of memory free][ OK ]");

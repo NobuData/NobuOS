@@ -416,7 +416,7 @@ clear_box:
         lsl.w   #3,d2
         move.w  d2,-(sp)            | x1
         pea     (sp)
-        bsr     blit_fill
+        jsr     blit_fill
         lea     4+16(sp),sp
         rts
 

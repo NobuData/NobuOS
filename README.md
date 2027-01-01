@@ -11,9 +11,10 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 29.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 143 system calls and 64 VDI calls, which fill areas, also from a point to an edge,
-and draw circles, ellipses, round boxes, arcs, pies, markers and lines of any width. It has a VT52 console, a keyboard and a mouse, reads and
+**Status: milestone 30.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 143 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
+draw round shapes, arcs, markers and wide lines, and write text in three sizes and four
+directions, with effects. It has a VT52 console, a keyboard and a mouse, reads and
 writes floppies, and hard disks on the ACSI port, and starts TOS programs from them,
 those in the AUTO folder first. The AES gives them events and messages, resource files,
 objects, a menu bar, dialogs, alerts, a file selector and windows, with desk accessories
@@ -80,6 +81,7 @@ screen turns a solid color:
 | `programs/` | the desktop, which is a program inside the ROM, a benchmark, a notes program, one that reads a text, one that draws shapes, one that shows events, one that shows objects, one with a menu, one with dialogs, one with windows, a clock that is an accessory, and one for the AUTO folder |
 | `src/vdi.s` | VDI: workstations, attributes, clipping, and the drawing calls |
 | `src/shapes.s` | VDI: filled areas and round shapes |
+| `src/text.s` | VDI: text in another size, with effects, in a direction, or spread out |
 | `src/line.s` | lines: the Blitter for level and upright ones, CPU loops for the rest |
 | `src/mouse.s` | mouse position, buttons and pointer |
 | `src/floppy.s` | the floppy controller, and the BIOS disk calls |

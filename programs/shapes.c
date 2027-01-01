@@ -3,8 +3,8 @@
 /*
  * Shows what the VDI fills: circles, ellipses, boxes with round corners and areas with
  * corners, in any resolution, with colors, patterns and outlines.  After a key come pies
- * and arcs, wide lines and markers, and areas filled from a point, then 600 shapes and
- * how long they took; one more key ends it.
+ * and arcs, wide lines and markers, areas filled from a point, and text, then 600 shapes
+ * and how long they took; one more key ends it.
  *
  *   make build/shapes.prg               a program for any TOS; it wants a text screen (.TOS)
  */
@@ -268,6 +268,47 @@ static void fourth_page(const signed char *star)
     pour(2, 198, -1);                       /* all that is left around them */
 }
 
+/* Text in three sizes, with effects, in four directions, and spread out */
+static void fifth_page(void)
+{
+    static const char *const sizes[] = { "Six by six, for small print", "Eight by eight", "Eight by sixteen" };
+    static const char *const effects[] = { "bold", "light", "slanted", "underlined", "outlined", "bold and slanted" };
+    static const char spread[] = "spread out to the full width";
+    short usual = high > 1 ? 10 : 9, n = 0;
+
+    text(8, 10, "Text: sizes, effects, directions");
+    for (short i = 0; i < 3; i++) {
+        vdi1(107, 8 + i);                   /* vst_point */
+        text(8, 26 + 16 * i + 4 * (i > 1), sizes[i]);
+    }
+    vdi1(107, usual);
+    for (short i = 0; i < 6; i++) {
+        vdi1(22, pens > 4 ? 2 + i : 1);
+        vdi1(106, i < 5 ? 1 << i : 5);      /* vst_effects */
+        text(8, 84 + 14 * i, effects[i]);
+    }
+    vdi1(106, 0);
+    for (short i = 0; i < 4; i++) {
+        vdi1(22, pens > 4 ? 2 + 2 * i : 1);
+        vdi1(13, 900 * i);                  /* vst_rotation */
+        text(240, 112, "  NobuOS");
+    }
+    vdi1(13, 0);
+    vdi1(22, 1);
+    intin[0] = 1;                           /* after the spaces */
+    intin[1] = 0;
+    while (spread[n]) {
+        intin[2 + n] = spread[n];
+        n++;
+    }
+    ptsin[0] = 8 * wide;
+    ptsin[1] = 184 * high;
+    ptsin[2] = 304 * wide;
+    ptsin[3] = 0;
+    contrl[5] = 10;
+    vdi(11, 2, n + 2);                      /* v_justified */
+}
+
 /* 600 shapes of all kinds and sizes, and the time they took in hundredths of a second */
 static void many(const signed char *star, const signed char *six)
 {
@@ -366,6 +407,9 @@ long main(const struct page *page)
     Crawcin();
     vdi(3, 0, 0);
     fourth_page(star);
+    Crawcin();
+    vdi(3, 0, 0);
+    fifth_page();
     Crawcin();
     vdi(3, 0, 0);
     many(star, six);
