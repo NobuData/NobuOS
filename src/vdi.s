@@ -14,7 +14,7 @@
         .include "src/hw.inc"
         .text
         .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
-        .globl  vdi_fill,vdi_area,vdi_how,vdi_missing,vdi_pline
+        .globl  vdi_fill,vdi_area,vdi_how,vdi_missing,vdi_pline,vdi_thin
 
         .include "src/vdi.inc"
 
@@ -134,6 +134,7 @@ calls:  OP      1,v_opnwk
         OP      2,v_clswk
         OP      3,v_clrwk
         OP      6,v_pline
+        OP      7,v_pmarker
         OP      8,v_gtext
         OP      9,v_fillarea
         OP      11,v_gdp
@@ -143,6 +144,9 @@ calls:  OP      1,v_opnwk
         OP      15,vsl_type
         OP      16,vsl_width
         OP      17,vsl_color
+        OP      18,vsm_type
+        OP      19,vsm_height
+        OP      20,vsm_color
         OP      21,vst_font
         OP      22,vst_color
         OP      23,vsf_interior
@@ -151,6 +155,7 @@ calls:  OP      1,v_opnwk
         OP      26,vq_color
         OP      32,vswr_mode
         OP      35,vql_attributes
+        OP      36,vqm_attributes
         OP      37,vqf_attributes
         OP      38,vqt_attributes
         OP      39,vst_alignment
@@ -291,6 +296,12 @@ v_opnvwk:
         dbra    d1,3b
         clr.l   W_LENDS(a1)
         move.w  d0,W_LUSER(a1)
+        move.w  #1,W_LWIDTH(a1)
+        move.w  #5,W_MSIZE(a1)
+        move.w  6(a3),d0
+        bsr     set_marker_type
+        move.w  8(a3),d0
+        bsr     set_marker_color
         move.w  2(a3),d0
         bsr     set_line_type
         move.w  4(a3),d0
@@ -487,18 +498,104 @@ set_line_color:
         move.w  d1,W_LCOLOR(a1)
         rts
 
-| short vsl_width(short handle, short width)    all lines are one pixel wide so far
+| short vsl_width(short handle, short width)    odd, from 1 to 127: an even one is one less
 vsl_width:
-        move.w  #1,(a6)+
+        move.w  (a4),d0
+        cmpi.w  #1,d0
+        bge     1f
+        moveq   #1,d0
+1:      cmpi.w  #127,d0
+        ble     2f
+        moveq   #127,d0
+2:      subq.w  #1,d0
+        andi.w  #-2,d0
+        addq.w  #1,d0
+        move.w  d0,W_LWIDTH(a1)
+        move.w  d0,(a6)+
         clr.w   (a6)
         RESULTS 1,0
         rts
 
-| void vsl_ends(short handle, short first, short last)
-| Kept for vql_attributes: a line this thin has no room for arrows.
+| void vsl_ends(short handle, short first, short last)      0 cut off, 1 an arrow, 2 round
 vsl_ends:
-        move.l  (a3),W_LENDS(a1)
+        move.l  (a3),d0
+        cmpi.w  #2,d0
+        bls     1f
+        clr.w   d0
+1:      swap    d0
+        cmpi.w  #2,d0
+        bls     2f
+        clr.w   d0
+2:      swap    d0
+        move.l  d0,W_LENDS(a1)
         rts
+
+| short vsm_type(short handle, short type)      1 dot, 2 plus, 3 star, 4 square, 5 cross, 6 diamond
+vsm_type:
+        move.w  (a3),d0
+        bsr     set_marker_type
+        bra     answer
+set_marker_type:
+        subq.w  #1,d0
+        cmpi.w  #6,d0
+        blo     1f
+        moveq   #2,d0
+1:      addq.w  #1,d0
+        move.w  d0,W_MTYPE(a1)
+        rts
+
+| short vsm_color(short handle, short pen)
+vsm_color:
+        move.w  (a3),d0
+        bsr     set_marker_color
+        bra     answer
+set_marker_color:
+        bsr     pen
+        move.w  d0,W_MPEN(a1)
+        move.w  d1,W_MCOLOR(a1)
+        rts
+
+| short vsm_height(short handle, short height)      odd, from 1 to 199: an even one is one less
+| -> how wide and high markers are now; they look as wide as they are high
+vsm_height:
+        move.w  2(a4),d0
+        cmpi.w  #1,d0
+        bge     1f
+        moveq   #1,d0
+1:      cmpi.w  #199,d0
+        ble     2f
+        move.w  #199,d0
+2:      subq.w  #1,d0
+        lsr.w   #1,d0
+        move.w  d0,W_MSIZE(a1)
+        bsr     marker_size
+        RESULTS 1,0
+        rts
+| -> (a6) = how wide and high the markers of workstation a1 are     changes d0-d1
+marker_size:
+        move.w  W_MSIZE(a1),d0
+        jsr     shapes_across
+        add.w   d0,d0
+        addq.w  #1,d0
+        move.w  d0,(a6)
+        move.w  W_MSIZE(a1),d0
+        add.w   d0,d0
+        addq.w  #1,d0
+        move.w  d0,2(a6)
+        rts
+
+| void vqm_attributes(short handle, short out[3], short size[2])
+vqm_attributes:
+        move.w  W_MTYPE(a1),(a5)+
+        move.w  W_MPEN(a1),(a5)+
+        move.w  W_MODE(a1),(a5)
+        bsr     marker_size
+        RESULTS 1,3
+        rts
+
+| void v_pmarker(short handle, short count, short points[])
+v_pmarker:
+        jmp     shapes_markers
 
 | void vql_attributes(short handle, short out[4])
 vql_attributes:
@@ -506,7 +603,7 @@ vql_attributes:
         move.w  W_LPEN(a1),(a5)+
         move.w  W_MODE(a1),(a5)+
         move.l  W_LENDS(a1),(a5)
-        move.w  #1,(a6)+
+        move.w  W_LWIDTH(a1),(a6)+
         clr.w   (a6)
         RESULTS 1,5
         rts
@@ -812,6 +909,13 @@ vq_color:
 | share with the next one, because drawing it twice would remove it.
 vdi_pline:                              | shapes.s draws arcs with it
 v_pline:
+        cmpi.w  #1,W_LWIDTH(a1)
+        bne     1f
+        tst.l   W_LENDS(a1)
+        beq     vdi_thin
+1:      jmp     shapes_wide             | wide, or with ends
+| The line itself, one pixel wide: a1 = workstation, a2 = contrl, a4 = ptsin
+vdi_thin:
         move.l  a1,a5
         move.w  2(a2),d7
         subq.w  #2,d7                       | lines - 1

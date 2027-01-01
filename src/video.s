@@ -53,7 +53,7 @@ video_init:
 1:      clr.l   (a0)+
         dbra    d0,1b
         move.l  _v_bas_ad.w,d0
-        bsr     set_physbase
+        jsr     set_physbase
         btst    #7,MFP_GPIP.w
         seq     v_mono
         beq.s   3f

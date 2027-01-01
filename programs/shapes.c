@@ -3,7 +3,8 @@
 /*
  * Shows what the VDI fills: circles, ellipses, boxes with round corners and areas with
  * corners, in any resolution, with colors, patterns and outlines.  After a key come pies
- * and arcs, after another one 600 shapes and how long they took; a third key ends it.
+ * and arcs, then wide lines and markers, then 600 shapes and how long they took; one more
+ * key ends it.
  *
  *   make build/shapes.prg               a program for any TOS; it wants a text screen (.TOS)
  */
@@ -122,6 +123,75 @@ static void second_page(void)
     }
     vdi1(15, 1);
     vdi1(17, 1);
+}
+
+/* A line through `n` points in ptsin, that wide, with those ends: 0 cut off, 1 arrow, 2 round */
+static void wide_line(short n, short width, short first, short last)
+{
+    for (short i = 0; i < n; i++) {
+        ptsin[2 * i] *= wide;
+        ptsin[2 * i + 1] *= high;
+    }
+    intin[0] = first;
+    intin[1] = last;
+    vdi(108, 0, 2);                         /* vsl_ends */
+    ptsin[2 * n] = width * wide;
+    ptsin[2 * n + 1] = 0;
+    for (short i = 0; i < 2; i++) {         /* vsl_width reads the first point */
+        short keep = ptsin[i];
+
+        ptsin[i] = ptsin[2 * n + i];
+        ptsin[2 * n + i] = keep;
+    }
+    vdi(16, 1, 0);
+    ptsin[0] = ptsin[2 * n];
+    ptsin[1] = ptsin[2 * n + 1];
+    vdi(6, n, 0);
+}
+
+/* Wide lines and markers */
+static void third_page(void)
+{
+    static const short widths[] = { 1, 3, 5, 7, 11 }, ends[] = { 0, 1, 2, 0, 1, 2 };
+    static const signed char zigzag[] = { 0, 30, 25, 0, 50, 30, 75, 0, 100, 30 };
+
+    text(8, 10, "Wide lines, cut off, round, or arrows");
+    for (short i = 0; i < 5; i++) {
+        vdi1(17, pens > 4 ? 2 + 2 * i : 1);
+        ptsin[0] = 14;
+        ptsin[1] = 24 + 17 * i + 2 * (i > 2) + 6 * (i > 3);
+        ptsin[2] = 136;
+        ptsin[3] = ptsin[1] + 6;
+        wide_line(2, widths[i], ends[i], ends[i + 1]);
+    }
+    vdi1(17, pens > 4 ? 6 : 1);
+    for (short i = 0; i < 5; i++) {
+        ptsin[2 * i] = 160 + zigzag[2 * i] + (zigzag[2 * i] >> 2);
+        ptsin[2 * i + 1] = 34 + 2 * zigzag[2 * i + 1];
+    }
+    wide_line(5, 11, 2, 1);
+    vdi1(17, 1);
+    intin[0] = intin[1] = 0;
+    vdi(108, 0, 2);
+    ptsin[0] = 1;
+    ptsin[1] = 0;
+    vdi(16, 1, 0);
+
+    text(8, 128, "Markers, in six types and any size");
+    for (short size = 0; size < 3; size++) {
+        ptsin[0] = 0;
+        ptsin[1] = (7 + 6 * size) * high;
+        vdi(19, 1, 0);                      /* vsm_height */
+        for (short type = 1; type <= 6; type++) {
+            vdi1(18, type);
+            vdi1(20, pens > 4 ? 1 + type : 1);
+            for (short i = 0; i < 2; i++) {
+                ptsin[2 * i] = (type * 50 - 34 + (i ? 18 + 4 * size : 0)) * wide;
+                ptsin[2 * i + 1] = (142 + 18 * size + 2 * (size > 1) + (i ? 4 : 0)) * high;
+            }
+            vdi(7, 2, 0);
+        }
+    }
 }
 
 /* Corners in hundredths of a square that is `size` wide, at x and y */
@@ -244,6 +314,9 @@ long main(const struct page *page)
     Crawcin();
     vdi(3, 0, 0);                           /* v_clrwk */
     second_page();
+    Crawcin();
+    vdi(3, 0, 0);
+    third_page();
     Crawcin();
     vdi(3, 0, 0);
     many(star, six);

@@ -85,9 +85,11 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 129 | vs_clip | |
 | 32 | vswr_mode | replace, transparent, XOR, reverse transparent |
 | 23, 24, 25, 104, 112 | vsf_interior, vsf_style, vsf_color, vsf_perimeter, vsf_udpat | 24 patterns and 12 hatches, drawn for NobuOS; user patterns have one plane |
-| 6 | v_pline | one pixel wide |
+| 6 | v_pline | any odd width to 127; see Lines |
 | 15, 17, 113 | vsl_type, vsl_color, vsl_udsty | dashes go on around corners |
-| 16, 108, 35 | vsl_width, vsl_ends, vql_attributes | the width is always 1, so arrows are kept but not drawn |
+| 16, 108, 35 | vsl_width, vsl_ends, vql_attributes | an even width is one less; ends are cut off, arrows or round |
+| 7 | v_pmarker | dot, plus, star, square, diagonal cross, diamond |
+| 18, 19, 20, 36 | vsm_type, vsm_height, vsm_color, vqm_attributes | odd heights from 1 to 199; a type there is not is the star |
 | 122, 123, 111 | v_show_c, v_hide_c, vsc_form | |
 | 124, 128 | vq_mouse, vq_key_s | |
 | 125, 126, 127, 118 | vex_butv, vex_motv, vex_curv, vex_timv | put back if their program ends |
@@ -199,6 +201,28 @@ too: they would save a few percent, and only on lines that are almost level.
 | 320 x 20 | 8,624 |
 
 These are without the 1,000 or so cycles of the VDI call.
+
+A line wider than one pixel is a filled area for each of its parts, with a circle where
+two parts meet, so a corner is round and has no gap. The width is counted in pixels
+across, as vsl_width says; a line that goes another way is as thick as that looks on the
+monitor, so a wide line keeps its weight when it turns. Wide lines are solid: the type of
+the line is for lines of one pixel. An end is cut off square, round, or an arrow: a
+triangle 4 widths and 4 pixels long, and a width and 2 pixels to each side, with its point
+on the last point of the line. A line of one pixel has arrows too. In XOR, pixels where
+two parts or a part and its end lie on each other are turned twice.
+
+The way a part goes is worked out from numbers below 128, so a very long part can be off
+by up to half a degree in its thickness and its arrow, not in where it goes.
+
+A wide line costs what its filled areas cost: 32 lines of 200 x 120, 7 wide, in a second,
+against 24 triangles of 200 x 160. Most of that is the outline of each area, as above.
+
+### Markers
+
+A marker is a few lines around its point, one pixel wide, in the writing mode and the
+color of vsm_color. vsm_height sets how many rows it has; it is as many columns as look
+the same on the monitor, and vsm_height returns both. The dot is always one pixel. Eight
+markers 11 rows high take 1/356 of a second.
 
 ### Mouse
 
