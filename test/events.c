@@ -413,7 +413,8 @@ static int shapes(void)
 static int recording(void)
 {
     static const struct act acts[] = { { 3, 'k', 0x1E }, { 4, 'b', 2 }, { 2, 'b', 0 }, { 3, 'm', 0, 90, 60 }, { 0, 0 } };
-    struct { u16 what; u32 value; } r[10];
+    static const struct act jump[] = { { 3, 'j', 0, 20, 10 }, { 2, 'b', 0 }, { 0, 0 } };
+    struct { u16 what; u32 value; } r[10], little[8];
     u32 sum = 0, before, took;
     int ok;
 
@@ -430,11 +431,26 @@ static int recording(void)
         sum += r[i].value;
     }
     ok &= r[1].what == 3 && (u16)r[1].value == 0x1E61 && r[1].value >> 16 == 0;
+    ok &= r[4].value < r[2].value;          /* each time is from the thing before, and the release came sooner */
     ok &= r[3].what == 1 && r[3].value == 0x10001 && r[5].what == 1 && r[5].value == 0x10000;
     ok &= r[7].what == 2 && r[7].value == (60UL << 16 | 90);
     /* the program that was in front got all of it as well */
     ok &= aes(20) == 0x1E61 && button_event(1, 1, 1) == 1 && button_event(1, 1, 0) == 1;
     ok &= multi(MU_KEYBD | MU_BUTTON | MU_TIMER, 1, 20) == MU_TIMER;
+
+    /* a press where the mouse has only just gone: the place is written down before it.
+       Room for four: the last one is the time before the release, and no more */
+    mouse_to(50, 40);
+    little[4].what = 99;
+    play(jump);
+    aes_in[0] = 4;
+    aes_from[0] = little;
+    ok &= aes(15) == 4 && little[0].what == 0 && little[1].what == 2 && little[1].value == (50UL << 16 | 70);
+    ok &= little[2].what == 1 && little[2].value == 0x10001 && little[3].what == 0 && little[4].what == 99;
+    finish_script();
+    ok &= button_event(1, 1, 1) == 1 && aes_out[1] == 70 && button_event(1, 1, 0) == 1;
+    aes_in[0] = 0;                          /* and for none */
+    ok &= aes(15) == 0;
 
     /* again, as slowly as it was: the mouse is where it went, and the key and the click wait */
     mouse_to(10, 10);

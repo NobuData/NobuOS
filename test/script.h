@@ -48,6 +48,13 @@ static __attribute__((unused)) void perform(void)
             keyboard_byte(i ? a->x : 0);
             keyboard_byte(i ? a->y : 0);
         }
+    } else if (a->what == 'j') {            /* go there from where it is, and press at once */
+        keyboard_byte(0xF8);
+        keyboard_byte(a->x & 255);
+        keyboard_byte(a->y & 255);
+        keyboard_byte(0xFA);
+        keyboard_byte(0);
+        keyboard_byte(0);
     } else if (a->what == 'p') {            /* take a picture of the screen, `value` longs further */
         const u32 *from = (const u32 *)REG32(0x44E);
 

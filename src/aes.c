@@ -249,8 +249,6 @@ void aes_leave(void)
 
 /* const char *aes_named(...): the names that a program has in the first menu: the first one
    behind place `after`, or 0 */
-static void tape_stop(const struct process *p);
-
 const char *aes_named(short number, short after)
 {
     return menu_name(number, after);
@@ -274,7 +272,6 @@ void aes_end(const struct page *page)
         now = 0;
     if (p == clicker)
         clicker = 0;
-    tape_stop(p);
     if (!p->accessory) {
         if (front() && !front()->accessory) {
             to_front();
@@ -702,7 +699,6 @@ u16 aes_tape;                               /* 1: writing down, 2: playing; irq.
 static struct {
     struct record *r;                       /* the next one */
     short n, room;                          /* written down, or left to play */
-    const struct process *whose;
     u32 then;                               /* when the last thing happened, or the next one is due */
     u32 moved;
     u16 speed, keys, clicks;
@@ -766,19 +762,12 @@ void aes_tick(void)
     aes_tape = 0;
 }
 
-/* Its program has ended: the room for the things is gone */
-static void tape_stop(const struct process *p)
-{
-    if (tape.whose == p)
-        aes_tape = 0;
-}
-
-/* One at a time: wait until nothing is written down or played. */
+/* One at a time: wait until nothing is written down or played.  The program that asked
+   waits inside the call until it is over, so its room for the things cannot go away. */
 static void tape_free(void)
 {
     while (aes_tape)
         aes_yield();
-    tape.whose = now;
     tape.then = tape.moved = clock_now_200();
 }
 
