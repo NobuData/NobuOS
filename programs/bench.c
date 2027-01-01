@@ -145,6 +145,42 @@ static void marks(void)
     }
     vdi(7, 8, 0);
 }
+/* v_contourfill fills in the color that is there, so every call finds the same: first the
+   inside of a circle, then a rectangle that the clipping cuts out.  The two are the last:
+   they leave the clipping rectangle and the fill color as they need them. */
+static void pour(void)
+{
+    ptsin[0] = 160;
+    ptsin[1] = 100;
+    intin[0] = 1;                           /* up to black */
+    vdi(103, 1, 1);
+}
+static void pour_round(void)
+{
+    static short ready;
+
+    if (!ready) {
+        ready = 1;
+        solid(0);
+        corners(100, 40, 219, 159);
+        vdi(114, 2, 0);                     /* vr_recfl */
+        arc();
+    }
+    pour();
+}
+static void pour_box(void)
+{
+    static short ready;
+
+    if (!ready) {
+        ready = 1;
+        corners(100, 60, 219, 139);
+        vdi(114, 2, 0);
+        intin[0] = 1;
+        vdi(129, 2, 1);
+    }
+    pour();
+}
 static void triangle(void)
 {
     corners(60, 20, 260, 100);
@@ -179,6 +215,8 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "arc, radius 50, round ", arc },
     { "line 200 x 120, 7 wide", wide_line },
     { "8 markers, 11 high    ", marks },
+    { "pour, circle radius 50", pour_round },
+    { "pour, box 120 x 80    ", pour_box },
 };
 enum { TESTS = sizeof tests / sizeof *tests };
 

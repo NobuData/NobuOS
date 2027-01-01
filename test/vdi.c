@@ -947,6 +947,196 @@ static int markers(u16 cases)
     return 1;
 }
 
+/* Two maps of the screen with a bit for each pixel, above the pictures: what may be filled,
+   and what is */
+#define MAY 0x38000UL
+#define IN  0x40000UL
+
+static int bit_of(u32 map, short x, short y)
+{
+    return ((const u8 *)map)[times(y, 80) + (x >> 3)] >> (7 - (x & 7)) & 1;
+}
+
+static void set_bit(u32 map, short x, short y)
+{
+    ((u8 *)map)[times(y, 80) + (x >> 3)] |= 0x80 >> (x & 7);
+}
+
+/* A pixel of both pictures */
+static void both(short x, short y, u16 color)
+{
+    u16 bit = 0x8000 >> (x & 15), *a = word_at(DRAWN, x, y), *b = word_at(EXPECTED, x, y);
+
+    for (u16 p = 0; p < planes; p++)
+        if (color >> p & 1) {
+            a[p] |= bit;
+            b[p] |= bit;
+        } else {
+            a[p] &= ~bit;
+            b[p] &= ~bit;
+        }
+}
+
+static u16 color_at(short x, short y)
+{
+    u16 bit = 0x8000 >> (x & 15), *w = word_at(EXPECTED, x, y), color = 0;
+
+    for (u16 p = 0; p < planes; p++)
+        if (w[p] & bit)
+            color |= 1 << p;
+    return color;
+}
+
+/* v_contourfill as the model sees it: the pixels that may be filled are marked, then the
+   ones that touch a filled one join it, down the screen and up again, until none does. */
+static void slow_contour(short sx, short sy, short edge, u16 inside, const u16 *pattern, u16 mode, u16 color)
+{
+    u16 target;
+    int changed;
+
+    if (sx < clip[0] || sy < clip[1] || sx > clip[2] || sy > clip[3])
+        return;
+    target = edge < 0 ? color_at(sx, sy) : color_of(edge);
+    for (short y = clip[1]; y <= clip[3]; y++) {
+        for (u16 i = 0; i < 80; i++)
+            ((u8 *)MAY)[times(y, 80) + i] = ((u8 *)IN)[times(y, 80) + i] = 0;
+        for (short x = clip[0]; x <= clip[2]; x++)
+            if ((color_at(x, y) == target) == (edge < 0))
+                set_bit(MAY, x, y);
+    }
+    if (!bit_of(MAY, sx, sy))
+        return;
+    set_bit(IN, sx, sy);
+    do {
+        changed = 0;
+        for (short y = clip[1]; y <= clip[3]; y++)
+            for (short x = clip[0]; x <= clip[2]; x++)
+                if (bit_of(MAY, x, y) && !bit_of(IN, x, y) &&
+                    ((x > clip[0] && bit_of(IN, x - 1, y)) || (y > clip[1] && bit_of(IN, x, y - 1)))) {
+                    set_bit(IN, x, y);
+                    changed = 1;
+                }
+        for (short y = clip[3]; y >= clip[1]; y--)
+            for (short x = clip[2]; x >= clip[0]; x--)
+                if (bit_of(MAY, x, y) && !bit_of(IN, x, y) &&
+                    ((x < clip[2] && bit_of(IN, x + 1, y)) || (y < clip[3] && bit_of(IN, x, y + 1)))) {
+                    set_bit(IN, x, y);
+                    changed = 1;
+                }
+    } while (changed);
+    for (short y = clip[1]; y <= clip[3]; y++)
+        for (short x = clip[0]; x <= clip[2]; x++)
+            if (bit_of(IN, x, y))
+                pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
+}
+
+static void clip_to(short x1, short y1, short x2, short y2)
+{
+    corners(x1, y1, x2, y2);
+    clip[0] = x1; clip[1] = y1; clip[2] = x2; clip[3] = y2;
+    intin[0] = 1;
+    vdi(129, 2, 1);
+}
+
+static void contour(short x, short y, short edge)
+{
+    ptsin[0] = x;
+    ptsin[1] = y;
+    intin[0] = edge;
+    vdi(103, 1, 1);
+}
+
+/* v_contourfill: in noise, in rooms with walls, in a comb that has more teeth than there
+   is room for seeds, and among scattered pixels */
+static int contours(u16 cases)
+{
+    extern const u16 patterns[24][16], hatches[12][16];
+    u16 user[16], pens = rez == 0 ? 16 : rez == 1 ? 4 : 2, large = rez == 0 ? 200 : 100;
+    long room = Malloc(34000L), all;
+    int ok;
+
+    Mfree(room);
+    if (room <= 0 || room + 34000L > (long)DRAWN)
+        return 0;                           /* the mask would be where the pictures are */
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 inside = n % 5, style = 1 + below(inside == 3 ? 12 : 24), color = below(20), mode = 1 + below(4);
+        u16 scene = ((n >> 3) + n) & 3, pa = below(pens), pb = (u16)(pa + 1 + below(pens - 1)) % pens;
+        u16 a = color_of(pa), b = color_of(pb), w = 8 + below(120), h = 4 + below(70);
+        short x1 = below(screen_w[rez] - w), y1 = below(screen_h[rez] - h), x2 = x1 + w - 1, y2 = y1 + h - 1;
+        short sx, sy, edge, middle;
+
+        if ((n & 7) == 7) {                 /* as wide as the screen, and once too large for the 8 KB */
+            x1 = 0;
+            x2 = screen_w[rez] - 1;
+            y1 = n == 15 ? 0 : below(screen_h[rez] - 24);
+            y2 = y1 + (n == 15 ? large : 8 + below(16)) - 1;
+        }
+        clip_to(x1, y1, x2, y2);
+        middle = y1 + ((y2 - y1) >> 1);
+        start_from_noise();
+        if (scene)
+            for (short y = y1; y <= y2; y++)
+                for (short x = x1; x <= x2; x++)
+                    both(x, y, scene == 1 ? a : scene == 2 ? (y == middle || !((x - x1) & 1) ? a : b) : rnd() & 3 ? a : b);
+        if (scene == 1) {
+            for (u16 i = 0; i < 5; i++) {   /* walls */
+                short l = x1 + below(x2 - x1), t = y1 + below(y2 - y1), r = l + below(x2 - l + 1), u = t + below(y2 - t + 1);
+
+                for (short x = l; x <= r; x++) {
+                    both(x, t, b);
+                    both(x, u, b);
+                }
+                for (short y = t; y <= u; y++) {
+                    both(l, y, b);
+                    both(r, y, b);
+                }
+            }
+            for (u16 i = 0; i < 30; i++)
+                both(x1 + below(x2 - x1 + 1), y1 + below(y2 - y1 + 1), color_of(below(pens)));
+        }
+        sx = x1 + below(x2 - x1 + 1);
+        sy = scene == 2 ? middle : y1 + below(y2 - y1 + 1);
+        if (n % 11 == 10)
+            sx = x1 - 1;                    /* not in the clipping rectangle: nothing */
+        edge = n & 4 ? -1 : scene ? pb : below(pens + 2);
+
+        for (u16 i = 0; i < 16; i++)
+            user[i] = intin[i] = rnd();
+        vdi(112, 0, 16);
+        vdi1(23, inside);
+        vdi1(24, style);
+        vdi1(25, color);
+        vdi1(32, mode);
+        vdi1(104, rnd() & 1);
+        contour(sx, sy, edge);
+        slow_contour(sx, sy, edge, inside, inside == 2 ? patterns[style - 1] : inside == 3 ? hatches[style - 1] : user,
+                     mode, color_of(color));
+        if (!same())
+            return 0;
+    }
+
+    /* A program that has all the memory: a small rectangle is still filled, a large one is not */
+    all = Malloc(-1L);
+    room = Malloc(all);
+    vdi1(23, 1);
+    vdi1(25, 1);
+    vdi1(32, 3);
+    clip_to(0, 0, screen_w[rez] - 1, large - 1);
+    start_from_noise();
+    contour(10, 10, -1);
+    ok = same();
+    clip_to(30, 20, 120, 70);
+    contour(40, 30, 0);
+    slow_contour(40, 30, 0, 1, 0, 3, color_of(1));
+    ok &= same();
+    Mfree(room);
+    clip_to(0, 0, screen_w[rez] - 1, large - 1);
+    contour(10, 10, 0);                     /* and with memory, the large one too */
+    slow_contour(10, 10, 0, 1, 0, 3, color_of(1));
+    return ok && same();
+}
+
 /* ------------------------------------------------------------------- mouse --- */
 
 /* As if the controller had sent it: 1 = right button, 2 = left */
@@ -1171,7 +1361,7 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[13];
+static u16 passed[14];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
@@ -1184,6 +1374,7 @@ static void draw_all(short handle)
     passed[10] += arcs(60);
     passed[11] += wides(70);
     passed[12] += markers(50);
+    passed[13] += contours(32);
     passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
@@ -1223,6 +1414,7 @@ void test_vdi(void)
     check("v_arc v_pieslice v_ellarc v_ellpie", passed[10] == 3);
     check("vsl_width vsl_ends, wide lines", passed[11] == 3);
     check("v_pmarker vsm_type _height _color vqm_attributes", passed[12] == 3);
+    check("v_contourfill", passed[13] == 3);
     check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);
@@ -1331,8 +1523,8 @@ void test_vdi(void)
     contrl[6] = first;
     unimplemented[0] = 0;
     vdi(200, 0, 0);
-    vdi(103, 0, 0);
-    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 103);
+    vdi(110, 0, 0);
+    check("missing VDI call", unimplemented[0] == 2 && unimplemented[1] == 2 && unimplemented[2] == 110);
     contrl[6] = first;
     vdi(101, 0, 0);
 }

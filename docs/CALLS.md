@@ -100,6 +100,7 @@ Trap 2 with d0 = 115 and the parameter block in d1.
 | 11, 4 and 5 | v_circle, v_ellipse | a circle is as round as the monitor shows it; see below |
 | 11, 8 and 9 | v_rbox, v_rfbox | the outline is always solid |
 | 9 | v_fillarea | up to 512 corners |
+| 103 | v_contourfill | from a point to a color, or as far as the color there goes; see Filling from a point |
 | 105 | v_get_pixel | |
 | 109, 121 | vro_cpyfm, vrt_cpyfm | screen and memory, all 16 operations; copies to memory are not clipped |
 | 8 | v_gtext | at any pixel position |
@@ -216,6 +217,25 @@ by up to half a degree in its thickness and its arrow, not in where it goes.
 
 A wide line costs what its filled areas cost: 32 lines of 200 x 120, 7 wide, in a second,
 against 24 triangles of 200 x 160. Most of that is the outline of each area, as above.
+
+### Filling from a point
+
+v_contourfill fills from a point as far as it can get above, below, left and right:
+up to the color given, or, with a color below 0, as far as the color of the point goes.
+It fills with the fill attributes and the writing mode, without an outline, and only
+inside the clipping rectangle. A pen there is not counts as pen 1. Any shape is filled
+completely, however many arms it has.
+
+It reads the screen, so the mouse pointer should be hidden, as for v_get_pixel.
+
+It needs a bit for each pixel of the clipping rectangle, two bytes for each of its rows
+and 2 KB: up to 35 KB for the whole monochrome screen. Up to 8 KB it has that itself;
+above, it takes memory for the time of the call, and 6 KB more if there is as much.
+If the program has left none, nothing is filled.
+
+In low resolution it fills a box of 120 x 80 in 1/40 of a second and a circle with a
+radius of 50 in 1/15. Finding the pixels is most of that, not drawing them; a row that
+is like the one before takes less than half the time of one that is not.
 
 ### Markers
 
