@@ -645,6 +645,120 @@ u16 wait_for(struct wait *w)
     }
 }
 
+/* -------------------------------------------------------------- recordings --- */
+
+/* What appl_trecord writes and appl_tplay reads: 0 time has passed, in milliseconds;
+   1 the buttons are these; 2 the mouse is there, x below and y above; 3 a key, with the
+   Shift keys above */
+struct record { u16 what; u32 value; };
+
+extern long keyboard_after(u16 *place);
+extern void keyboard_play(long key);
+extern void mouse_play(short x, short y, short buttons);
+
+/* One more thing that happened, at that time, and before it the time that has passed.
+   -> how many there are now */
+static short note(struct record *r, short n, short room, u32 *then, u32 when, u16 what, u32 value)
+{
+    if ((long)(when - *then) > 0 && n < room) {
+        r[n].what = 0;
+        r[n++].value = (when - *then) * 5;
+        *then = when;
+    }
+    if (n < room) {
+        r[n].what = what;
+        r[n++].value = value;
+    }
+    return n;
+}
+
+/*
+ * appl_trecord: write down what the user does until there are `room` things.  The other
+ * programs go on and get all of it as always; this one waits.  Keys and clicks are
+ * written down when they happen, and where the mouse is 50 times a second while it moves.
+ */
+static short appl_trecord(struct record *r, short room)
+{
+    u16 keys = 0xFFFF, clicks = buttons_in;
+    short x = mouse_x[0], y = mouse_x[1], n = 0;
+    u32 then = clock_now_200(), moved = then, key;
+
+    keyboard_after(&keys);
+    while (n < room) {
+        aes_yield();
+        while (clicks != buttons_in && n < room) {
+            const volatile struct button_event *e = EVENT_AT(clicks);
+
+            if (e->x != x || e->y != y) {
+                x = e->x;
+                y = e->y;
+                n = note(r, n, room, &then, e->time, 2, (u32)(u16)y << 16 | (u16)x);
+            }
+            n = note(r, n, room, &then, e->time, 1, 0x10000 | e->state);
+            clicks = NEXT(clicks);
+        }
+        while (n < room && (key = keyboard_after(&keys)) != 0)
+            n = note(r, n, room, &then, clock_now_200(), 3,
+                     (u32)shift_keys() << 16 | (u16)(key >> 8 & 0xFF00) | (u8)key);
+        if ((mouse_x[0] != x || mouse_x[1] != y) && clock_now_200() - moved >= 4) {
+            x = mouse_x[0];
+            y = mouse_x[1];
+            moved = clock_now_200();
+            n = note(r, n, room, &then, moved, 2, (u32)(u16)y << 16 | (u16)x);
+        }
+    }
+    return n;
+}
+
+/* Milliseconds as ticks of the 200 Hz clock, at a speed in hundredths */
+static u32 at_speed(u32 ms, u16 speed)
+{
+    u32 high;
+
+    if (ms > 300000)
+        ms = 300000;                        /* a minute is long enough to wait */
+    __asm__("divu.w #5,%0" : "+d"(ms) : : "cc");
+    ms = (u16)ms;
+    __asm__("mulu.w #100,%0" : "+d"(ms) : : "cc");
+    /* no 32-bit division without libgcc: the upper word first, then what is left with the lower */
+    high = ms >> 16;
+    __asm__("divu.w %1,%0" : "+d"(high) : "d"(speed) : "cc");
+    ms = (high & 0xFFFF0000) | (u16)ms;
+    __asm__("divu.w %1,%0" : "+d"(ms) : "d"(speed) : "cc");
+    return (high & 0xFFFF) << 16 | (u16)ms;
+}
+
+/*
+ * appl_tplay: do what was written down, as if the user did it, `speed` hundredths as
+ * fast.  The Shift keys that were written down with a key are not pressed again: the key
+ * is what they made of it.
+ */
+static short appl_tplay(const struct record *r, short n, u16 speed)
+{
+    if (!speed)
+        speed = 100;
+    for (; n > 0; n--, r++)
+        switch (r->what) {
+        case 0: {
+            u32 until = clock_now_200() + at_speed(r->value, speed);
+
+            while ((long)(clock_now_200() - until) < 0)
+                aes_yield();
+            break;
+        }
+        case 1:
+            mouse_play(mouse_x[0], mouse_x[1], r->value & 3);
+            break;
+        case 2:
+            mouse_play(r->value, r->value >> 16, -1);
+            break;
+        case 3:
+            keyboard_play((r->value & 0xFF00) << 8 | (r->value & 0xFF));
+            break;
+        }
+    return 1;
+}
+
 /* Milliseconds from now on, as a time of the 200 Hz clock */
 static u32 after(u16 low, u16 high)
 {
@@ -728,6 +842,12 @@ void aes_call(const struct aes_block *b)
         break;
     case 13:
         out[0] = appl_find(b->from[0]);
+        break;
+    case 14:
+        out[0] = appl_tplay(b->from[0], in[0], in[1]);
+        break;
+    case 15:
+        out[0] = appl_trecord(b->from[0], in[0]);
         break;
     case 19:                                /* appl_exit */
         if (now->accessory) {               /* it stays, but nobody sees it any more */

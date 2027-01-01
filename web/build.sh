@@ -21,7 +21,7 @@ programs="panes dialogs menus show watch"
 texts="notes bench read shapes"                             # these want a text screen: .TOS
 files=""
 for p in $programs; do files="$files build/$p.prg"; done
-files="$files build/clock.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
+files="$files build/clock.acc build/again.acc build/panes.rsc build/dialogs.rsc build/menus.rsc build/show.rsc"
 make build/nobuos.img
 make $files build/memory.prg
 for p in $texts; do

@@ -11,7 +11,7 @@
         .include "src/hw.inc"
         .text
         .globl  mouse_open,mouse_close,mouse_tick,mouse_release
-        .globl  mouse_x,buttons
+        .globl  mouse_x,buttons,mouse_play
         .globl  pointer_borrow,pointer_return
         .globl  v_show_c,v_hide_c,vq_mouse,vsc_form,vex_butv,vex_motv,vex_curv,vex_timv,vq_key_s
 
@@ -200,6 +200,51 @@ faster: move.w  d0,d1
         .comm   mouse_speed,2               | in eighths; 0: as the controller says
         .comm   mouse_more,2                | that much more for each step
         .comm   mouse_rests,4               | what was too little for a pixel, x and y
+
+| void mouse_play(short x, short y, short buttons)
+| As if the mouse had gone there and its buttons were these: 1 left, 2 right; below 0
+| they stay as they are.  Nothing is made faster, and nothing is asked of the hand.
+mouse_play:
+        move.w  sr,-(sp)
+        ori.w   #0x0700,sr
+        movem.l d2-d4/a2-a3,-(sp)
+        move.w  28(sp),d3
+        move.w  32(sp),d4
+        bsr     screen_limits
+        tst.w   d3
+        bpl.s   1f
+        moveq   #0,d3
+1:      cmp.w   d0,d3
+        ble.s   2f
+        move.w  d0,d3
+2:      tst.w   d4
+        bpl.s   3f
+        moveq   #0,d4
+3:      cmp.w   d1,d4
+        ble.s   4f
+        move.w  d1,d4
+4:      cmp.w   mouse_x,d3
+        bne.s   5f
+        cmp.w   mouse_y,d4
+        beq.s   6f
+5:      move.w  d3,d0
+        move.w  d4,d1
+        move.l  on_motion,a1
+        jsr     (a1)
+        movem.w d0-d1,mouse_x
+        move.l  on_cursor,a1
+        jsr     (a1)
+6:      move.w  36(sp),d0
+        bmi.s   7f
+        cmp.w   buttons,d0
+        beq.s   7f
+        move.l  on_button,a1
+        jsr     (a1)
+        move.w  d0,buttons
+        bsr     aes_button
+7:      movem.l (sp)+,d2-d4/a2-a3
+        move.w  (sp)+,sr
+        rts
 
 | void mouse_tick(void)                     every vertical blank, first thing
 mouse_tick:

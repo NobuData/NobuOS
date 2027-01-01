@@ -11,7 +11,7 @@
         .text
         .globl  keyboard_init,keyboard_byte,keyboard_tick
         .globl  con_stat,con_in,midi_stat,midi_in,ikbd_out,midi_out
-        .globl  keys_plain
+        .globl  keys_plain,keyboard_after,keyboard_play
         .globl  iorec,keytbl,bioskeys,kbshift,kbrate,kbdvbase,ikbdws,midiws
 
 | Offsets in an Iorec record
@@ -339,6 +339,7 @@ press:  move.b  shifts,d2
         move.b  shifts,d0
         ror.l   #8,d0
         or.l    d0,d1
+put:
 7:      lea     key_io,a0
         move.w  IO_TAIL(a0),d0
         addq.w  #4,d0
@@ -351,6 +352,38 @@ press:  move.b  shifts,d2
         move.l  d1,(a1,d0.w)
         move.w  d0,IO_TAIL(a0)
 9:      rts
+
+| void keyboard_play(long key)
+| A key as if it had been typed: the scan code in the upper word, the character below.
+keyboard_play:
+        move.l  4(sp),d1
+        move.w  sr,-(sp)
+        ori.w   #0x0700,sr
+        bsr     put
+        move.w  (sp)+,sr
+        rts
+
+| long keyboard_after(u16 *place)
+| The key that was typed after the place that is noted there, and the place moves on.
+| -> 0: none.  A place below 0 becomes where the keys are now.  Nothing is taken away.
+keyboard_after:
+        move.l  4(sp),a1
+        lea     key_io,a0
+        moveq   #0,d0
+        move.w  (a1),d1
+        bpl     1f
+        move.w  IO_TAIL(a0),(a1)
+        rts
+1:      cmp.w   IO_TAIL(a0),d1
+        beq     3f
+        addq.w  #4,d1
+        cmp.w   IO_SIZE(a0),d1
+        blo     2f
+        moveq   #0,d1
+2:      move.w  d1,(a1)
+        move.l  (a0),a0
+        move.l  (a0,d1.w),d0
+3:      rts
 
 restart:
         btst    #K_RSHIFT,d2        | with right Shift: a cold start

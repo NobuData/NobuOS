@@ -87,7 +87,7 @@ chosen one on the right. It is in the N menu of every program, not only on the d
 
 | Part | Calls |
 |---|---|
-| Programs | appl_init, appl_exit, appl_find, appl_read, appl_write, appl_getinfo |
+| Programs | appl_init, appl_exit, appl_find, appl_read, appl_write, appl_getinfo, appl_trecord, appl_tplay |
 | Events | evnt_keybd, evnt_button, evnt_mouse, evnt_mesag, evnt_timer, evnt_multi, evnt_dclick |
 | Objects | objc_draw, objc_find, objc_offset, objc_add, objc_delete, objc_order, objc_edit, objc_change |
 | Resources | rsrc_load, rsrc_free, rsrc_gaddr, rsrc_saddr, rsrc_obfix |
@@ -99,7 +99,24 @@ chosen one on the right. It is in the N menu of every program, not only on the d
 
 NobuOS has one call of its own: 200, to change a setting.
 
-appl_tplay and appl_trecord come last, if anything turns out to need them.
+appl_trecord writes down what the user does until there are as many things as it was
+given room for, six bytes each: a word that says what, and a long. The program that
+called waits; all others go on and get everything as always.
+
+| What | The long |
+|---|---|
+| 0 | time has passed: milliseconds, in steps of 5 |
+| 1 | the buttons: 1 left, 2 right, in the lower word; 1 in the upper |
+| 2 | the mouse: x in the lower word, y in the upper |
+| 3 | a key: scan code and character in the lower word, the Shift keys in the upper |
+
+Keys and clicks are written down as they happen, a click with where it was. Where the
+mouse is, is written down at most 50 times a second while it moves.
+
+appl_tplay does those things again as if the user did them, at a speed in hundredths:
+100 as fast as they were, 200 twice as fast, 0 means 100. The mouse goes to the places
+themselves, whatever its speed is set to. The Shift keys of a key are not pressed again;
+the key is what they made of it. Things it does not know are left out.
 
 ## Steps
 
