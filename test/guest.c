@@ -80,6 +80,12 @@ long main(struct page *page, long accessory)
                 a = Pexec(0, "A:\\CHILD.PRG", command, 0L);
             }
             break;
+        case 7:                             /* play what the message points to */
+            aes_in[0] = m[6];
+            aes_in[1] = m[7];
+            aes_from[0] = *(void **)&m[4];
+            a = aes(14);
+            break;
         }
         m[0] = 200;
         m[1] = id;

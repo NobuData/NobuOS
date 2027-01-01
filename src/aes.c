@@ -645,6 +645,177 @@ u16 wait_for(struct wait *w)
     }
 }
 
+/* -------------------------------------------------------------- recordings --- */
+
+/* What appl_trecord writes and appl_tplay reads: 0 time has passed, in milliseconds;
+   1 the buttons are these; 2 the mouse is there, x below and y above; 3 a key, with the
+   Shift keys above */
+struct record { u16 what; u32 value; };
+
+extern long keyboard_after(u16 *place);
+extern void keyboard_play(long key);
+extern void mouse_play(short x, short y, short buttons);
+
+/* One more thing that happened, at that time, and before it the time that has passed.
+   -> how many there are now */
+static short note(struct record *r, short n, short room, u32 *then, u32 when, u16 what, u32 value)
+{
+    if ((long)(when - *then) > 0 && n < room) {
+        r[n].what = 0;
+        r[n++].value = (when - *then) * 5;
+        *then = when;
+    }
+    if (n < room) {
+        r[n].what = what;
+        r[n++].value = value;
+    }
+    return n;
+}
+
+/* Milliseconds as ticks of the 200 Hz clock, at a speed in hundredths */
+static u32 at_speed(u32 ms, u16 speed)
+{
+    u32 high;
+
+    if (ms > 300000)
+        ms = 300000;                        /* a minute is long enough to wait */
+    __asm__("divu.w #5,%0" : "+d"(ms) : : "cc");
+    ms = (u16)ms;
+    __asm__("mulu.w #100,%0" : "+d"(ms) : : "cc");
+    /* no 32-bit division without libgcc: the upper word first, then what is left with the lower */
+    high = ms >> 16;
+    __asm__("divu.w %1,%0" : "+d"(high) : "d"(speed) : "cc");
+    ms = (high & 0xFFFF0000) | (u16)ms;
+    __asm__("divu.w %1,%0" : "+d"(ms) : "d"(speed) : "cc");
+    return (high & 0xFFFF) << 16 | (u16)ms;
+}
+
+/*
+ * Writing down and playing happen in the vertical blank, not in the turn of the program
+ * that asked: while a menu is open or a window is dragged no program has a turn, and
+ * that is just when the mouse has to be watched, or moved.
+ */
+u16 aes_tape;                               /* 1: writing down, 2: playing; irq.s looks at it */
+static struct {
+    struct record *r;                       /* the next one */
+    short n, room;                          /* written down, or left to play */
+    u32 then;                               /* when the last thing happened, or the next one is due */
+    u32 moved;
+    u16 speed, keys, clicks;
+    short x, y;
+} tape;
+
+/* void aes_tick(void): every vertical blank while something is written down or played */
+void aes_tick(void)
+{
+    u32 key;
+
+    if (aes_tape == 1) {
+        struct record *r = tape.r;
+        short n = tape.n, room = tape.room;
+
+        while (tape.clicks != buttons_in && n < room) {
+            const volatile struct button_event *e = EVENT_AT(tape.clicks);
+
+            if (e->x != tape.x || e->y != tape.y) {
+                tape.x = e->x;
+                tape.y = e->y;
+                n = note(r, n, room, &tape.then, e->time, 2, (u32)(u16)tape.y << 16 | (u16)tape.x);
+            }
+            n = note(r, n, room, &tape.then, e->time, 1, 0x10000 | e->state);
+            tape.clicks = NEXT(tape.clicks);
+        }
+        while (n < room && (key = keyboard_after(&tape.keys)) != 0)
+            n = note(r, n, room, &tape.then, clock_now_200(), 3,
+                     (u32)shift_keys() << 16 | (u16)(key >> 8 & 0xFF00) | (u8)key);
+        if ((mouse_x[0] != tape.x || mouse_x[1] != tape.y) && clock_now_200() - tape.moved >= 4) {
+            tape.x = mouse_x[0];
+            tape.y = mouse_x[1];
+            tape.moved = clock_now_200();
+            n = note(r, n, room, &tape.then, tape.moved, 2, (u32)(u16)tape.y << 16 | (u16)tape.x);
+        }
+        tape.n = n;
+        if (n >= room || (shift_keys() & 3) == 3)
+            aes_tape = 0;                   /* full, or both Shift keys say that it is enough */
+        return;
+    }
+    for (; tape.n > 0; tape.n--, tape.r++) {
+        const struct record *r = tape.r;
+
+        switch (r->what) {
+        case 0:                             /* from when the last wait was over, so that nothing adds up */
+            if ((long)(clock_now_200() - (tape.then + at_speed(r->value, tape.speed))) < 0)
+                return;
+            tape.then += at_speed(r->value, tape.speed);
+            break;
+        case 1:
+            mouse_play(mouse_x[0], mouse_x[1], r->value & 3);
+            break;
+        case 2:
+            mouse_play(r->value, r->value >> 16, -1);
+            break;
+        case 3:
+            keyboard_play((r->value & 0xFF00) << 8 | (r->value & 0xFF));
+            break;
+        }
+    }
+    aes_tape = 0;
+}
+
+/* One at a time: wait until nothing is written down or played.  The program that asked
+   waits inside the call until it is over, so its room for the things cannot go away. */
+static void tape_free(void)
+{
+    while (aes_tape)
+        aes_yield();
+    tape.then = tape.moved = clock_now_200();
+}
+
+/*
+ * appl_trecord: write down what the user does until there are `room` things.  The other
+ * programs go on and get all of it as always; this one waits.  Keys and clicks are
+ * written down as they happen, and where the mouse is 50 times a second while it moves.
+ * Both Shift keys together end it before the room is full: that is not in GEM, where
+ * the only way to end is to fill the room.
+ */
+static short appl_trecord(struct record *r, short room)
+{
+    if (room <= 0)
+        return 0;
+    tape_free();
+    tape.r = r;
+    tape.n = 0;
+    tape.room = room;
+    tape.keys = 0xFFFF;
+    keyboard_after(&tape.keys);
+    tape.clicks = buttons_in;
+    tape.x = mouse_x[0];
+    tape.y = mouse_x[1];
+    aes_tape = 1;
+    while (aes_tape)
+        aes_yield();
+    return tape.n;
+}
+
+/*
+ * appl_tplay: do what was written down, as if the user did it, `speed` hundredths as
+ * fast.  The Shift keys that were written down with a key are not pressed again: the key
+ * is what they made of it.
+ */
+static short appl_tplay(const struct record *r, short n, u16 speed)
+{
+    if (n <= 0)
+        return 1;
+    tape_free();
+    tape.r = (struct record *)r;
+    tape.n = n;
+    tape.speed = speed ? speed : 100;
+    aes_tape = 2;
+    while (aes_tape)
+        aes_yield();
+    return 1;
+}
+
 /* Milliseconds from now on, as a time of the 200 Hz clock */
 static u32 after(u16 low, u16 high)
 {
@@ -728,6 +899,12 @@ void aes_call(const struct aes_block *b)
         break;
     case 13:
         out[0] = appl_find(b->from[0]);
+        break;
+    case 14:
+        out[0] = appl_tplay(b->from[0], in[0], in[1]);
+        break;
+    case 15:
+        out[0] = appl_trecord(b->from[0], in[0]);
         break;
     case 19:                                /* appl_exit */
         if (now->accessory) {               /* it stays, but nobody sees it any more */

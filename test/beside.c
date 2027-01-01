@@ -164,17 +164,49 @@ static int fails(void)
     return ok;
 }
 
+/* An accessory plays a press, a way of the mouse and a release, and this program drags a
+   box with them.  While a box is dragged no program has a turn, the accessory neither. */
+static int plays(void)
+{
+    static const struct { u16 what; u32 value; } things[] = {
+        { 2, 50UL << 16 | 60 }, { 0, 100 }, { 1, 0x10001 }, { 0, 150 }, { 2, 85UL << 16 | 110 }, { 0, 100 }, { 1, 0x10000 } };
+    short one = load(guest), m[8] = { 100, me, 0, 7, 0, 0, 7, 100 };
+    int ok = one >= 0;
+
+    *(const void **)&m[4] = things;
+    aes_in[0] = one;
+    aes_in[1] = 16;
+    aes_from[0] = m;
+    ok &= aes(12) == 1;
+    aes_set(0, 1, 1, 1, 0, 0);
+    ok &= aes(21) == 1 && aes_out[1] == 60 && aes_out[2] == 50;         /* evnt_button: it is down */
+    aes_set(0, 20, 10, 55, 45, 0);
+    aes_set(5, 0, 320, 200, 0, 0);
+    ok &= aes(71) == 1 && aes_out[1] == 55 + 50 && aes_out[2] == 45 + 35;   /* graf_dragbox */
+    for (u16 i = 0; i < 5 && m[0] != 200; i++) {
+        aes_in[0] = MU_MESAG | MU_TIMER;
+        aes_in[14] = 300;
+        aes_in[15] = 0;
+        aes_from[0] = m;
+        aes(25);
+    }
+    ok &= m[0] == 200 && m[1] == one && m[3] == 1;
+    return ok && tell(one, 4) == 0;
+}
+
 /* void test_beside(void): called in user mode. */
 void test_beside(void)
 {
-    static const char *const names[] = { "accessory", "accessory lives on", "20 accessories", "accessory fails" };
-    int ok[4];
+    static const char *const names[] = { "accessory", "accessory lives on", "20 accessories", "accessory fails",
+                                         "appl_tplay while a box is dragged" };
+    int ok[5];
 
     ok[0] = loads();
     ok[1] = lives_on();
     ok[2] = many();
     ok[3] = fails();
+    ok[4] = plays();
     aes(19);
-    for (u16 i = 0; i < 4; i++)
+    for (u16 i = 0; i < 5; i++)
         check(names[i], ok[i]);
 }

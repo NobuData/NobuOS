@@ -11,7 +11,7 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 30.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 31.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 143 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
 draw round shapes, arcs, markers and wide lines, and write text in three sizes and four
 directions, with effects. It has a VT52 console, a keyboard and a mouse, reads and

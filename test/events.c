@@ -408,6 +408,96 @@ static int shapes(void)
     return ok && picture() == seen[0];
 }
 
+/* appl_trecord writes down a key, a click and a way of the mouse with the times between;
+   appl_tplay does them again, as fast as they were or faster */
+static int recording(void)
+{
+    static const struct act acts[] = { { 3, 'k', 0x1E }, { 4, 'b', 2 }, { 2, 'b', 0 }, { 3, 'm', 0, 90, 60 }, { 0, 0 } };
+    static const struct act enough[] = { { 3, 'k', 0x1E }, { 3, 's', 0x2A }, { 1, 's', 0x36 }, { 2, 's', 0xAA }, { 0, 's', 0xB6 },
+                                         { 0, 0 } };
+    static const struct act jump[] = { { 3, 'j', 0, 20, 10 }, { 2, 'b', 0 }, { 0, 0 } };
+    struct { u16 what; u32 value; } r[10], little[8];
+    u32 sum = 0, before, took;
+    int ok;
+
+    mouse_to(50, 40);
+    for (u16 i = 0; i < 10; i++)
+        r[i].what = 99;
+    play(acts);
+    aes_in[0] = 8;
+    aes_from[0] = r;
+    ok = aes(15) == 8 && r[8].what == 99;
+    finish_script();
+    for (u16 i = 0; i < 8; i += 2) {
+        ok &= r[i].what == 0 && r[i].value >= 10 && r[i].value < 400 && (u16)r[i].value % 5 == 0;
+        sum += r[i].value;
+    }
+    ok &= r[1].what == 3 && (u16)r[1].value == 0x1E61 && r[1].value >> 16 == 0;
+    ok &= r[4].value < r[2].value;          /* each time is from the thing before, and the release came sooner */
+    ok &= r[3].what == 1 && r[3].value == 0x10001 && r[5].what == 1 && r[5].value == 0x10000;
+    ok &= r[7].what == 2 && r[7].value == (60UL << 16 | 90);
+    /* the program that was in front got all of it as well */
+    ok &= aes(20) == 0x1E61 && button_event(1, 1, 1) == 1 && button_event(1, 1, 0) == 1;
+    ok &= multi(MU_KEYBD | MU_BUTTON | MU_TIMER, 1, 20) == MU_TIMER;
+
+    /* a press where the mouse has only just gone: the place is written down before it.
+       Room for four: the last one is the time before the release, and no more */
+    mouse_to(50, 40);
+    little[4].what = 99;
+    play(jump);
+    aes_in[0] = 4;
+    aes_from[0] = little;
+    ok &= aes(15) == 4 && little[0].what == 0 && little[1].what == 2 && little[1].value == (50UL << 16 | 70);
+    ok &= little[2].what == 1 && little[2].value == 0x10001 && little[3].what == 0 && little[4].what == 99;
+    finish_script();
+    ok &= button_event(1, 1, 1) == 1 && aes_out[1] == 70 && button_event(1, 1, 0) == 1;
+    aes_in[0] = 0;                          /* and for none */
+    ok &= aes(15) == 0;
+    /* both Shift keys end it: a key and the time before it, and the Shift keys are no keys */
+    play(enough);
+    aes_in[0] = 8;
+    aes_from[0] = little;
+    ok &= aes(15) == 2 && little[0].what == 0 && little[1].what == 3 && (u16)little[1].value == 0x1E61;
+    finish_script();
+    ok &= aes(20) == 0x1E61 && multi(MU_KEYBD | MU_TIMER, 1, 20) == MU_TIMER;
+
+    /* again, as slowly as it was: the mouse is where it went, and the key and the click wait */
+    mouse_to(10, 10);
+    before = Supexec(clock_200);
+    aes_in[0] = 8;
+    aes_in[1] = 100;
+    aes_from[0] = r;
+    ok &= aes(14) == 1;
+    took = (Supexec(clock_200) - before) * 5;
+    ok &= took >= sum && took < sum + 100;
+    ok &= aes(79) == 1 && aes_out[1] == 90 && aes_out[2] == 60 && aes_out[3] == 0;
+    ok &= aes(20) == 0x1E61 && button_event(1, 1, 1) == 1 && aes_out[1] == 10 && aes_out[2] == 10;
+    ok &= button_event(1, 1, 0) == 1 && multi(MU_KEYBD | MU_BUTTON | MU_TIMER, 1, 20) == MU_TIMER;
+
+    /* four times as fast; a speed of 0 is the speed it had; what is not known is left out */
+    r[8].what = 7;
+    r[9].what = 2;
+    r[9].value = 5UL << 16 | 7;
+    before = Supexec(clock_200);
+    aes_in[0] = 10;
+    aes_in[1] = 400;
+    aes_from[0] = r;
+    ok &= aes(14) == 1;
+    took = (Supexec(clock_200) - before) * 5;
+    ok &= took * 4 + 100 >= sum && took * 4 < sum + 200;     /* each wait may lose a tick */
+    ok &= aes(79) == 1 && aes_out[1] == 7 && aes_out[2] == 5;
+    ok &= aes(20) == 0x1E61 && button_event(1, 1, 1) == 1 && button_event(1, 1, 0) == 1;
+    before = Supexec(clock_200);
+    aes_in[0] = 2;
+    aes_in[1] = 0;
+    aes_from[0] = r;
+    ok &= aes(14) == 1;
+    took = (Supexec(clock_200) - before) * 5;
+    ok &= took >= r[0].value && took < r[0].value + 60 && aes(20) == 0x1E61;
+    aes_from[0] = 0;
+    return ok;
+}
+
 /* Called in user mode. */
 void test_aes(void)
 {
@@ -420,6 +510,7 @@ void test_aes(void)
     check("appl_write evnt_mesag", messages());
     check("two programs at once", two_programs());
     check("graf_mouse", shapes());
+    check("appl_trecord appl_tplay", recording());
     check("appl_exit", aes(19) == 1 && aes(24) == 0);
     Supexec(unhook);
 }
