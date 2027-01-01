@@ -15,6 +15,7 @@
         .text
         .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
         .globl  vdi_fill,vdi_area,vdi_how,vdi_missing,vdi_pline,vdi_thin
+        .globl  vdi_font,vdi_stamp
 
         .include "src/vdi.inc"
 
@@ -210,22 +211,15 @@ calls:  OP      1,v_opnwk
         .equ    S_Y,        6
         .equ    S_PIXEL,    8           | width in micrometers
         .equ    S_PENS,     10
-        .equ    S_FONT,     12          | offset of the font's measurements
+        .equ    S_FONT,     12          | its font: 2 small, 3 large
 screens:
-        .word   160,4,319,199,338,16,small-screens,0
-        .word   160,2,639,199,169,4,small-screens,0
-        .word   80,1,639,399,372,2,large-screens,0
-        | Font: height, then distances from the base line, then points
-        .equ    F_CELL,     0
-        .equ    F_TOP,      2
-        .equ    F_ASCENT,   4
-        .equ    F_HALF,     6
-        .equ    F_DESCENT,  8
-        .equ    F_BOTTOM,   10
-        .equ    F_POINT,    12
-        .equ    F_ALIGN,    14          | from the point given to the top line
-small:  .word   8,6,6,4,1,1,9, 6,2,0,7,7,0
-large:  .word   16,13,11,8,2,2,10, 13,5,2,15,15,0
+        .word   160,4,319,199,338,16,2,0
+        .word   160,2,639,199,169,4,2,0
+        .word   80,1,639,399,372,2,3,0
+        | The fonts; vdi.inc says what the numbers are
+tiny:   .word   6,4,4,3,1,1,8, 4,1,0,5,5,0, 6
+small:  .word   8,6,6,4,1,1,9, 6,2,0,7,7,0, 8
+large:  .word   16,13,11,8,2,2,10, 13,5,2,15,15,0, 8
 
 | The hardware color of each pen
 pens16: .byte   0,15,1,2,4,6,3,5,7,8,9,10,12,14,11,13
@@ -288,6 +282,8 @@ v_opnvwk:
         move.w  #1,W_MODE(a1)
         move.w  #1,W_EDGE(a1)
         clr.l   W_HALIGN(a1)
+        clr.l   W_TFONT(a1)         | the font of the screen, plain
+        clr.w   W_TROT(a1)
         clr.w   W_CLIP(a1)
         bsr     no_clip
         lea     W_USER(a1),a0
@@ -711,38 +707,87 @@ vst_alignment:
         RESULTS 0,2
         rts
 
-| There is one font in one size, upright and plain.  These say so.
-| short vst_rotation(short handle, short angle)
+| short vst_rotation(short handle, short angle)     in tenths of a degree, against the clock
+| Text goes right, up, left or down: the nearest of those.
 vst_rotation:
+        move.w  (a3),d0
+1:      tst.w   d0
+        bpl     2f
+        addi.w  #3600,d0
+        bra     1b
+2:      cmpi.w  #3600,d0
+        blt     3f
+        subi.w  #3600,d0
+        bra     2b
+3:      addi.w  #450,d0
+        andi.l  #0xFFFF,d0
+        divu    #900,d0
+        andi.w  #3,d0
+        move.w  d0,W_TROT(a1)
+        mulu    #900,d0
+        bra     answer
 | short vst_effects(short handle, short effects)
+| 1 bold, 2 light, 4 slanted, 8 underlined, 16 outlined
 vst_effects:
-        moveq   #0,d0
+        move.w  (a3),d0
+        andi.w  #0x1F,d0
+        move.w  d0,W_TFX(a1)
         bra     answer
 | short vst_font(short handle, short font)
 vst_font:
         moveq   #1,d0
         bra     answer
 | short vst_point(short handle, short point, short *w, short *h, short *cw, short *ch)
+| The largest of the three fonts that is not larger: 8, 9 or 10 points
 vst_point:
+        move.w  (a3),d0
+        moveq   #3,d1
+        cmpi.w  #10,d0
+        bge     1f
+        moveq   #2,d1
+        cmpi.w  #9,d0
+        bge     1f
+        moveq   #1,d1
+1:      move.w  d1,W_TFONT(a1)
         bsr     font
         move.w  F_POINT(a0),(a5)
         RESULTS 0,1
         bra     sizes
 | void vst_height(short handle, short height, short *w, short *h, short *cw, short *ch)
+| The same by the rows from the base line to the top: 4, 6 or 13
 vst_height:
+        move.w  2(a4),d0
+        moveq   #3,d1
+        cmpi.w  #13,d0
+        bge     1f
+        moveq   #2,d1
+        cmpi.w  #6,d0
+        bge     1f
+        moveq   #1,d1
+1:      move.w  d1,W_TFONT(a1)
         bsr     font
-sizes:  move.w  #7,(a6)
+sizes:  move.w  F_WIDE(a0),d0
+        move.w  d0,4(a6)
+        subq.w  #1,d0
+        move.w  d0,(a6)
         move.w  F_TOP(a0),2(a6)
-        move.w  #8,4(a6)
         move.w  F_CELL(a0),6(a6)
         RESULTS 2,0
         rts
 
-| -> a0 = measurements of the font.              changes d0
-font:   SCREEN  a0
+| a1 = workstation -> a0 = measurements of its font, d0 = which: 1 tiny, 2 small, 3 large
+| A workstation that has not chosen has the font of the screen.
+vdi_font:
+font:   move.w  W_TFONT(a1),d0
+        bne     1f
+        SCREEN  a0
         move.w  S_FONT(a0),d0
-        lea     screens(pc),a0
+1:      move.w  d0,-(sp)
+        subq.w  #1,d0
+        mulu    #F_SIZE,d0
+        lea     tiny(pc),a0
         adda.w  d0,a0
+        move.w  (sp)+,d0
         rts
 
 | void vqf_attributes(short handle, short out[5])
@@ -759,7 +804,9 @@ vqf_attributes:
 vqt_attributes:
         move.w  #1,(a5)+
         move.w  W_TPEN(a1),(a5)+
-        clr.w   (a5)+
+        move.w  W_TROT(a1),d0
+        mulu    #900,d0
+        move.w  d0,(a5)+
         move.l  W_HALIGN(a1),(a5)+
         move.w  W_MODE(a1),(a5)
         bsr     font
@@ -769,29 +816,19 @@ vqt_attributes:
 
 | void vqt_extent(short handle, char *text, short box[8])
 vqt_extent:
-        bsr     font
-        move.w  6(a2),d1
-        lsl.w   #3,d1
-        moveq   #0,d0
-        move.l  d0,(a6)+
-        move.w  d1,(a6)+
-        move.w  d0,(a6)+
-        move.w  d1,(a6)+
-        move.w  F_CELL(a0),(a6)+
-        move.w  d0,(a6)+
-        move.w  F_CELL(a0),(a6)
-        RESULTS 4,0
-        rts
+        jmp     text_extent
 
 | short vqt_width(short handle, short character, short *w, short *left, short *right)
 vqt_width:
+        jsr     text_sizes
+        move.w  d0,d2
         move.w  (a3),d0
         move.w  d0,d1
         subi.w  #32,d1
         cmpi.w  #96,d1
         blo     1f
         moveq   #-1,d0              | not in the font
-1:      move.w  #8,(a6)+
+1:      move.w  d2,(a6)+
         clr.w   (a6)+
         clr.l   (a6)+
         clr.l   (a6)
@@ -800,10 +837,10 @@ vqt_width:
 
 | void vqt_fontinfo(short handle, short *first, short *last, short distances[5], ...)
 vqt_fontinfo:
-        bsr     font
+        jsr     text_sizes
         move.w  #32,(a5)+
         move.w  #127,(a5)
-        move.w  #8,(a6)+
+        move.w  d0,(a6)+
         move.w  F_BOTTOM(a0),(a6)+
         clr.w   (a6)+
         move.w  F_DESCENT(a0),(a6)+
@@ -1083,7 +1120,11 @@ v_get_pixel:
         jmp     shapes_pixel
 
 | Generalized drawing primitives: contrl[5] says which.  The round ones are in shapes.s.
-v_gdp:  cmpi.w  #1,10(a2)
+v_gdp:  cmpi.w  #10,10(a2)
+        bne     1f
+        moveq   #1,d0               | v_justified
+        jmp     text_styled
+1:      cmpi.w  #1,10(a2)
         bne     v_round
 | void v_bar(short handle, short corners[4])
 | The edge is a solid line in the fill color.
@@ -1271,12 +1312,66 @@ copy:   move.l  a1,a5
 
 | -------------------------------------------------------------------- text ---
 
+| A picture of one plane in the color of text and the writing mode, clipped.
+| a0 = its words, d0 d1 = where, d2 d3 = how wide and high, d4 = bytes in a row of it,
+| a5 = workstation
+vdi_stamp:
+        movem.l d2-d7/a2-a3,-(sp)
+        move.l  a0,a2
+        move.w  d4,a3
+        move.w  d0,d6
+        move.w  d1,d7
+        add.w   d0,d2
+        subq.w  #1,d2
+        add.w   d1,d3
+        subq.w  #1,d3
+        CLIP    9f
+        move.w  W_MODE(a5),d5
+        move.w  W_TCOLOR(a5),d4
+        movem.w d0-d1/d6,-(sp)
+        moveq   #0,d6
+        OPERATIONS
+        move.l  d0,a1
+        movem.w (sp)+,d0-d1/d6
+        move.l  a1,-(sp)            | operations
+        SCREEN_KEEP
+        move.w  S_PLANES(a0),-(sp)
+        move.w  #1,-(sp)
+        move.w  S_LINE(a0),-(sp)
+        move.w  a3,-(sp)
+        move.l  _v_bas_ad.w,-(sp)
+        move.l  a2,-(sp)
+        sub.w   d0,d2
+        addq.w  #1,d2
+        sub.w   d1,d3
+        addq.w  #1,d3
+        movem.w d2-d3,-(sp)
+        movem.w d0-d1,-(sp)
+        sub.w   d6,d0
+        sub.w   d7,d1
+        movem.w d0-d1,-(sp)
+        pea     (sp)
+        bsr     blit_copy
+        lea     36(sp),sp
+9:      movem.l (sp)+,d2-d7/a2-a3
+        rts
+
 | void v_gtext(short handle, short x, short y, char *text)
 | Whole letters that are hidden are skipped.  If the rest is all visible, it goes
 | the short way; if not, the Blitter's edge masks cut the letters.
 v_gtext:
         move.l  a1,a5
-        moveq   #0,d7
+        move.w  W_TFX(a1),d0
+        or.w    W_TROT(a1),d0
+        bne     1f
+        move.w  W_TFONT(a1),d1
+        beq     2f
+        SCREEN  a0
+        cmp.w   S_FONT(a0),d1
+        beq     2f
+1:      moveq   #0,d0               | another size, effects or a direction: text.s
+        jmp     text_styled
+2:      moveq   #0,d7
         move.w  6(a2),d7            | letters
         beq     9f
         cmpi.w  #2047,d7

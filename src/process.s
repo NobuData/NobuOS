@@ -167,7 +167,7 @@ ptermres:
         move.l  run,d0
         bsr     mem_keep
         move.l  run,d0
-        bsr     vdi_keep
+        jsr     vdi_keep
         move.w  (sp)+,d0
         bra     finish
 | void Pterm(int code)
@@ -190,7 +190,7 @@ finish: lea     root_page,a0
         move.l  a3,d0
         bsr     mem_release
         move.l  a3,d0
-        bsr     vdi_release
+        jsr     vdi_release
         move.l  P_PARENT(a3),d0
         bne     1f
         jmp     aes_leave                   | an accessory: nobody waits for its result

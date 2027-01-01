@@ -35,4 +35,19 @@
         .equ    W_MSIZE,    86          | rows from the middle of a marker to its edge
         .equ    W_MPEN,     88
         .equ    W_MCOLOR,   90
+        .equ    W_TFONT,    92          | 0 the font of the screen, 1 tiny, 2 small, 3 large
+        .equ    W_TFX,      94          | effects
+        .equ    W_TROT,     96          | quarter turns against the clock
         .equ    W_SHIFT,    7           | 128 bytes each
+
+        | A font: rows, then distances from the base line, then points
+        .equ    F_CELL,     0
+        .equ    F_TOP,      2
+        .equ    F_ASCENT,   4
+        .equ    F_HALF,     6
+        .equ    F_DESCENT,  8
+        .equ    F_BOTTOM,   10
+        .equ    F_POINT,    12
+        .equ    F_ALIGN,    14          | from the point given to the top line, for each alignment
+        .equ    F_WIDE,     26          | columns
+        .equ    F_SIZE,     28

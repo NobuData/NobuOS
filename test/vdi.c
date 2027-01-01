@@ -1157,6 +1157,187 @@ static int contours(u16 cases)
     return ok && same();
 }
 
+/* a / b rounded down, and what is left over, which is not below 0; for b > 0 */
+static short shared(short a, short b, short *left)
+{
+    long wide_one = a;
+
+    __asm__("divs.w %1,%0" : "+d"(wide_one) : "d"(b));
+    *left = wide_one >> 16;
+    if (*left < 0) {
+        *left += b;
+        return (short)wide_one - 1;
+    }
+    return (short)wide_one;
+}
+
+/* The picture of a text, a byte for each pixel, 1024 in a row; and one more to outline it */
+#define CELLS 0x38000UL
+#define RINGS 0x40000UL
+
+static u8 *cell(u32 map, short u, short v)
+{
+    return (u8 *)map + ((u32)(u16)v << 10) + u;
+}
+
+/* Text in the three fonts, with effects, in four directions, and spread out */
+static int styled(u16 cases)
+{
+    extern const u8 font6x6[];
+    static const u8 tops[3] = { 4, 6, 13 }, rows[3] = { 6, 8, 16 }, columns[3] = { 6, 8, 8 };
+    static const u8 up[3][6] = { { 4, 1, 0, 5, 5, 0 }, { 6, 2, 0, 7, 7, 0 }, { 13, 5, 2, 15, 15, 0 } };
+    short letters[130];
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 f = n % 3, fx = n % 4 == 0 ? 0 : n % 7 == 3 ? 1 << (n % 5) : rnd() & 31, turn = n % 5 < 2 ? 0 : below(4);
+        u16 spread = (n & 3) == 3, count = 1 + below(n % 6 != 5 ? 24 : fx & 1 ? 128 : 110), color = below(20), mode = 1 + below(4);
+        u16 h = below(3), v = below(6), by_words = rnd() & 1, by_letters = rnd() & 1;
+        u16 adv = columns[f] + (fx & 1), ch = rows[f], out = fx >> 4 & 1, lean = fx & 4 ? (ch - 1) >> 1 : 0, length, wide, high;
+        short x = around(screen_w[rez]), y = around(screen_h[rez]), to = 1 + below(n % 9 == 8 ? 1100 : 300);
+        short more = 0, first = 0, how = 0, at = 0, angle = turn * 900 + (short)below(900) - 450, du, dv;
+        const u8 *font = f == 0 ? font6x6 : f == 1 ? font8x8 : font8x16;
+
+        random_clip();
+        if (n & 1) {
+            if (vdi1(107, 8 + f + (f == 2 ? below(9) : 0)) != (short)(8 + f))
+                return 0;
+        } else {
+            ptsin[0] = 0;
+            ptsin[1] = tops[f] + (f == 0 ? 1 : f == 1 ? below(7) : below(30));
+            vdi(12, 1, 0);
+        }
+        if (ptsout[0] != columns[f] - 1 || ptsout[1] != tops[f] || ptsout[2] != columns[f] || ptsout[3] != ch)
+            return 0;
+        if (vdi1(106, fx | (rnd() & 0xFFE0)) != (short)fx || vdi1(13, n % 11 == 10 ? angle + 3600 : angle) != (short)(turn * 900))
+            return 0;
+        vdi1(22, color);
+        vdi1(32, mode);
+        intin[0] = h;
+        intin[1] = v;
+        vdi(39, 0, 2);
+        vdi(38, 0, 0);
+        if (intout[2] != (short)(turn * 900) || ptsout[2] != columns[f] || ptsout[3] != ch)
+            return 0;
+        for (u16 i = 0; i < count; i++)
+            letters[i] = n % 5 == 4 ? rnd() : below(4) ? 32 + below(96) : 32;
+        for (u16 i = 0; i < count; i++)
+            intin[i] = letters[i];
+        vdi(116, 0, count);                 /* vqt_extent */
+        wide = times(count, adv) + lean + 2 * out;
+        high = ch + 2 * out;
+        {
+            static const u8 corner[4][8] = { { 0, 0, 1, 0, 1, 2, 0, 2 }, { 2, 0, 2, 1, 0, 1, 0, 0 },
+                                             { 1, 2, 0, 2, 0, 0, 1, 0 }, { 0, 1, 0, 0, 2, 0, 2, 1 } };
+
+            for (u16 i = 0; i < 8; i++)
+                if (ptsout[i] != (short)(corner[turn][i] == 0 ? 0 : corner[turn][i] == 1 ? wide : high))
+                    return 0;
+        }
+
+        start_from_noise();
+        if (spread) {
+            intin[0] = by_words;
+            intin[1] = by_letters;
+            for (u16 i = 0; i < count; i++)
+                intin[2 + i] = letters[i];
+            ptsin[0] = x;
+            ptsin[1] = y;
+            ptsin[2] = to;
+            ptsin[3] = 0;
+            contrl[5] = 10;
+            vdi(11, 2, count + 2);          /* v_justified */
+        } else {
+            ptsin[0] = x;
+            ptsin[1] = y;
+            vdi(8, 1, count);
+        }
+
+        /* The model */
+        if (count > (u16)nearest(1000 - (adv >> 1), adv))       /* 1000 / adv, rounded down */
+            count = nearest(1000 - (adv >> 1), adv);
+        length = times(count, adv);
+        if (spread && to <= 1000) {
+            short places = 0;
+
+            if (by_words)
+                for (u16 i = 0; i < count; i++)
+                    places += letters[i] == 32;
+            how = places ? 1 : 0;
+            if (!how && by_letters && count > 1) {
+                places = count - 1;
+                how = 2;
+            }
+            if (how) {
+                more = shared(to - (short)length, places, &first);
+                if ((short)adv + more < (how == 2))
+                    how = more = first = 0;
+                else
+                    length = to;
+            }
+        }
+        wide = length + lean + 2 * out;
+        for (u16 r = 0; r < high; r++)
+            for (u16 c = 0; c < wide; c++)
+                *cell(CELLS, c, r) = 0;
+        for (u16 i = 0; i < count; i++) {
+            u16 c = letters[i];
+            const u8 *glyph = font + times(c >= 32 && c < 128 ? c - 32 : 0, ch);
+
+            for (u16 r = 0; r < ch; r++)
+                for (u16 k = 0; k < 9; k++) {
+                    int on = k < 8 && glyph[r] >> (7 - k) & 1;
+
+                    if ((fx & 1) && k > 0 && glyph[r] >> (8 - k) & 1)
+                        on = 1;
+                    if ((fx & 2) && ((at + k + r) & 1))
+                        on = 0;
+                    if (on)
+                        *cell(CELLS, out + at + k + (fx & 4 ? (ch - 1 - r) >> 1 : 0), out + r) = 1;
+                }
+            at += adv;
+            if (how == 2 || (how == 1 && letters[i] == 32)) {
+                at += more;
+                if (first) {
+                    first--;
+                    at++;
+                }
+            }
+        }
+        if (fx & 8)
+            for (u16 c = 0; c < length; c++)
+                *cell(CELLS, out + c, out + ch - 1) = 1;
+        if (out) {
+            for (short r = 0; r < (short)high; r++)
+                for (short c = 0; c < (short)wide; c++) {
+                    int near = 0;
+
+                    for (short j = -1; j <= 1; j++)
+                        for (short i = -1; i <= 1; i++)
+                            if (r + j >= 0 && r + j < (short)high && c + i >= 0 && c + i < (short)wide)
+                                near |= *cell(CELLS, c + i, r + j);
+                    *cell(RINGS, c, r) = near && !*cell(CELLS, c, r);
+                }
+            for (u16 r = 0; r < high; r++)
+                for (u16 c = 0; c < wide; c++)
+                    *cell(CELLS, c, r) = *cell(RINGS, c, r);
+        }
+        du = -(short)(out + (h == 0 ? 0 : h == 1 ? length >> 1 : length));
+        dv = -(short)(up[f][v] + out);
+        color = color_of(color);
+        for (short r = 0; r < (short)high; r++)
+            for (short c = 0; c < (short)wide; c++) {
+                short a = du + c, b = dv + r;
+
+                pixel(turn == 0 ? x + a : turn == 1 ? x + b : turn == 2 ? x - a : x - b,
+                      turn == 0 ? y + b : turn == 1 ? y - a : turn == 2 ? y - b : y + a,
+                      *cell(CELLS, c, r), mode, color, 0);
+            }
+        if (!same())
+            return 0;
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------- mouse --- */
 
 /* As if the controller had sent it: 1 = right button, 2 = left */
@@ -1381,7 +1562,7 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[14];
+static u16 passed[15];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
@@ -1395,6 +1576,7 @@ static void draw_all(short handle)
     passed[11] += wides(70);
     passed[12] += markers(50);
     passed[13] += contours(32);
+    passed[14] += styled(90);
     passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
@@ -1435,6 +1617,7 @@ void test_vdi(void)
     check("vsl_width vsl_ends, wide lines", passed[11] == 3);
     check("v_pmarker vsm_type _height _color vqm_attributes", passed[12] == 3);
     check("v_contourfill", passed[13] == 3);
+    check("text: sizes, effects, directions, v_justified", passed[14] == 3);
     check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);
@@ -1461,14 +1644,19 @@ void test_vdi(void)
     check("vq_key_s", intout[0] == 0 && contrl[4] == 1);
     vdi1(102, 1);
     check("vq_extnd", intout[4] == (short)planes && intout[19] == 0 && ptsout[2] == (short)screen_w[rez] - 1);
-    vdi1(12, 0);
+    ptsin[0] = 0;
+    ptsin[1] = rez == 2 ? 13 : 6;
+    vdi(12, 1, 0);
     ok = contrl[2] == 2 && ptsout[2] == 8 && ptsout[3] == (rez == 2 ? 16 : 8);
     vdi(116, 0, 5);
     check("text sizes", ok && ptsout[4] == 40 && ptsout[5] == ptsout[7] && ptsout[5] == (rez == 2 ? 16 : 8));
 
-    ok = vdi1(13, 900) == 0 && vdi1(106, 31) == 0 && vdi1(21, 5) == 1;
-    ok &= vdi1(107, 10) == (rez == 2 ? 10 : 9) && contrl[2] == 2 && contrl[4] == 1 && ptsout[2] == 8;
-    check("one plain font", ok);
+    ok = vdi1(13, 900) == 900 && vdi1(13, 1340) == 900 && vdi1(13, -460) == 2700 && vdi1(13, 0) == 0;
+    ok &= vdi1(106, 0x3F) == 31 && vdi1(106, 0) == 0 && vdi1(21, 5) == 1;
+    ok &= vdi1(107, 10) == 10 && contrl[2] == 2 && contrl[4] == 1 && ptsout[2] == 8 && ptsout[3] == 16;
+    ok &= vdi1(107, 9) == 9 && ptsout[3] == 8 && vdi1(107, 8) == 8 && ptsout[2] == 6 && ptsout[3] == 6;
+    ok &= vdi1(107, 3) == 8 && vdi1(107, 99) == 10 && vdi1(107, rez == 2 ? 10 : 9) == (rez == 2 ? 10 : 9);
+    check("three fonts, effects, four directions", ok);
     ok = vdi1(117, 'A') == 'A' && ptsout[0] == 8 && contrl[2] == 3 && vdi1(117, 200) == -1;
     vdi(131, 0, 0);
     ok &= intout[0] == 32 && intout[1] == 127 && ptsout[0] == 8 && contrl[2] == 5 && contrl[4] == 2 &&
