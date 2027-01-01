@@ -1097,8 +1097,13 @@ static int contours(u16 cases)
         }
         sx = x1 + below(x2 - x1 + 1);
         sy = scene == 2 ? middle : y1 + below(y2 - y1 + 1);
-        if (n % 11 == 10)
-            sx = x1 - 1;                    /* not in the clipping rectangle: nothing */
+        if (n % 6 == 5)                     /* not in the clipping rectangle, on each side: nothing */
+            switch (n / 6 & 3) {
+            case 0: sx = x1 - 1; break;
+            case 1: sx = x2 + 1; break;
+            case 2: sy = y1 - 1; break;
+            case 3: sy = y2 + 1; break;
+            }
         edge = n & 4 ? -1 : scene ? pb : below(pens + 2);
 
         for (u16 i = 0; i < 16; i++)
@@ -1115,6 +1120,21 @@ static int contours(u16 cases)
         if (!same())
             return 0;
     }
+
+    /* Stairs at the right edge of the screen: every row ends with 16 pixels that may be
+       filled, begins somewhere else than the row above it, and is reached only from there. */
+    clip_to(0, 20, screen_w[rez] - 1, 31);
+    start_from_noise();
+    for (short y = 20; y < 32; y++)
+        for (short x = 0; x < (short)screen_w[rez]; x++)
+            both(x, y, x < (short)screen_w[rez] - 20 - 10 * (y - 20) ? color_of(1) : 0);
+    vdi1(23, 1);
+    vdi1(25, 1);
+    vdi1(32, 3);
+    contour(screen_w[rez] - 5, 20, 1);
+    slow_contour(screen_w[rez] - 5, 20, 1, 1, 0, 3, color_of(1));
+    if (!same())
+        return 0;
 
     /* A program that has all the memory: a small rectangle is still filled, a large one is not */
     all = Malloc(-1L);
