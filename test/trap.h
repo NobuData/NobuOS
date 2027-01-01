@@ -45,6 +45,7 @@
 #define Setcolor(i, c)        ((short)T_www(14, 7, i, c))
 #define Mfpint(n, v)          T_wwl(14, 13, n, v)
 #define Random()              T_w(14, 17)
+#define Kbdvbase()            T_w(14, 34)
 #define Jdisint(n)            T_ww(14, 26, n)
 #define Jenabint(n)           T_ww(14, 27, n)
 #define Giaccess(d, r)        ((unsigned char)T_www(14, 28, d, r))

@@ -11,7 +11,7 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 31.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 32.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 143 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
 draw round shapes, arcs, markers and wide lines, and write text in three sizes and four
 directions, with effects. It has a VT52 console, a keyboard and a mouse, reads and
@@ -28,7 +28,9 @@ their kind, and the windows are back after a restart. See
 [the plan](https://github.com/NobuData/NobuOS/issues/24) for what comes next.
 
 **[Try it in your browser](https://nobudata.github.io/NobuOS/)**: the newest ROM in an
-emulated STE. It is made by [web/build.sh](web/README.md).
+emulated STE. It is made by [web/build.sh](web/README.md). The page also has the ROM and its hard
+disk image as downloads; the folder `TESTS` on that disk is a [test suite](#tests) that
+checks the ROM on the machine it is run on.
 
 ## Build and run
 
@@ -180,10 +182,14 @@ program to use; build.sh in the same folder says which version the patch is for.
     make build/panes.prg build/panes.rsc          # windows
     make build/clock.acc build/memory.prg         # an accessory; one for the AUTO folder
 
-    make tos-test                         # build/calltest.prg
+    make suite                            # build/suite/CALLS.TOS and VDI.TOS
 
-builds the same checks as a program. Run it on another TOS to check the tests
-themselves; it writes `RESULT.TXT`.
+builds the test suite: the system call tests and the drawing tests as programs, which
+check the ROM of the machine they are started on. Nothing of them is in the ROM. They are in
+the folder `TESTS` of the hard disk image that the [web page](https://nobudata.github.io/NobuOS/)
+runs and offers as a download, with a [README](test/SUITE.txt) that says what each one does.
+CALLS.TOS checks what every TOS has to do, so it also runs on another TOS, to check the
+tests themselves. Each program saves its list of results beside itself.
 
     make build/bench.prg                  # time the system calls, on any TOS
     make B=build/bench PROGRAM=bench      # the same as a ROM
