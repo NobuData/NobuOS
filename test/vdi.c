@@ -314,12 +314,51 @@ static short divided(long n, u16 by)
     return low;
 }
 
-/* v_fillarea: from crossing to crossing in every row, then the outline */
+/* A filled area as the model sees it: from crossing to crossing in every row, then the outline */
+static void slow_area(const short *p, u16 count, u16 inside, const u16 *pattern, u16 mode, u16 color, u16 edge)
+{
+    short top = p[1], bottom = p[1];
+
+    for (u16 i = 0; i < count; i++) {
+        top = lower(top, p[2 * i + 1]);
+        bottom = higher(bottom, p[2 * i + 1]);
+    }
+    for (short y = higher(top, clip[1]); y < bottom && y <= clip[3]; y++) {
+        short xs[32], found = 0;
+
+        for (u16 i = 0; i < count; i++) {
+            u16 j = i + 1 == count ? 0 : i + 1;
+            short x1 = p[2 * i], y1 = p[2 * i + 1], x2 = p[2 * j], y2 = p[2 * j + 1], x, at;
+
+            if (y1 > y2) {
+                x1 = p[2 * j]; y1 = p[2 * j + 1]; x2 = p[2 * i]; y2 = p[2 * i + 1];
+            }
+            if (y < y1 || y >= y2 || found == 32)
+                continue;
+            x = x1 + divided(muls(y - y1, 2 * (x2 - x1)) + (y2 - y1), 2 * (y2 - y1));
+            for (at = found++; at > 0 && xs[at - 1] > x; at--)
+                xs[at] = xs[at - 1];
+            xs[at] = x;
+        }
+        for (short i = 0; i + 1 < found; i += 2)
+            for (short x = higher(xs[i], clip[0]); x <= xs[i + 1] && x <= clip[2]; x++)
+                pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
+    }
+    if (edge && mode != 4)
+        for (u16 i = 0; i < count; i++) {
+            u16 j = i + 1 == count ? 0 : i + 1;
+            short side[4] = { p[2 * i], p[2 * i + 1], p[2 * j], p[2 * j + 1] };
+
+            slow_line(side, 0xFFFF, 0, mode, color, mode == 3);
+        }
+}
+
+/* v_fillarea */
 static int areas(u16 cases)
 {
     for (u16 n = 0; n < cases; n++) {
         u16 count = n % 13 == 5 ? 1 + below(2) : 3 + below(5), inside, mode, color, edge, user[16];
-        short p[16], top, bottom;
+        short p[16];
         const u16 *pattern;
 
         random_clip();
@@ -349,44 +388,11 @@ static int areas(u16 cases)
             }
             break;
         }
-        top = bottom = p[1];
-        for (u16 i = 0; i < count; i++) {
-            ptsin[2 * i] = p[2 * i];
-            ptsin[2 * i + 1] = p[2 * i + 1];
-            top = lower(top, p[2 * i + 1]);
-            bottom = higher(bottom, p[2 * i + 1]);
-        }
+        for (u16 i = 0; i < 2 * count; i++)
+            ptsin[i] = p[i];
         start_from_noise();
         vdi(9, count, 0);
-
-        for (short y = higher(top, clip[1]); y < bottom && y <= clip[3]; y++) {
-            short xs[8], found = 0;
-
-            for (u16 i = 0; i < count; i++) {
-                u16 j = i + 1 == count ? 0 : i + 1;
-                short x1 = p[2 * i], y1 = p[2 * i + 1], x2 = p[2 * j], y2 = p[2 * j + 1], x, at;
-
-                if (y1 > y2) {
-                    x1 = p[2 * j]; y1 = p[2 * j + 1]; x2 = p[2 * i]; y2 = p[2 * i + 1];
-                }
-                if (y < y1 || y >= y2)
-                    continue;
-                x = x1 + divided(muls(y - y1, 2 * (x2 - x1)) + (y2 - y1), 2 * (y2 - y1));
-                for (at = found++; at > 0 && xs[at - 1] > x; at--)
-                    xs[at] = xs[at - 1];
-                xs[at] = x;
-            }
-            for (short i = 0; i + 1 < found; i += 2)
-                for (short x = higher(xs[i], clip[0]); x <= xs[i + 1] && x <= clip[2]; x++)
-                    pixel(x, y, inside == 1 || (inside > 1 && pattern[y & 15] >> (15 - (x & 15)) & 1), mode, color, 0);
-        }
-        if (edge && mode != 4)
-            for (u16 i = 0; i < count; i++) {
-                u16 j = i + 1 == count ? 0 : i + 1;
-                short side[4] = { p[2 * i], p[2 * i + 1], p[2 * j], p[2 * j + 1] };
-
-                slow_line(side, 0xFFFF, 0, mode, color, mode == 3);
-            }
+        slow_area(p, count, inside, pattern, mode, color, edge);
         if (!same())
             return 0;
     }
@@ -530,6 +536,119 @@ static int rounds(u16 cases)
             if (contrl[4] != 2 || intout[0] != bits || color_of(intout[1]) != (u16)bits || (!bits && intout[1]))
                 return 0;
         }
+    }
+    return 1;
+}
+
+/* The sine of any angle in tenths of a degree, 32767 for one */
+static short sine(short angle)
+{
+    extern const short sines[901];
+    short minus = 0, value;
+
+    while (angle < 0)
+        angle += 3600;
+    while (angle >= 3600)
+        angle -= 3600;
+    if (angle >= 1800) {
+        angle -= 1800;
+        minus = 1;
+    }
+    value = sines[angle > 900 ? 1800 - angle : angle];
+    return minus ? -value : value;
+}
+
+/* Arcs are lines through points on the ellipse, pies are filled areas with them and the
+   middle.  The table of sines is the ROM's, so it is looked at first. */
+static int arcs(u16 cases)
+{
+    static const u16 types[] = { 0xFFFF, 0xFFF0, 0xC0C0, 0xFF18, 0xFF00, 0xF191 };
+    static const u16 width[] = { 338, 169, 372 };
+    static const short known[] = { 0, 0, 100, 5690, 450, 23170, 600, 28377, 900, 32767, 1, 57, 899, 32767 };
+
+    for (u16 i = 0; i < 14; i += 2)
+        if (sine(known[i]) != known[i + 1] || sine(known[i] + 1800) != -known[i + 1] || sine(1800 - known[i]) != known[i + 1] ||
+            sine(-known[i]) != -known[i + 1])
+            return 0;
+    for (short i = 1; i <= 900; i++)
+        if (sine(i) < sine(i - 1))
+            return 0;
+
+    for (u16 n = 0; n < cases; n++) {
+        u16 kind = n % 4, pie = kind & 1, inside, mode, color, edge, user[16], a = below(n % 6 == 4 ? 300 : 60), b = below(60);
+        u16 type = 1 + below(7), dashes = rnd(), at = 0, steps, most, count = 0;
+        short x = around(screen_w[rez]), y = around(screen_h[rez]), from = (short)below(3600), to = (short)below(3600), far;
+        short p[2 * 122];
+        const u16 *pattern;
+        int closed;
+
+        switch (n % 7) {                    /* the special ones */
+        case 1: to = from; break;                                   /* all the way round */
+        case 2: from = 0; to = 3600; break;
+        case 3: from -= 7200; to += 7200; break;
+        case 4: to = from + 1; break;                               /* next to nothing */
+        case 5: from = 900 * (short)below(4); to = 900 * (short)below(5); break;
+        }
+        random_clip();
+        pattern = fill_at_random(n, user, &inside, &mode, &color, &edge);
+        if (!pie) {
+            color = below(20);
+            vdi1(113, dashes);
+            vdi1(15, type);
+            vdi1(17, color);
+            color = color_of(color);
+        }
+        start_from_noise();
+        intin[0] = from;
+        intin[1] = to;
+        if (kind < 2) {                     /* of a circle */
+            b = 0;
+            while (mulu(b + 1, 372) <= mulu(a, width[rez]) + 186)
+                b++;
+            ptsin[0] = x; ptsin[1] = y; ptsin[2] = ptsin[3] = ptsin[4] = ptsin[5] = ptsin[7] = 0;
+            ptsin[6] = a;
+            contrl[5] = 2 + pie;
+            vdi(11, 4, 2);
+        } else {
+            corners(x, y, a, b);
+            contrl[5] = 6 + pie;
+            vdi(11, 2, 2);
+        }
+
+        while (from < 0) from += 3600;
+        while (from >= 3600) from -= 3600;
+        while (to < 0) to += 3600;
+        while (to >= 3600) to -= 3600;
+        far = to - from;
+        if (far <= 0)
+            far += 3600;
+        most = lower(120, 16 + (higher(a, b) >> 1));
+        for (steps = 1; mulu(steps, 3600) < mulu(most, far); steps++)
+            ;
+        if (pie) {
+            p[0] = x;
+            p[1] = y;
+            count = 1;
+        }
+        for (u16 i = 0; i <= steps; i++, count++) {
+            u32 part = mulu(i, far);
+            short angle;
+
+            __asm__("divu.w %1,%0" : "+d"(part) : "d"(steps));
+            angle = from + (short)part;
+            p[2 * count] = x + (short)((muls(a, sine(angle + 900)) + 16384) >> 15);
+            p[2 * count + 1] = y - (short)((muls(b, sine(angle)) + 16384) >> 15);
+        }
+        if (pie) {
+            slow_area(p, count, inside, pattern, mode, color, edge);
+        } else {
+            closed = count > 2 && p[2 * count - 2] == p[0] && p[2 * count - 1] == p[1];
+            for (u16 i = 0; i + 1 < count; i++)
+                at = slow_line(p + 2 * i, type == 7 ? dashes : types[type - 1], at, mode, color,
+                               mode == 3 && (i + 2 < count || closed));
+        }
+        if (!same())
+            return 0;
     }
     return 1;
 }
@@ -758,7 +877,7 @@ static int copies(u16 opcode, u16 cases)
 }
 
 /* Everything drawn, in one format */
-static u16 passed[10];
+static u16 passed[11];
 static void draw_all(short handle)
 {
     contrl[6] = handle;
@@ -768,6 +887,7 @@ static void draw_all(short handle)
     passed[6] += lines(330);
     passed[8] += areas(70);
     passed[9] += rounds(60);
+    passed[10] += arcs(60);
     passed[7] += pointer();
     passed[3] += copies(109, 72);
     passed[4] += copies(121, 40);
@@ -804,6 +924,7 @@ void test_vdi(void)
     check("v_pline", passed[6] == 3);
     check("v_fillarea", passed[8] == 3);
     check("v_circle v_ellipse v_rbox v_rfbox v_get_pixel", passed[9] == 3);
+    check("v_arc v_pieslice v_ellarc v_ellpie", passed[10] == 3);
     check("mouse pointer", passed[7] == 3);
     check("vro_cpyfm", passed[3] == 3);
     check("vrt_cpyfm", passed[4] == 3);

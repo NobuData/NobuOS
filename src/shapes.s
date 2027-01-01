@@ -24,7 +24,7 @@
         .include "src/hw.inc"
         .include "src/vdi.inc"
         .text
-        .globl  shapes_fillarea,shapes_round,shapes_pixel
+        .globl  shapes_fillarea,shapes_round,shapes_pixel,sines
 
         .equ    MOST,       512         | corners; they have the 8 KB below _membot
         .equ    ROOM,       0x2000
@@ -268,7 +268,7 @@ outline:
         .equ    R_OUT,      -136
         .equ    R_SIZE,     136
 
-| Generalized drawing primitives 4, 5, 8 and 9.  a1 = workstation, a2 = contrl, a4 = ptsin
+| Generalized drawing primitives 2 to 9.  a1 = workstation, a2 = contrl, a3 = intin, a4 = ptsin
 shapes_round:
         move.l  a1,a5
         move.w  10(a2),d0
@@ -280,6 +280,14 @@ shapes_round:
         beq     rounded
         cmpi.w  #9,d0
         beq     rounded
+        cmpi.w  #2,d0
+        beq     arc
+        cmpi.w  #3,d0
+        beq     arc
+        cmpi.w  #6,d0
+        beq     arc
+        cmpi.w  #7,d0
+        beq     arc
         jmp     vdi_missing
 
 | void v_circle(short handle, short x, short y, short radius)
@@ -658,6 +666,157 @@ edge:   tst.w   R_ESKIP(a6)
         moveq   #0,d6
         jmp     vdi_fill
 9:      rts
+
+| ----------------------------------------------------------- arcs and pies ---
+
+| An arc is a line through points on the ellipse, and a pie is the filled area with
+| those points and the middle as its corners.  So arcs have the line's type, and pies
+| the pattern and the outline of a filled area.  All the way round there are
+| 16 + half the larger radius steps, at most 120; then the line is nowhere a fifth of
+| a pixel from the ellipse.  Angles are tenths of a degree, counted against the clock
+| from the right; the arc goes from the first to the second, and all the way round
+| if they are the same.
+        .equ    A_MOST,     122         | points: the middle, and 121 on the arc
+        .equ    A_ID,       -2
+        .equ    A_X,        -4
+        .equ    A_Y,        -6
+        .equ    A_A,        -8
+        .equ    A_B,        -10
+        .equ    A_PTS,      -12-4*A_MOST
+        .equ    A_SIZE,     12+4*A_MOST
+
+| void v_arc(short handle, short x, short y, short radius, short from, short to)
+| void v_pieslice(...)                                 the same, filled
+| void v_ellarc(short handle, short x, short y, short xradius, short yradius, short from, short to)
+| void v_ellpie(...)                                   the same, filled
+arc:    link    a6,#-A_SIZE
+        move.w  d0,A_ID(a6)
+        move.w  (a4),A_X(a6)
+        move.w  2(a4),A_Y(a6)
+        btst    #2,d0
+        bne     1f
+        move.w  12(a4),d0               | a circle: as round as the monitor shows it
+        bsr     radius
+        move.w  d0,A_A(a6)
+        bsr     aspect
+        move.w  d0,A_B(a6)
+        bra     2f
+1:      move.w  4(a4),d0
+        bsr     radius
+        move.w  d0,A_A(a6)
+        move.w  6(a4),d0
+        bsr     radius
+        move.w  d0,A_B(a6)
+2:      move.w  (a3),d0
+        bsr     turn
+        move.w  d0,d6                   | d6 = where it begins
+        move.w  2(a3),d0
+        bsr     turn
+        sub.w   d6,d0
+        bgt     3f
+        addi.w  #3600,d0
+3:      move.w  d0,d5                   | d5 = how far it goes, 1 to 3600
+        move.w  A_A(a6),d0
+        cmp.w   A_B(a6),d0
+        bge     4f
+        move.w  A_B(a6),d0
+4:      lsr.w   #1,d0
+        addi.w  #16,d0
+        cmpi.w  #120,d0
+        bls     5f
+        moveq   #120,d0
+5:      mulu    d5,d0
+        addi.l  #3599,d0
+        divu    #3600,d0
+        move.w  d0,d7                   | d7 = steps, at least 1
+
+        lea     A_PTS(a6),a0
+        btst    #0,A_ID+1(a6)
+        beq     6f
+        move.w  A_X(a6),(a0)+           | a pie begins in the middle
+        move.w  A_Y(a6),(a0)+
+6:      moveq   #0,d4
+        moveq   #15,d1
+7:      move.w  d4,d0
+        mulu    d5,d0
+        divu    d7,d0
+        add.w   d6,d0                   | the angle of this point
+        cmpi.w  #3600,d0
+        blo     8f
+        subi.w  #3600,d0
+8:      move.w  d0,d3
+        addi.w  #900,d0                 | the cosine is the sine a quarter further
+        cmpi.w  #3600,d0
+        blo     9f
+        subi.w  #3600,d0
+9:      bsr     sine
+        muls    A_A(a6),d0
+        addi.l  #16384,d0
+        asr.l   d1,d0
+        add.w   A_X(a6),d0
+        move.w  d0,(a0)+
+        move.w  d3,d0
+        bsr     sine
+        muls    A_B(a6),d0
+        addi.l  #16384,d0
+        asr.l   d1,d0
+        neg.w   d0                      | up is less
+        add.w   A_Y(a6),d0
+        move.w  d0,(a0)+
+        addq.w  #1,d4
+        cmp.w   d7,d4
+        bls     7b
+
+        addq.w  #1,d7                   | points
+        lea     A_PTS(a6),a4
+        move.l  a5,a1
+        btst    #0,A_ID+1(a6)
+        bne     10f
+        move.w  d7,-(sp)                | what v_pline reads of contrl
+        clr.w   -(sp)
+        move.l  sp,a2
+        jsr     vdi_pline
+        bra     11f
+10:     addq.w  #1,d7
+        move.w  d7,-(sp)
+        clr.w   -(sp)
+        move.l  sp,a2
+        bsr     shapes_fillarea
+11:     addq.l  #4,sp
+        unlk    a6
+        rts
+
+| d0 = any angle -> d0 = the same from 0 to 3599
+turn:   tst.w   d0
+        bpl     2f
+1:      addi.w  #3600,d0
+        bmi     1b
+2:      cmpi.w  #3600,d0
+        blt     3f
+        subi.w  #3600,d0
+        bra     2b
+3:      rts
+
+| d0 = an angle from 0 to 3599 -> d0 = its sine, 32767 for one      changes d2/a1
+sine:   moveq   #0,d2
+        cmpi.w  #1800,d0
+        blo     1f
+        subi.w  #1800,d0
+        moveq   #1,d2
+1:      cmpi.w  #900,d0
+        bls     2f
+        neg.w   d0
+        addi.w  #1800,d0
+2:      add.w   d0,d0
+        lea     sines(pc),a1
+        move.w  (a1,d0.w),d0
+        tst.w   d2
+        beq     3f
+        neg.w   d0
+3:      rts
+
+| const short sines[901]: the sine of every tenth of a degree up to 90
+sines:  .include "build/sines.inc"
 
 | ------------------------------------------------------------------ pixels ---
 

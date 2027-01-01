@@ -14,7 +14,7 @@
         .include "src/hw.inc"
         .text
         .globl  vdi_init,vdi_release,vdi_keep,gem,vdi_direct,patterns,hatches,pen
-        .globl  vdi_fill,vdi_area,vdi_how,vdi_missing
+        .globl  vdi_fill,vdi_area,vdi_how,vdi_missing,vdi_pline
 
         .include "src/vdi.inc"
 
@@ -810,6 +810,7 @@ vq_color:
 | void v_pline(short handle, short count, short points[])
 | Dashes go on around the corners.  With XOR, the lines leave out the point they
 | share with the next one, because drawing it twice would remove it.
+vdi_pline:                              | shapes.s draws arcs with it
 v_pline:
         move.l  a1,a5
         move.w  2(a2),d7

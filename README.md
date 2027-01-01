@@ -11,16 +11,16 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 26.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 143 system calls and 54 VDI calls, which now fill areas and draw circles, ellipses
-and round boxes. It has a VT52 console, a keyboard and a mouse, reads and writes
-floppies, and hard disks on the ACSI port, and starts TOS programs from them, those in
-the AUTO folder first. The AES gives them events and messages, resource files, objects,
-a menu bar, dialogs, alerts, a file selector and windows, with desk accessories beside
-them. A desktop with a dock shows the drives and what is on them, and starts programs.
-Files and folders are copied and moved with the mouse, and renamed in place; it makes
-folders and formats floppies. What is thrown away goes to a trash can first. System
-Settings, in the first menu of every program, change the mouse, the colors, the
+**Status: milestone 27.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 143 system calls and 58 VDI calls, which fill areas and draw circles, ellipses,
+round boxes, arcs and pies. It has a VT52 console, a keyboard and a mouse, reads and
+writes floppies, and hard disks on the ACSI port, and starts TOS programs from them,
+those in the AUTO folder first. The AES gives them events and messages, resource files,
+objects, a menu bar, dialogs, alerts, a file selector and windows, with desk accessories
+beside them. A desktop with a dock shows the drives and what is on them, and starts
+programs. Files and folders are copied and moved with the mouse, and renamed in place;
+it makes folders and formats floppies. What is thrown away goes to a trash can first.
+System Settings, in the first menu of every program, change the mouse, the colors, the
 resolution and more, and keep it in a file. Documents open with the program named for
 their kind, and the windows are back after a restart. See
 [docs/CALLS.md](docs/CALLS.md) for what works, and

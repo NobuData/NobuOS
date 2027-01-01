@@ -144,3 +144,8 @@ def longs(lines, keep):
 pointer += [".globl alert_pictures", "alert_pictures:"]
 pointer += [longs(rows[i:i + 32], keep) for i in range(0, 160, 32) for keep in ("#W", "W")]
 (root / "build/patterns.inc").write_text("\n".join(out3 + pointer) + "\n")
+# The sine of every tenth of a degree up to 90, for arcs: 32767 is one
+import math
+(root / "build/sines.inc").write_text("\n".join(
+    "        .word   " + ",".join(str(round(32767 * math.sin(math.radians(k / 10)))) for k in range(i, min(i + 10, 901)))
+    for i in range(0, 901, 10)) + "\n")
