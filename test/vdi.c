@@ -871,7 +871,7 @@ static int markers(u16 cases)
 
     for (u16 n = 0; n < cases; n++) {
         u16 count = 1 + below(4), type = n % 8 == 7 ? 7 + below(3) : 1 + n % 6, color = below(20), mode = 1 + below(4);
-        short asked = n % 5 == 0 ? 11 : (short)below(70) - 4, rows, columns, p[8];
+        short asked = n % 5 == 0 ? 11 : n % 5 == 1 ? 150 + (short)below(100) : (short)below(70) - 4, rows, columns, p[8];
 
         random_clip();
         if (vdi1(18, type) != (short)(type > 6 ? 3 : type))
