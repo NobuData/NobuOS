@@ -138,7 +138,7 @@ static int texts(u16 cases)
     static const u8 up[2][6] = { { 6, 2, 0, 7, 7, 0 }, { 13, 5, 2, 15, 15, 0 } };
 
     for (u16 n = 0; n < cases; n++) {
-        static short letters[100];
+        short letters[100];
         u16 length = below(n & 3 ? 20 : 100), color = below(20), mode = 1 + (n & 3), h = below(3), v = below(6);
         short x = around(screen_w[rez]), y = around(screen_h[rez]), left, top;
 
