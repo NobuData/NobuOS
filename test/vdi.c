@@ -1189,11 +1189,11 @@ static int styled(u16 cases)
     short letters[130];
 
     for (u16 n = 0; n < cases; n++) {
-        u16 f = n % 3, fx = n % 4 == 0 ? 0 : n % 7 == 3 ? 1 << (n % 5) : rnd() & 31, turn = n % 5 < 2 ? 0 : below(4);
-        u16 spread = (n & 3) == 3, count = 1 + below(n % 6 != 5 ? 24 : fx & 1 ? 128 : 110), color = below(20), mode = 1 + below(4);
-        u16 h = below(3), v = below(6), by_words = rnd() & 1, by_letters = rnd() & 1;
+        u16 f = n % 3, fx = n % 17 == 16 ? 12 | (rnd() & 3) : n % 4 == 0 ? 0 : n % 7 == 3 ? 1 << (n % 5) : rnd() & 31, turn = n % 5 < 2 ? 0 : below(4);
+        u16 spread = (n & 3) == 3 || n % 9 == 8 || n % 13 == 12, count = n % 17 == 16 ? 1 : n % 6 != 5 ? 1 + below(24) : fx & 1 ? 112 + below(17) : 1 + below(110), color = below(20), mode = 1 + below(4);
+        u16 h = below(3), v = below(6), by_words = n % 13 == 12 ? 0 : rnd() & 1, by_letters = n % 9 == 8 || n % 13 == 12 || (rnd() & 1);
         u16 adv = columns[f] + (fx & 1), ch = rows[f], out = fx >> 4 & 1, lean = fx & 4 ? (ch - 1) >> 1 : 0, length, wide, high;
-        short x = around(screen_w[rez]), y = around(screen_h[rez]), to = 1 + below(n % 9 == 8 ? 1100 : 300);
+        short x = around(screen_w[rez]), y = around(screen_h[rez]), to = n % 13 == 12 && count > 1 ? adv + below(count - 1) : n % 9 == 8 ? 970 + below(60) : 1 + below(300);
         short more = 0, first = 0, how = 0, at = 0, angle = turn * 900 + (short)below(900) - 450, du, dv;
         const u8 *font = f == 0 ? font6x6 : f == 1 ? font8x8 : font8x16;
 
