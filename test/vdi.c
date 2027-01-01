@@ -755,7 +755,8 @@ static int wides(u16 cases)
 
     for (u16 n = 0; n < cases; n++) {
         u16 count = 2 + below(3), type = 1 + below(7), color = below(20), mode = 1 + below(4), dashes = rnd(), at = 0;
-        u16 asked = n % 5 == 0 ? 1 : n % 5 == 1 ? 1 + below(130) : 2 + below(20), width, half, first = below(4), last = below(4);
+        static const u16 edges[] = { 129, 128, 200, 0, 126, 2, 127 };
+        u16 asked = n % 5 == 0 ? 1 : n % 5 == 1 ? edges[(n / 5) % 7] : n % 5 == 2 ? 1 + below(130) : 2 + below(20), width, half, first = below(4), last = below(4);
         short p[8];
         int closed;
 
@@ -793,9 +794,17 @@ static int wides(u16 cases)
         }
         for (u16 i = 0; i < 2 * count; i++)
             ptsin[i] = p[i];
+        vdi1(23, n & 3);                    /* a wide line is a filled area, and leaves these alone */
+        vdi1(25, n >> 2 & 1);
+        vdi1(104, n >> 3 & 1);
         start_from_noise();
         vdi(6, count, 0);
         color = color_of(color);
+        vdi(37, 0, 0);
+        if (intout[0] != (short)(n & 3) || intout[1] != (short)(n >> 2 & 1) || intout[4] != (short)(n >> 3 & 1))
+            return 0;
+        for (u16 i = 0; i < 2 * count; i++)
+            ptsin[i] = p[i];
 
         if (width == 1) {
             closed = count > 2 && p[2 * count - 2] == p[0] && p[2 * count - 1] == p[1];
@@ -850,6 +859,30 @@ static int wides(u16 cases)
         if (!same())
             return 0;
     }
+    ptsin[0] = ptsin[1] = 0;                /* what is filled afterwards has the color of fills */
+    ptsin[2] = screen_w[rez] - 1;
+    ptsin[3] = screen_h[rez] - 1;
+    intin[0] = 1;
+    vdi(129, 2, 1);
+    vdi1(32, 1);
+    vdi1(23, 1);
+    vdi1(25, 0);
+    vdi1(17, 1);
+    ptsin[0] = 5;
+    ptsin[1] = 0;
+    vdi(16, 1, 0);
+    ptsin[0] = 50; ptsin[1] = 50; ptsin[2] = 90; ptsin[3] = 60;
+    vdi(6, 2, 0);
+    ptsin[0] = ptsin[1] = 2; ptsin[2] = ptsin[3] = 3;
+    vdi(114, 2, 0);
+    ptsin[0] = ptsin[1] = 2;
+    vdi(105, 1, 0);
+    if (intout[0] || intout[1])
+        return 0;
+    ptsin[0] = 70; ptsin[1] = 55;           /* and the line is there */
+    vdi(105, 1, 0);
+    if (intout[1] != 1)
+        return 0;
     ptsin[0] = 1;                           /* as it was */
     vdi(16, 1, 0);
     intin[0] = intin[1] = 0;
