@@ -127,7 +127,7 @@ Hatari, low resolution, including the trap:
 
 ### Filled areas and round shapes
 
-v_justified, markers and v_contourfill are not there yet.
+v_justified is not there yet.
 
 Both kinds of shape are worked out a row at a time, and every row is drawn like a rectangle:
 clipped first, then filled with the pattern, the color and the writing mode. No pixel is
