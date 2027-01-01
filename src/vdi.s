@@ -162,6 +162,7 @@ calls:  OP      1,v_opnwk
         OP      100,v_opnvwk
         OP      101,v_clswk
         OP      102,vq_extnd
+        OP      103,v_contourfill
         OP      104,vsf_perimeter
         OP      105,v_get_pixel
         OP      106,vst_effects
@@ -1074,6 +1075,9 @@ v_round:
 | void v_fillarea(short handle, short count, short points[])
 v_fillarea:
         jmp     shapes_fillarea
+| void v_contourfill(short handle, short x, short y, short color)
+v_contourfill:
+        jmp     shapes_contour
 | void v_get_pixel(short handle, short x, short y, short *bits, short *pen)
 v_get_pixel:
         jmp     shapes_pixel

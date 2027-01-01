@@ -25,7 +25,7 @@
         .include "src/vdi.inc"
         .text
         .globl  shapes_fillarea,shapes_round,shapes_pixel,sines
-        .globl  shapes_wide,shapes_markers,shapes_across
+        .globl  shapes_wide,shapes_markers,shapes_across,shapes_contour
 
         .equ    MOST,       512         | corners; they have the 8 KB below _membot
         .equ    ROOM,       0x2000
@@ -1257,6 +1257,816 @@ m_cross:
 m_diamond:
         .byte   1, 0,-4,4,0, 4,0,0,4, 0,4,-4,0, -4,0,0,-4, 99
         .even
+
+| ------------------------------------------------------------ contour fill ---
+
+| v_contourfill fills from a point to an edge: up to a color, or as far as the color of
+| the point goes.  Pixels touch above, below, left and right.
+|
+| The screen is read 16 pixels in a few instructions into a mask with a bit for each
+| pixel that may be filled: of each row only the words that the filling gets near.  From a seed the row is taken as far as its
+| bits go, the bits are cleared, and every run of bits above and below it becomes a seed.
+| Nothing is drawn until all of it is found: what is drawn may look like what was
+| there, with a pattern or in transparent mode.  Then each row is read once more; what
+| could be filled then and has no bit left is filled, as rectangles are.  As long as
+| there is room, the pixels of each row are also put in a list, and drawn from it; rows
+| under each other with the same pixels are one rectangle there.
+|
+| The mask is as large as the clipping rectangle: up to 32,000 bytes.  It is in the 8 KB
+| of the shapes if it fits there, and else in memory of the program for the time of the
+| call; if there is none, nothing is filled.  There is room for 256 seeds.  When there
+| are more, they are left out, and found again afterwards: a bit that is left above or
+| below one that was filled.
+|
+| A seed is the last pixel of a run, and knows the pixels of the row it comes from:
+| a row that has no pixel beyond them does not look back at that row.
+        .equ    SEEDS,      256
+        .equ    F_ROWS,     -32         | what the rows are drawn with; its clip is ours
+        .equ    F_T,        -36         | the mask: a row of words for each row of the clip
+        .equ    F_FLAGS,    -40         | two bytes for each row: its first and last word that are read
+        .equ    F_BASE,     -44         | the seeds: x, y and where from, and the pixels there
+        .equ    F_TOP,      -48
+        .equ    F_BLOCK,    -52         | memory to give back, or 0
+        .equ    F_K,        -60         | for each plane: what makes its bits 1 where it has the color
+        .equ    F_FLIP,     -62         | -1: the other pixels are filled
+        .equ    F_LOST,     -64         | seeds were left out
+        .equ    F_I0,       -66         | the first column of 16 pixels in the clip
+        .equ    F_N,        -68         | and how many
+        .equ    F_MROW,     -70         | bytes in a row of the mask
+        .equ    F_LM,       -72         | the bits of the clip in its first and last column
+        .equ    F_RM,       -74
+        .equ    F_LINE,     -76         | bytes in a line of the screen
+        .equ    F_PLANES,   -78
+        .equ    F_STEP,     -80         | bytes in 16 pixels
+        .equ    F_OL,       -82         | where in a row the words are that matter
+        .equ    F_OR,       -84
+        .equ    F_Y,        -86
+        .equ    F_LEND,     -90         | the last place for a row in the list
+        .equ    F_LFULL,    -92         | the list had no room: the rows are read from the mask
+        .equ    F_PL,       -96         | the seed comes from a row that had these pixels
+        .equ    F_PR,       -94
+        .equ    F_XL,       -100        | the pixels of this row
+        .equ    F_XR,       -98
+        .equ    F_FROM,     -102        | 0x8000: the seed comes from the row above, 0x4000: from below
+        .equ    F_DIR,      -104        | the same for the seeds that are made
+        .equ    F_LP,       -108        | the end of the list
+        .equ    F_FP,       -112        | the two bytes of the row last asked for
+        .equ    F_CY,       -114        | and which row it is
+        .equ    F_OS,       -116        | the word of the seed
+        .equ    F_M,        -196        | a row: the pixels just filled
+        .equ    F_SIZE,     196
+        .equ    MORE,       8           | words that are read when a row goes on
+        .equ    LIST,       6000        | bytes for the list, when memory is asked for
+
+| void v_contourfill(short handle, short x, short y, short color)
+| a1 = workstation, a3 = intin, a4 = ptsin.  color < 0: as far as the color at x y goes
+shapes_contour:
+        move.l  a1,a5
+        link    a6,#-F_SIZE
+        clr.l   F_BLOCK(a6)
+        movem.w (a4),d6-d7              | the seed
+        move.l  W_X1(a5),F_ROWS(a6)
+        move.l  W_X2(a5),F_ROWS+4(a6)
+        cmp.w   W_X1(a5),d6
+        blt     9f
+        cmp.w   W_X2(a5),d6
+        bgt     9f
+        cmp.w   W_Y1(a5),d7
+        blt     9f
+        cmp.w   W_Y2(a5),d7
+        bgt     9f
+        jsr     vdi_how
+        tst.w   d5
+        beq     9f                      | nothing would be seen
+        lea     F_ROWS(a6),a0
+        jsr     rows_begin
+        movem.w (a4),d6-d7
+
+        moveq   #0,d0
+        move.b  sshiftmd.w,d0
+        lsl.w   #3,d0
+        lea     formats(pc),a0
+        adda.w  d0,a0
+        move.w  4(a0),F_LINE(a6)
+        move.w  6(a0),d0
+        move.w  d0,F_PLANES(a6)
+        add.w   d0,d0
+        move.w  d0,F_STEP(a6)
+
+        move.w  (a3),d0                 | which color
+        bmi     1f
+        jsr     pen
+        move.w  #-1,F_FLIP(a6)
+        bra     3f
+1:      clr.w   F_FLIP(a6)              | the one at the seed
+        move.w  d7,d1
+        mulu    F_LINE(a6),d1
+        move.l  _v_bas_ad.w,a0
+        adda.l  d1,a0
+        move.w  d6,d1
+        lsr.w   #4,d1
+        mulu    F_STEP(a6),d1
+        adda.w  d1,a0
+        move.w  d6,d2
+        not.w   d2
+        andi.w  #15,d2
+        moveq   #0,d1
+        moveq   #0,d3
+2:      move.w  (a0)+,d0
+        btst    d2,d0
+        beq     21f
+        bset    d3,d1
+21:     addq.w  #1,d3
+        cmp.w   F_PLANES(a6),d3
+        blo     2b
+3:      lea     F_K(a6),a0
+        moveq   #3,d2
+4:      lsr.w   #1,d1
+        scs     d0
+        ext.w   d0
+        not.w   d0
+        move.w  d0,(a0)+
+        dbra    d2,4b
+
+        move.w  W_X1(a5),d0             | the columns of the clip, and its bits in them
+        move.w  d0,d1
+        lsr.w   #4,d0
+        move.w  d0,F_I0(a6)
+        andi.w  #15,d1
+        moveq   #-1,d2
+        lsr.w   d1,d2
+        move.w  d2,F_LM(a6)
+        move.w  W_X2(a5),d1
+        move.w  d1,d2
+        lsr.w   #4,d1
+        sub.w   d0,d1
+        addq.w  #1,d1
+        move.w  d1,F_N(a6)
+        add.w   d1,d1
+        move.w  d1,F_MROW(a6)
+        not.w   d2
+        andi.w  #15,d2
+        moveq   #-1,d0
+        lsl.w   d2,d0
+        move.w  d0,F_RM(a6)
+
+        move.w  W_Y2(a5),d3             | room for all of it
+        sub.w   W_Y1(a5),d3
+        addq.w  #1,d3                   | d3 = rows
+        move.w  d3,d4
+        mulu    d1,d4                   | d4 = bytes in the mask
+        moveq   #0,d5
+        move.w  d3,d5
+        add.w   d5,d5                   | d5 = bytes of flags
+        move.l  d4,d0
+        add.l   d5,d0
+        addi.l  #SEEDS*8,d0
+        move.l  _membot.w,a0
+        lea     -8(a0),a1               | the list has what is left
+        lea     -ROOM(a0),a0
+        cmpi.l  #ROOM,d0
+        bls     5f
+        move.l  d0,d6
+        addi.l  #LIST,d0
+        move.l  run,d1
+        jsr     mem_alloc
+        move.l  d0,a0
+        lea     LIST-8(a0),a1
+        adda.l  d6,a1
+        tst.l   d0
+        bne     41f
+        move.l  d6,d0                   | without a list, then
+        move.l  run,d1
+        jsr     mem_alloc
+        move.l  d0,a0
+        lea     -8(a0),a1
+        adda.l  d6,a1
+        tst.l   d0
+        beq     9f
+41:     move.l  d0,F_BLOCK(a6)
+        movem.w (a4),d6-d7
+5:      move.l  a1,F_LEND(a6)
+        clr.w   F_LFULL(a6)
+        move.l  a0,F_T(a6)
+        adda.l  d4,a0
+        move.l  a0,F_FLAGS(a6)
+        lsr.w   #1,d5
+        subq.w  #1,d5
+6:      move.w  #-1,(a0)+               | nothing is read yet
+        dbra    d5,6b
+        move.l  a0,F_BASE(a6)
+        lea     SEEDS*8(a0),a1
+        move.l  a1,F_TOP(a6)
+        clr.w   F_LOST(a6)
+        move.l  a0,a3
+        move.l  a1,F_LP(a6)
+        move.w  d6,(a3)+
+        move.w  d7,(a3)+
+        move.l  #0x00010000,(a3)+       | it comes from nowhere
+        bra     search
+
+        | all is found and drawn
+shapes_contour_end:
+        move.l  F_BLOCK(a6),d0
+        beq     9f
+        jsr     mem_free
+9:      unlk    a6
+        rts
+
+| The next seed: d6 d7
+search: cmpa.l  F_BASE(a6),a3
+        beq     drained
+        move.l  -(a3),F_PL(a6)
+        move.w  -(a3),d7
+        move.w  -(a3),d6
+        move.w  d7,F_FROM(a6)
+        andi.w  #0x3FF,d7
+        move.w  d6,d1
+        lsr.w   #4,d1
+        sub.w   F_I0(a6),d1
+        add.w   d1,d1
+        move.w  d1,F_OS(a6)
+        move.w  d1,d2
+        move.w  d7,d0
+        bsr     row
+        move.w  F_OS(a6),d3             | d3 = where its word is
+        move.w  d6,d1
+        not.w   d1
+        andi.w  #15,d1                  | d1 = which bit
+        move.w  (a2,d3.w),d2
+        btst    d1,d2
+        beq     search                  | filled since
+
+        | The pixels of the row go from its mask into F_M.  A seed is the last pixel of
+        | a run, so the way to the right is short; to the left, adding the seed to the
+        | word carries through the run, and then it is 16 pixels at a time.
+        lea     F_M(a6),a1
+        moveq   #0,d6
+        bset    d1,d6                   | d6 = the seed, and then what is right of it
+        move.w  d6,d0
+        add.w   d2,d0
+        bcs     1f
+        eor.w   d2,d0
+        and.w   d2,d0
+        move.w  d0,d5                   | d5 = the seed and what is left of it, in its word
+        clr.w   F_OL(a6)
+        bra     2f
+1:      move.w  d6,d5
+        neg.w   d5
+        st      F_OL(a6)                | and it goes on
+2:      move.w  d3,d4                   | d4 = the last word
+3:      tst.w   d1
+        beq     4f
+        subq.w  #1,d1
+        btst    d1,d2
+        beq     8f
+        bset    d1,d6
+        bra     3b
+4:      move.l  F_FP(a6),a0             | 16 at a time, as far as the row is read
+        moveq   #0,d0
+        move.b  1(a0),d0
+        add.w   d0,d0
+        sub.w   d4,d0
+        bhi     40f
+        move.w  d4,d1                   | read more of it, if there is more
+        addq.w  #2,d1
+        cmp.w   F_MROW(a6),d1
+        bhs     8f
+        move.w  d1,d2
+        addi.w  #2*MORE-2,d2
+        cmp.w   F_MROW(a6),d2
+        blo     401f
+        move.w  F_MROW(a6),d2
+        subq.w  #2,d2
+401:    move.w  d7,d0
+        bsr     row
+        lea     F_M(a6),a1
+        bra     4b
+40:     lea     2(a2,d4.w),a0
+        lea     2(a1,d4.w),a4
+        lsr.w   #1,d0
+        subq.w  #1,d0
+        moveq   #-1,d1
+41:     cmp.w   (a0),d1
+        bne     5f
+        clr.w   (a0)+
+        move.w  d1,(a4)+
+        addq.w  #2,d4
+        dbra    d0,41b
+        bra     4b
+5:      move.w  (a0),d0
+        bpl     8f
+        addq.w  #2,d4
+        moveq   #0,d1                   | as far as its bits go from the left
+6:      lsr.w   #1,d1
+        bset    #15,d1
+        add.w   d0,d0
+        bmi     6b
+        move.w  d1,(a4)
+        eor.w   d1,(a0)
+8:      move.w  F_OS(a6),d3
+        or.w    d5,d6
+        move.w  d6,(a1,d3.w)
+        eor.w   d6,(a2,d3.w)
+        move.w  d4,F_OR(a6)
+        move.w  d3,d5                   | d5 = the first word
+        tst.w   F_OL(a6)
+        beq     11f
+81:     move.l  F_FP(a6),a0
+        moveq   #0,d0
+        move.b  (a0),d0
+        add.w   d0,d0
+        sub.w   d5,d0
+        blo     82f
+        tst.w   d5                      | read more of it, if there is more
+        beq     11f
+        move.w  d5,d2
+        subq.w  #2,d2
+        move.w  d5,d1
+        subi.w  #2*MORE,d1
+        bpl     811f
+        moveq   #0,d1
+811:    move.w  d7,d0
+        bsr     row
+        lea     F_M(a6),a1
+        bra     81b
+82:     neg.w   d0
+        lea     (a2,d5.w),a0
+        lea     (a1,d5.w),a4
+        lsr.w   #1,d0
+        subq.w  #1,d0
+        moveq   #-1,d1
+9:      cmp.w   -(a0),d1
+        bne     10f
+        clr.w   (a0)
+        move.w  d1,-(a4)
+        subq.w  #2,d5
+        dbra    d0,9b
+        bra     81b
+10:     move.w  (a0),d0
+        btst    #0,d0
+        beq     11f
+        subq.w  #2,d5
+        move.w  d0,d1                   | as far as its bits go from the right
+        addq.w  #1,d1
+        eor.w   d0,d1
+        and.w   d0,d1
+        move.w  d1,-(a4)
+        eor.w   d1,(a0)
+11:     move.w  d5,F_OL(a6)
+
+        move.w  F_I0(a6),d2             | the first and the last pixel
+        lsl.w   #4,d2
+        move.w  (a1,d5.w),d0
+        lsl.w   #3,d5
+        add.w   d2,d5
+        subq.w  #1,d5
+113:    addq.w  #1,d5
+        add.w   d0,d0
+        bcc     113b
+        move.w  (a1,d4.w),d0
+        lsl.w   #3,d4
+        add.w   d2,d4
+        addi.w  #16,d4
+114:    subq.w  #1,d4
+        lsr.w   #1,d0
+        bcc     114b
+        move.w  d5,F_XL(a6)
+        move.w  d4,F_XR(a6)
+        tst.w   F_LFULL(a6)             | into the list: from, first row, to, last row
+        bne     12f
+        move.l  F_LP(a6),a0
+        cmpa.l  F_TOP(a6),a0
+        beq     115f
+        cmp.w   -8(a0),d5               | the same pixels as the row before: one rectangle
+        bne     115f
+        cmp.w   -4(a0),d4
+        bne     115f
+        move.w  d7,d0
+        subq.w  #1,d0
+        cmp.w   -2(a0),d0
+        bne     1141f
+        move.w  d7,-2(a0)
+        bra     12f
+1141:   addq.w  #2,d0
+        cmp.w   -6(a0),d0
+        bne     115f
+        move.w  d7,-6(a0)
+        bra     12f
+115:    cmpa.l  F_LEND(a6),a0
+        bls     116f
+        st      F_LFULL(a6)
+        bra     12f
+116:    move.w  d5,(a0)+
+        move.w  d7,(a0)+
+        move.w  d4,(a0)+
+        move.w  d7,(a0)+
+        move.l  a0,F_LP(a6)
+
+12:     move.w  d7,F_Y(a6)              | what touches them above and below
+        subq.w  #1,d7
+        cmp.w   F_ROWS+2(a6),d7
+        blt     13f
+        btst    #7,F_FROM(a6)
+        beq     121f
+        cmp.w   F_PL(a6),d5
+        blt     121f
+        cmp.w   F_PR(a6),d4
+        ble     13f                     | it came from there, and all of that is filled
+121:    move.w  #0x4000,F_DIR(a6)
+        bsr     straight
+13:     move.w  F_Y(a6),d7
+        addq.w  #1,d7
+        cmp.w   F_ROWS+6(a6),d7
+        bgt     search
+        btst    #6,F_FROM(a6)
+        beq     131f
+        move.w  F_XL(a6),d0
+        cmp.w   F_PL(a6),d0
+        blt     131f
+        move.w  F_XR(a6),d0
+        cmp.w   F_PR(a6),d0
+        ble     search
+131:    move.w  #0x8000,F_DIR(a6)
+        bsr     straight
+        bra     search
+
+| As long as the next row, from d7 on in the direction of F_DIR, may be filled in just
+| the pixels of F_M and not beside them, it is taken at once: nothing to look for.  The
+| first row that differs gets seeds.
+straight:
+        bsr     near
+        lea     F_M(a6),a1
+        move.w  F_OL(a6),d0
+        move.w  F_OR(a6),d1
+        tst.w   d0                      | the pixel before the first
+        beq     2f
+        tst.w   (a1,d0.w)
+        bpl     2f
+        btst    #0,-1(a2,d0.w)
+        bne     seeds
+2:      move.w  d1,d2                   | and after the last
+        addq.w  #2,d2
+        cmp.w   F_MROW(a6),d2
+        bhs     3f
+        btst    #0,1(a1,d1.w)
+        beq     3f
+        tst.w   (a2,d2.w)
+        bmi     seeds
+3:      lea     (a2,d0.w),a0
+        adda.w  d0,a1
+        sub.w   d0,d1
+        lsr.w   #1,d1
+        move.w  d1,d2
+4:      cmpm.w  (a0)+,(a1)+
+        dbne    d1,4b
+        bne     seeds
+        lea     (a2,d0.w),a0
+5:      clr.w   (a0)+
+        dbra    d2,5b
+        tst.w   F_LFULL(a6)             | the rectangle in the list grows
+        bne     6f
+        move.l  F_LP(a6),a0
+        tst.w   F_DIR(a6)
+        bmi     51f
+        move.w  d7,-6(a0)
+        bra     6f
+51:     move.w  d7,-2(a0)
+6:      tst.w   F_DIR(a6)
+        bmi     61f
+        subq.w  #1,d7
+        cmp.w   F_ROWS+2(a6),d7
+        bge     straight
+        rts
+61:     addq.w  #1,d7
+        cmp.w   F_ROWS+6(a6),d7
+        ble     straight
+        rts
+
+| No seeds are left.  Were any left out?  Then every row that has filled pixels looks
+| above and below itself once more.
+drained:
+        tst.w   F_LOST(a6)
+        beq     draw
+        clr.w   F_LOST(a6)
+        clr.w   F_DIR(a6)
+        move.l  #0x00010000,F_XL(a6)
+        clr.w   F_OL(a6)
+        move.w  F_MROW(a6),d0
+        subq.w  #2,d0
+        move.w  d0,F_OR(a6)
+        move.w  F_ROWS+2(a6),d7
+1:      bsr     filled
+        beq     3f
+        move.w  d7,F_Y(a6)
+        subq.w  #1,d7
+        cmp.w   F_ROWS+2(a6),d7
+        blt     2f
+        bsr     spread
+2:      move.w  F_Y(a6),d7
+        addq.w  #1,d7
+        cmp.w   F_ROWS+6(a6),d7
+        bgt     search
+        bsr     spread
+        subq.w  #1,d7
+3:      addq.w  #1,d7
+        cmp.w   F_ROWS+6(a6),d7
+        ble     1b
+        bra     search
+
+| From the list, or else every row: its filled pixels, a run at a time
+draw:   tst.w   F_LFULL(a6)
+        bne     11f
+        move.l  F_TOP(a6),a2
+10:     cmpa.l  F_LP(a6),a2
+        bhs     shapes_contour_end
+        movem.w (a2)+,d0-d3
+        cmp.w   d1,d3
+        bne     101f
+        lea     F_ROWS(a6),a0           | a row
+        jsr     rows_span
+        bra     10b
+101:    jsr     vdi_area                | a rectangle
+        bra     10b
+11:     move.w  F_ROWS+2(a6),d7
+1:      bsr     filled
+        beq     8f
+        move.w  d7,F_Y(a6)
+        lea     F_M(a6),a2
+        move.w  F_I0(a6),d3
+        lsl.w   #4,d3                   | d3 = the pixel
+        move.w  #-1,a4                  | a4 = where the run began
+        move.w  F_N(a6),d7
+        subq.w  #1,d7
+2:      move.w  (a2)+,d0
+        bne     3f
+        addi.w  #16,d3                  | none of 16
+        cmpa.w  #-1,a4
+        beq     7f
+        move.w  d3,d2
+        subi.w  #17,d2
+        bsr     emit
+        bra     7f
+3:      cmpi.w  #-1,d0
+        bne     4f
+        cmpa.w  #-1,a4                  | all of 16
+        bne     31f
+        move.w  d3,a4
+31:     addi.w  #16,d3
+        bra     7f
+4:      moveq   #15,d1
+5:      add.w   d0,d0
+        bcc     51f
+        cmpa.w  #-1,a4
+        bne     6f
+        move.w  d3,a4
+        bra     6f
+51:     cmpa.w  #-1,a4
+        beq     6f
+        move.w  d3,d2
+        subq.w  #1,d2
+        bsr     emit
+6:      addq.w  #1,d3
+        dbra    d1,5b
+7:      dbra    d7,2b
+        cmpa.w  #-1,a4
+        beq     71f
+        move.w  d3,d2
+        subq.w  #1,d2
+        bsr     emit
+71:     move.w  F_Y(a6),d7
+8:      addq.w  #1,d7
+        cmp.w   F_ROWS+6(a6),d7
+        ble     1b
+        bra     shapes_contour_end
+
+| The run from a4 to d2 in row F_Y
+emit:   movem.l d0-d1/d3,-(sp)
+        move.w  a4,d0
+        move.w  F_Y(a6),d1
+        lea     F_ROWS(a6),a0
+        jsr     rows_span
+        movem.l (sp)+,d0-d1/d3
+        move.w  #-1,a4
+        rts
+
+| d7 = row -> F_M = its pixels that are filled; Z: the row was never looked at
+| changes d0-d3/a0-a1
+filled: move.w  d7,d0
+        move.w  d7,F_CY(a6)
+        sub.w   F_ROWS+2(a6),d0
+        move.l  F_FLAGS(a6),a0
+        adda.w  d0,a0
+        adda.w  d0,a0
+        cmpi.b  #0xFF,(a0)
+        bne     1f
+        moveq   #0,d0
+        rts
+1:      lea     F_M(a6),a1
+        move.w  F_N(a6),d1
+        subq.w  #1,d1
+2:      clr.w   (a1)+
+        dbra    d1,2b
+        moveq   #0,d1
+        move.b  (a0)+,d1
+        moveq   #0,d2
+        move.b  (a0),d2
+        movem.w d0-d2,-(sp)
+        lea     F_M(a6),a0
+        bsr     as_it_is                | as the screen has it, where the row was read
+        movem.w (sp)+,d0-d2
+        mulu    F_MROW(a6),d0
+        move.l  F_T(a6),a0
+        adda.l  d0,a0
+        lea     F_M(a6),a1
+        sub.w   d1,d2
+        add.w   d1,d1
+        adda.w  d1,a0
+        adda.w  d1,a1
+3:      move.w  (a0)+,d1
+        not.w   d1
+        and.w   d1,(a1)+
+        dbra    d2,3b
+        moveq   #1,d0
+        rts
+
+| The row d7 with the words of F_M and one more on each side
+near:   move.w  F_OL(a6),d1
+        beq     1f
+        subq.w  #2,d1
+1:      move.w  F_OR(a6),d2
+        addq.w  #2,d2
+        cmp.w   F_MROW(a6),d2
+        blo     2f
+        subq.w  #2,d2
+2:      move.w  d7,d0
+| d0 = row, d1 d2 = where its first and last word are that matter -> a2 = its words in
+| the mask; those are read from the screen if they were not.      changes d0-d3/a0-a1
+row:    move.w  d0,F_CY(a6)
+        sub.w   F_ROWS+2(a6),d0
+        move.l  F_FLAGS(a6),a0
+        adda.w  d0,a0
+        adda.w  d0,a0
+        move.l  a0,F_FP(a6)
+        mulu    F_MROW(a6),d0
+        move.l  F_T(a6),a2
+        adda.l  d0,a2
+        lsr.w   #1,d1
+        lsr.w   #1,d2
+        moveq   #0,d0
+        move.b  (a0),d0
+        cmpi.b  #0xFF,d0
+        bne     1f
+        move.b  d1,(a0)+                | the first of this row
+        move.b  d2,(a0)
+        move.l  a2,a0
+        bra     as_it_is
+1:      moveq   #0,d3
+        move.b  1(a0),d3
+        cmp.w   d0,d1
+        bhs     2f
+        move.b  d1,(a0)                 | more on the left
+        movem.w d2-d3,-(sp)
+        move.w  d0,d2
+        subq.w  #1,d2
+        move.l  a2,a0
+        bsr     as_it_is
+        movem.w (sp)+,d2-d3
+2:      cmp.w   d3,d2
+        bls     9f
+        move.l  F_FP(a6),a0             | more on the right
+        move.b  d2,1(a0)
+        move.w  d3,d1
+        addq.w  #1,d1
+        move.l  a2,a0
+        bra     as_it_is
+9:      rts
+
+| a0 = a row of words, d1 d2 = the first and the last to work out, of row F_CY
+| -> a bit for every pixel there that may be filled        changes d0-d3/a0-a1
+as_it_is:
+        movem.l d4-d7/a2,-(sp)
+        move.w  d2,-(sp)
+        move.w  d1,-(sp)
+        move.w  F_CY(a6),d0
+        mulu    F_LINE(a6),d0
+        move.l  _v_bas_ad.w,a1
+        adda.l  d0,a1
+        move.w  F_I0(a6),d0
+        add.w   d1,d0
+        mulu    F_STEP(a6),d0
+        adda.w  d0,a1
+        move.l  a0,a2
+        adda.w  d1,a0
+        adda.w  d1,a0
+        sub.w   d1,d2
+        move.w  F_FLIP(a6),d3
+        movem.w F_K(a6),d4-d7
+        move.w  F_PLANES(a6),d0
+        subq.w  #2,d0
+        blt     3f
+        beq     2f
+1:      move.w  (a1)+,d0                | 16 colors
+        eor.w   d4,d0
+        move.w  (a1)+,d1
+        eor.w   d5,d1
+        and.w   d1,d0
+        move.w  (a1)+,d1
+        eor.w   d6,d1
+        and.w   d1,d0
+        move.w  (a1)+,d1
+        eor.w   d7,d1
+        and.w   d1,d0
+        eor.w   d3,d0
+        move.w  d0,(a0)+
+        dbra    d2,1b
+        bra     4f
+2:      move.w  (a1)+,d0                | 4
+        eor.w   d4,d0
+        move.w  (a1)+,d1
+        eor.w   d5,d1
+        and.w   d1,d0
+        eor.w   d3,d0
+        move.w  d0,(a0)+
+        dbra    d2,2b
+        bra     4f
+3:      move.w  (a1)+,d0                | 2
+        eor.w   d4,d0
+        eor.w   d3,d0
+        move.w  d0,(a0)+
+        dbra    d2,3b
+4:      move.w  (sp)+,d1                | the clipping rectangle cuts the ends
+        bne     5f
+        move.w  F_LM(a6),d0
+        and.w   d0,(a2)
+5:      move.w  (sp)+,d2
+        addq.w  #1,d2
+        cmp.w   F_N(a6),d2
+        bne     6f
+        move.w  F_RM(a6),d0
+        and.w   d0,-2(a0)
+6:      movem.l (sp)+,d4-d7/a2
+        rts
+
+| A seed in row d7 at the end of each run of pixels that may be filled and is under the
+| pixels of F_M, in the words from F_OL to F_OR.      changes d0-d4/d6/a0-a2
+spread: bsr     near
+| The same when a2 is the row already
+seeds:  lea     F_M(a6),a1
+        move.w  d7,d4
+        or.w    F_DIR(a6),d4            | d4 = the row, and where the seeds come from
+        move.w  F_OR(a6),d2
+        move.w  d2,d6
+        lsl.w   #3,d6
+        move.w  F_I0(a6),d0
+        lsl.w   #4,d0
+        add.w   d0,d6
+        addi.w  #15,d6                  | d6 = the last pixel of the word
+        lea     2(a2,d2.w),a2
+        lea     2(a1,d2.w),a1
+        sub.w   F_OL(a6),d2
+        lsr.w   #1,d2
+        moveq   #0,d1                   | d1 = 1: the pixel after is in a run
+1:      move.w  -(a2),d0
+        and.w   -(a1),d0
+        bne     2f
+        moveq   #0,d1
+        bra     6f
+2:      addq.w  #1,d0
+        bne     21f
+        tst.w   d1                      | all 16: in the middle of a run, or its end
+        bne     6f
+        moveq   #1,d1
+        moveq   #1,d3
+        bra     3f
+21:     subq.w  #1,d0
+        move.w  d0,d3
+        add.w   d3,d3
+        or.w    d1,d3
+        not.w   d3
+        and.w   d0,d3                   | d3 = where runs end
+        moveq   #0,d1
+        add.w   d0,d0
+        bcc     3f
+        moveq   #1,d1
+3:      tst.w   d3
+        beq     6f
+        move.w  d6,d0
+4:      lsr.w   #1,d3
+        bcc     5f
+        cmpa.l  F_TOP(a6),a3
+        bhs     7f
+        move.w  d0,(a3)+
+        move.w  d4,(a3)+
+        move.l  F_XL(a6),(a3)+
+5:      subq.w  #1,d0
+        tst.w   d3
+        bne     4b
+6:      subi.w  #16,d6
+        dbra    d2,1b
+        rts
+7:      st      F_LOST(a6)              | no room: it is found again later
+        bra     5b
 
 | ------------------------------------------------------------------ pixels ---
 

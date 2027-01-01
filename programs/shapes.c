@@ -3,8 +3,8 @@
 /*
  * Shows what the VDI fills: circles, ellipses, boxes with round corners and areas with
  * corners, in any resolution, with colors, patterns and outlines.  After a key come pies
- * and arcs, then wide lines and markers, then 600 shapes and how long they took; one more
- * key ends it.
+ * and arcs, wide lines and markers, and areas filled from a point, then 600 shapes and
+ * how long they took; one more key ends it.
  *
  *   make build/shapes.prg               a program for any TOS; it wants a text screen (.TOS)
  */
@@ -222,6 +222,52 @@ static short any(short n)
     return wide_one >> 13;
 }
 
+/* v_contourfill: from that point to the color of the outlines, or as far as its own color goes */
+static void pour(short x, short y, short edge)
+{
+    ptsin[0] = x * wide;
+    ptsin[1] = y * high;
+    intin[0] = edge;
+    vdi(103, 1, 1);
+}
+
+/* Outlines, and what is between them filled from a point */
+static void fourth_page(const signed char *star)
+{
+    static const unsigned char rings[] = { 62, 74, 106, 74, 84, 110 };
+    static const unsigned char between[] = { 44, 62, 124, 62, 84, 134, 84, 66, 64, 98, 104, 98, 84, 86 };
+
+    text(8, 10, "Filling from a point to an edge");
+    for (short i = 0; i < 3; i++)
+        part(rings[2 * i], rings[2 * i + 1], 38, 0, 0, 3600, 0);
+    for (short i = 0; i < 6; i++) {
+        long across = star[2 * (i % 5)] * 116, down = star[2 * (i % 5) + 1] * 116;
+
+        __asm__("divs.w #100,%0" : "+d"(across) : : "cc");
+        __asm__("divs.w #100,%0" : "+d"(down) : : "cc");
+        ptsin[2 * i] = (176 + (short)across) * wide;
+        ptsin[2 * i + 1] = (34 + (short)down) * high;
+    }
+    vdi(6, 6, 0);
+
+    for (short i = 0; i < 7; i++) {
+        fill(i == 6 ? 1 : 2 + (i & 1), 2 + 3 * i, 2 * i, 0);
+        pour(between[2 * i], between[2 * i + 1], 1);
+    }
+    fill(1, 1, 3, 0);
+    pour(234, 88, 1);                       /* the middle of the star */
+    for (short i = 0; i < 5; i++) {         /* and its points */
+        long across = (star[2 * i] - 50) * 81 + 5800, down = (star[2 * i + 1] - 48) * 81 + 5568;
+
+        __asm__("divs.w #100,%0" : "+d"(across) : : "cc");
+        __asm__("divs.w #100,%0" : "+d"(down) : : "cc");
+        fill(2, 4 + 4 * i, 5 + 2 * i, 0);
+        pour(176 + (short)across, 34 + (short)down, 1);
+    }
+    fill(2, 1, 9, 0);
+    pour(2, 198, -1);                       /* all that is left around them */
+}
+
 /* 600 shapes of all kinds and sizes, and the time they took in hundredths of a second */
 static void many(const signed char *star, const signed char *six)
 {
@@ -317,6 +363,9 @@ long main(const struct page *page)
     Crawcin();
     vdi(3, 0, 0);
     third_page();
+    Crawcin();
+    vdi(3, 0, 0);
+    fourth_page(star);
     Crawcin();
     vdi(3, 0, 0);
     many(star, six);

@@ -11,9 +11,9 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 28.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 143 system calls and 63 VDI calls, which fill areas and draw circles, ellipses,
-round boxes, arcs, pies, markers and lines of any width with round ends or arrows. It has a VT52 console, a keyboard and a mouse, reads and
+**Status: milestone 29.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 143 system calls and 64 VDI calls, which fill areas, also from a point to an edge,
+and draw circles, ellipses, round boxes, arcs, pies, markers and lines of any width. It has a VT52 console, a keyboard and a mouse, reads and
 writes floppies, and hard disks on the ACSI port, and starts TOS programs from them,
 those in the AUTO folder first. The AES gives them events and messages, resource files,
 objects, a menu bar, dialogs, alerts, a file selector and windows, with desk accessories
