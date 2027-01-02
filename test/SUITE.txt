@@ -29,7 +29,7 @@ FILES.TOS   Files and folders through GEMDOS, on the disk the
             attributes and dates, renaming, folders in folders, a
             folder that grows, and handles.  16 checks.  It works in
             a folder FILES.TMP, which it makes and removes, and
-            needs 400 free clusters.  A few seconds on a hard disk,
+            needs 400 free clusters.  Fifteen seconds on a hard disk,
             three minutes on a floppy.  The list is saved as
             FILES.TXT.
 
