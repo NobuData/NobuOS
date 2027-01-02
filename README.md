@@ -194,9 +194,9 @@ program to use; build.sh in the same folder says which version the patch is for.
     make build/panes.prg build/panes.rsc          # windows
     make build/clock.acc build/memory.prg         # an accessory; one for the AUTO folder
 
-    make suite                            # build/suite/CALLS.TOS and VDI.TOS
+    make suite                            # build/suite/CALLS.TOS, VDI.TOS, FILES.TOS
 
-builds the test suite: the system call tests and the drawing tests as programs, which
+builds the test suite: the system call, drawing and file tests as programs, which
 check the ROM of the machine they are started on. Nothing of them is in the ROM. They are in
 the folder `TESTS` of the hard disk image that the [web page](https://nobudata.github.io/NobuOS/)
 runs and offers as a download, with a [README](test/SUITE.txt) that says what each one does.
