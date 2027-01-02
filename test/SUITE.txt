@@ -37,7 +37,7 @@ AES.TOS     The AES: events, messages, menus, alerts, dialogs,
             windows, objects of every kind drawn and compared pixel
             for pixel, and resource files.  72 checks.  It works the
             mouse and the keys itself, through a call only NobuOS
-            has, so do not touch either while it runs: seven
+            has, so do not touch either while it runs: eight
             minutes.  Run it in each resolution.  It needs CHILD.PRG
             and TEST.RSC, which are beside it.  The list is saved as
             AES.TXT.
