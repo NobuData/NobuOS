@@ -33,6 +33,8 @@
     TRAP(n, L(5) W(4) W(3) W(2) W(1), 12, IW(f), IW(a), IW(b), IW(c), IL(d))
 
 /* BIOS */
+#define Bconstat(d)           T_ww(13, 1, d)
+#define Bconin(d)             T_ww(13, 2, d)
 #define Setexc(v, a)          T_wwl(13, 5, v, a)
 #define Tickcal()             T_w(13, 6)
 #define Drvmap()              T_w(13, 10)
@@ -46,6 +48,7 @@
 #define Mfpint(n, v)          T_wwl(14, 13, n, v)
 #define Random()              T_w(14, 17)
 #define Kbdvbase()            T_w(14, 34)
+#define Ikbdin(b)             T_ww(14, 200, b)      /* NobuOS only */
 #define Jdisint(n)            T_ww(14, 26, n)
 #define Jenabint(n)           T_ww(14, 27, n)
 #define Giaccess(d, r)        ((unsigned char)T_www(14, 28, d, r))

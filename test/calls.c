@@ -277,6 +277,35 @@ static void test_cookies(void)
     check("cookie jar", found);
 }
 
+/* NobuOS has a call for test programs: a byte as if from the keyboard controller.  A
+   key arrives, and a mouse packet moves the pointer by what it says. */
+static void test_input(void)
+{
+    u32 jar = sysvar(0x5A0), name;
+    long before, after;
+    int ok, found = 0;
+
+    for (u16 i = 0; jar && i < 32 && (name = sysvar(jar)) != 0; i++, jar += 8)
+        found |= name == 0x4E4F4255;        /* NOBU */
+    if (!found)
+        return;                             /* another TOS */
+    while (Bconstat(2))
+        Bconin(2);
+    Ikbdin(0x1E);
+    Ikbdin(0x9E);
+    ok = Bconstat(2) != 0 && Bconin(2) == 0x1E0061 && Bconstat(2) == 0;
+    before = Ikbdin(-1);
+    Ikbdin(0xF8);
+    Ikbdin(before >> 16 > 100 ? 0xFD : 3);    /* the bytes of a packet: 0 to 255 */
+    Ikbdin(0);
+    after = Ikbdin(-1);
+    ok &= (after >> 16) - (before >> 16) == (before >> 16 > 100 ? -3 : 3) && (short)after == (short)before;
+    Ikbdin(0xF8);                           /* and back */
+    Ikbdin(before >> 16 > 100 ? 3 : 0xFD);
+    ok &= Ikbdin(0) == before;
+    check("Ikbdin", ok);
+}
+
 static void test_all(void)
 {
     test_gemdos();
@@ -288,6 +317,7 @@ static void test_all(void)
     test_mfp();
     test_sound_chip();
     test_cookies();
+    test_input();
 #ifndef PROGRAM
     Supexec(test_console);
     test_memory();

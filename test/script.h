@@ -11,7 +11,16 @@ struct act { u16 after; char what; u16 value; short x, y; };
 static const struct act *volatile script;
 static u16 passed;
 static u32 *volatile snapshot;
+#ifndef PROGRAM
 extern volatile short mouse_x[2];
+#define POINTER_X() mouse_x[0]
+#define POINTER_Y() mouse_x[1]
+#else
+/* A program of the test suite has NobuOS's call for it: XBIOS 200, see docs/CALLS.md */
+#define keyboard_byte(b) Ikbdin((b) & 255)
+#define POINTER_X() ((short)(Ikbdin(-1) >> 16))
+#define POINTER_Y() ((short)Ikbdin(-1))
+#endif
 
 /* As if the keyboard controller had sent it */
 static __attribute__((unused)) void perform(void)
@@ -32,7 +41,7 @@ static __attribute__((unused)) void perform(void)
         keyboard_byte(a->value);
     } else if (a->what == 'm') {              /* to x, y, with these buttons */
         for (;;) {
-            short x = a->x - mouse_x[0], y = a->y - mouse_x[1];
+            short x = a->x - POINTER_X(), y = a->y - POINTER_Y();
 
             x = x > 100 ? 100 : x < -100 ? -100 : x;
             y = y > 100 ? 100 : y < -100 ? -100 : y;

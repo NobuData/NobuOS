@@ -19,6 +19,11 @@ enum { MOST = 16 };
 
 /* What this program knows of its windows */
 struct pane { short handle, open; u16 kind; struct rect now; char name[12]; };
+#ifdef PROGRAM      /* the ROM's tests have this room at a fixed place */
+static u8 test_windows[3072] __attribute__((aligned(4)));
+#undef TEST_WINDOWS
+#define TEST_WINDOWS test_windows
+#endif
 static struct pane *const panes = (struct pane *)TEST_WINDOWS;
 static struct pane **const order = (struct pane **)(TEST_WINDOWS + 0x300);   /* from the top */
 static struct act *const steps = (struct act *)(TEST_WINDOWS + 0x380);
@@ -804,7 +809,7 @@ static int ended(void)
     }
     pump(0);
     top = order[0]->handle;
-    ok &= run_child('y', 0, "A:\\CHILD.PRG") == 14;
+    ok &= run_child('y', 0, CHILD) == 14;
     aes(10);
     pump(0);
     ok &= get(0, 10, &s) && s.x == top && as_model();
@@ -812,6 +817,7 @@ static int ended(void)
     return ok && get(0, 10, &s) && s.x == 0 && as_model();
 }
 
+#ifndef PROGRAM     /* a program cannot start another inside itself */
 /* ---------------------------------------------------------- two programs --- */
 
 /* Runs beside this one, with a window of its own; it draws only a frame. */
@@ -902,7 +908,7 @@ static int two_programs(void)
 
     guest_handle = guest_keys = guest_redraws = guest_go = guest_done = guest_clicks = 0;
     /* one that ends while it has the screen for itself: the next in its place has not */
-    ok = run_child('y', 0, "A:\\CHILD.PRG") == 14;
+    ok = run_child('y', 0, CHILD) == 14;
     aes(10);
     second_stack = (u32 *)Malloc(AES_ROOM + 1024L);
     Supexec(start_second);
@@ -951,6 +957,7 @@ static int two_programs(void)
     close_all();
     return ok;
 }
+#endif
 
 /* Results are shown at the end: the screen is what is tested. */
 static struct { const char *name; int ok; } results[12];
@@ -988,7 +995,9 @@ void test_frames(void)
     keep("windows, with the mouse", by_mouse());
     keep("graf_dragbox _rubberbox", outlines());
     keep("windows of a program", ended());
+#ifndef PROGRAM
     keep("windows of two programs", two_programs());
+#endif
     contrl[6] = station;
     vdi(101, 0, 0);
     aes(19);

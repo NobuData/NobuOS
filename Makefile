@@ -168,15 +168,15 @@ $(B):
 
 # The test suite: the tests as programs for any TOS, each saving its log.
 # They go into the TESTS folder of the hard disk image (web/build.sh).
-PCFLAGS := $(filter-out -flto,$(CFLAGS)) -DPROGRAM -Wno-maybe-uninitialized
-suite: build/suite/CALLS.TOS build/suite/VDI.TOS build/suite/FILES.TOS
+PCFLAGS := $(filter-out -flto,$(CFLAGS)) -DPROGRAM -Wno-maybe-uninitialized -Wno-unused-function -Wno-unused-variable -fno-strict-aliasing
+suite: build/suite/CALLS.TOS build/suite/VDI.TOS build/suite/FILES.TOS build/suite/AES.TOS build/suite/CHILD.PRG build/suite/TEST.RSC
 build/suite:
 	mkdir -p $@
 build/suite/start.o: test/start.s | build/suite
 	$(CC) $(AFLAGS) -c $< -o $@
 build/suite/tables.o: test/tables.s build/tables.inc | build/suite
 	$(CC) $(AFLAGS) -c $< -o $@
-build/suite/%.o: test/%.c test/log.h test/draw.h test/trap.h test/child.h programs/vdi.h programs/aes.h src/boot.h | build/suite
+build/suite/%.o: test/%.c test/log.h test/draw.h test/trap.h test/child.h test/script.h programs/objects.h programs/vdi.h programs/aes.h programs/page.h src/boot.h | build/suite
 	$(CC) $(PCFLAGS) -S $< -o build/suite/$*.s
 	@! grep -nE $(ODD) build/suite/$*.s || { echo "$<: word access at an odd address"; exit 1; }
 	$(CROSS)as -m68000 --register-prefix-optional build/suite/$*.s -o $@
@@ -184,6 +184,14 @@ build/suite/CALLS.TOS: build/suite/start.o build/suite/calls.o tools/mkprg.py
 	python3 tools/mkprg.py $(CROSS) $@ build/suite/start.o build/suite/calls.o
 build/suite/FILES.TOS: $(addprefix build/suite/,start.o filesprog.o files.o) tools/mkprg.py
 	python3 tools/mkprg.py $(CROSS) $@ $(filter %.o,$^)
+build/suite/AES.TOS: $(addprefix build/suite/,start.o aesprog.o events.o menus.o asking.o frames.o trees.o vdi.o blit.o tables.o) tools/mkprg.py
+	python3 tools/mkprg.py $(CROSS) $@ $(filter %.o,$^)
+# A resource file they load
+build/suite/TEST.RSC: tools/testdisk.py tools/mkrsc.py tools/icons.txt | build/suite
+	python3 tools/testdisk.py $@
+# A program the AES tests start
+build/suite/CHILD.PRG: build/child.prg | build/suite
+	cp $< $@
 build/suite/VDI.TOS: $(addprefix build/suite/,start.o vdiprog.o vdi.o blit.o tables.o) tools/mkprg.py
 	python3 tools/mkprg.py $(CROSS) $@ $(filter %.o,$^)
 

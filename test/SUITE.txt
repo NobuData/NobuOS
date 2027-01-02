@@ -7,7 +7,7 @@ the names of those that failed, and saves the whole list beside
 itself.
 
 CALLS.TOS   The system calls (GEMDOS, BIOS, XBIOS) against what Atari
-            documented, 76 checks.  About ten seconds.
+            documented, 78 checks.  About ten seconds.
             The list is saved as CALLS.TXT.
 
 VDI.TOS     Everything the VDI draws: rectangles, lines, polygons,
@@ -33,6 +33,15 @@ FILES.TOS   Files and folders through GEMDOS, on the disk the
             three minutes on a floppy.  The list is saved as
             FILES.TXT.
 
+AES.TOS     The AES: events, messages, menus, alerts, dialogs,
+            windows, objects of every kind drawn and compared pixel
+            for pixel, and resource files.  72 checks.  It works the
+            mouse and the keys itself, through a call only NobuOS
+            has, so do not touch either while it runs: eight
+            minutes.  Run it in each resolution.  It needs CHILD.PRG
+            and TEST.RSC, which are beside it.  The list is saved as
+            AES.TXT.
+
 BENCH.TOS   Not a test: it times the calls programs use most and
             shows the numbers.  Run it under another ROM on the same
             machine to compare.
@@ -48,8 +57,10 @@ its own, so VDI.TOS passes on NobuOS only.
 FILES.TOS checks documented behaviour as well, but has only been
 run on NobuOS so far.
 
-More tests (disk changes, the AES, the desktop) are run for every
-change to NobuOS inside a test build of the ROM; see the README in
-the source.  They will follow as programs here.
+AES.TOS runs on NobuOS only.
+
+More tests (disk changes, the file selector, accessories, programs
+side by side, the desktop) are run for every change to NobuOS
+inside a test build of the ROM; see the README in the source.
 
 https://github.com/NobuData/NobuOS

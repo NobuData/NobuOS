@@ -9,6 +9,9 @@
 #include "../programs/page.h"
 #include "../programs/aes.h"
 #include "script.h"
+#ifdef PROGRAM
+extern void check(const char *name, int ok);
+#endif
 
 /* A hundred clicks */
 static long too_many(void)
@@ -231,6 +234,7 @@ static int messages(void)
     return ok && multi(MU_MESAG | MU_TIMER, 1, 10) == MU_TIMER;
 }
 
+#ifndef PROGRAM     /* a program cannot start another inside itself */
 /* A second program that runs beside this one: it sends back every message with a one
    added to each word, and counts how often it was its turn. */
 static short echo_control[5], echo_global[15], echo_in[16], echo_out[8], echo_message[8];
@@ -367,6 +371,8 @@ static int two_programs(void)
     aes_from[0] = (void *)"ECHO";
     return ok && echo_turns == turns && aes(13) == -1 && send(second_id, 16, m) == 0;
 }
+
+#endif
 
 /* The pixels under and around the pointer, as a sum */
 static u32 picture(void)
@@ -508,7 +514,9 @@ void test_aes(void)
     check("evnt_mouse graf_mkstate", mouse());
     check("evnt_timer evnt_dclick", timers());
     check("appl_write evnt_mesag", messages());
+#ifndef PROGRAM
     check("two programs at once", two_programs());
+#endif
     check("graf_mouse", shapes());
     check("appl_trecord appl_tplay", recording());
     check("appl_exit", aes(19) == 1 && aes(24) == 0);

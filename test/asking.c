@@ -504,7 +504,7 @@ static int keeping(void)
     dial(3);
     Mfree(all);
     for (short i = 0; i < 5; i++)           /* programs that never finish theirs */
-        ok &= run_child('a', 0, "A:\\CHILD.PRG") == 13;
+        ok &= run_child('a', 0, CHILD) == 13;
     aes(10);
     dial(0);
     ok &= Malloc(-1L) < most;
@@ -879,7 +879,9 @@ void test_asking(void)
     tall = rez_now == 2 ? 400 : 200;
     n_steps = n_results = 0;
     Supexec(hook);
+#ifndef PROGRAM
     ok = Supexec(critical) == -2;
+#endif
     aes(10);
     mouse_to(100, 60);
     graf_mouse(256);
@@ -891,18 +893,22 @@ void test_asking(void)
     keep("form_alert texts, form_error", alert_texts());
     keep("form_alert pointer", pointer_stays());
     keep("form_alert without memory", alert_poor());
+#ifndef PROGRAM     /* drive A may be in use */
     keep("disk error asks", disk_error() && ok);
+#endif
     keep("form_center", center());
     keep("form_do keys", by_keys());
     keep("form_do mouse", by_mouse());
     keep("form_dial", keeping());
     keep("form_keybd form_button", pieces());
     keep("graf_watchbox _slidebox", held());
+#ifndef PROGRAM     /* these want the folders of the test disk */
     keep("fsel_exinput keys", select_keys());
     keep("fsel_exinput folders", select_folders());
     keep("fsel_exinput mouse", select_mouse());
     keep("fsel_exinput looks", select_looks());
     keep("fsel_exinput without memory", select_poor());
+#endif
     aes(19);
     Supexec(unhook);
     Mfree(room);
