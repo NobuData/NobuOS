@@ -57,6 +57,8 @@ void test_main(void)
         } else
             check("memory for the pictures", 0);
     }
+    while (Bconstat(2))                     /* keys the tests typed and nobody read */
+        Bconin(2);
     report();
     test_log.magic = 0x54455354;
 }
