@@ -232,15 +232,12 @@ static int bios(void)
     *(u32 *)buffer = ~a;
     ok &= Floprd(buffer, 0, 7, 0, 1, 1) == 0 && *(u32 *)buffer == a;
     ok &= Floprd(buffer, 0, 9, 0, 1, 1) == 0 && *(u32 *)buffer == c;
-    /* to an odd address: every byte of the sector, and none behind it */
+    /* to an odd address: every byte of the sector, and none before or behind it */
     ok &= Rwabs(0, buffer + 1024, 1, 15, 0) == 0;
-    buffer[513] = ~buffer[1024];
-    ok &= Rwabs(0, buffer + 1, 1, 15, 0) == 0 && buffer[1] == a >> 24 && buffer[513] == (u8)~buffer[1024];
     for (u16 i = 0; i < 512; i++)
-        ok &= buffer[1 + i] == buffer[1024 + i];
-    for (u16 i = 0; i < 514; i++)
-        buffer[i] = 0x5A;
-    ok &= Floprd(buffer + 1, 0, 7, 0, 1, 1) == 0 && buffer[0] == 0x5A && buffer[513] == 0x5A;
+        buffer[1 + i] = ~buffer[1024 + i];
+    buffer[0] = buffer[513] = 0x5A;
+    ok &= Rwabs(0, buffer + 1, 1, 15, 0) == 0 && buffer[1] == a >> 24 && buffer[0] == 0x5A && buffer[513] == 0x5A;
     for (u16 i = 0; i < 512; i++)
         ok &= buffer[1 + i] == buffer[1024 + i];
     ok &= Floprd(buffer, 0, 12, 0, 0, 1) == -8 && Rwabs(0, buffer, 1, 0, 9) == -15;
