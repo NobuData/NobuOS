@@ -1045,8 +1045,11 @@ do_rw:  move.w  14(sp),d0
         beq     512f
         move.l  a4,a0                       | writing: there first
         move.l  _dskbufp.w,a1
-        move.w  #512-1,d0
+        moveq   #512/4-1,d0
 511:    move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
         dbra    d0,511b
 512:    move.l  _dskbufp.w,a4
         jsr     (a3)
@@ -1058,8 +1061,11 @@ do_rw:  move.w  14(sp),d0
         beq     513f
         lea     512(a4),a4
         bra     52f
-513:    move.w  #512-1,d0
+513:    moveq   #512/4-1,d0
 514:    move.b  (a0)+,(a4)+
+        move.b  (a0)+,(a4)+
+        move.b  (a0)+,(a4)+
+        move.b  (a0)+,(a4)+
         dbra    d0,514b
 52:     sub.w   d7,44+10(sp)
         moveq   #0,d5

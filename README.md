@@ -11,7 +11,7 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 32.** The ROM boots, tests RAM, starts its clocks, and answers its
+**Status: milestone 33.** The ROM boots, tests RAM, starts its clocks, and answers its
 first 143 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
 draw round shapes, arcs, markers and wide lines, and write text in three sizes and four
 directions, with effects. It has a VT52 console, a keyboard and a mouse, reads and
@@ -158,6 +158,18 @@ go. For one or two letters on a byte edge the CPU alone would be faster.
 
 On the large copies the Blitter spends 94 to 97% of the time moving data. Small
 shapes are where setup still costs more than drawing.
+
+File data moves the same way. Between the disk cache and a program the Blitter copies
+a word every 8 cycles, also when one address is odd and the other even: it reads the
+words the bytes are in and shifts them by eight bits. Fread of 8,000 bytes that are in
+the cache, calls per second on an 8 MHz STE:
+
+| Fread 8,000 bytes | CPU, a byte at a time | Blitter | |
+|---|---|---|---|
+| to an even address | | 126 | |
+| to an odd address | 28 | 129 | 4.6x |
+
+New sectors are cleared by the Blitter too, in less than half the time of a CPU loop.
 
 ## Tests
 

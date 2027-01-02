@@ -415,10 +415,12 @@ sectors:
 | d7 sectors from a0 to a1                  changes d0/a0-a1
 by_bytes:
         move.w  d7,d0
-        lsl.w   #8,d0
-        add.w   d0,d0
+        lsl.w   #7,d0                       | four bytes a round
         subq.w  #1,d0
 1:      move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
+        move.b  (a0)+,(a1)+
         dbra    d0,1b
         rts
 

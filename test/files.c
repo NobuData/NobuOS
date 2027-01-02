@@ -81,6 +81,54 @@ static int read_at_once(const char *path, u32 length, u8 seed, u16 odd)
     return Fclose(h) == 0 && ok;
 }
 
+/* The Blitter copies between the cache and the program, also when one address is odd and
+   the other even: every pairing, at lengths around where it takes over and around a
+   sector, and nothing before or behind the bytes may change. */
+static int read_parities(const char *path, u8 seed)
+{
+    static const u16 sizes[] = { 1, 2, 93, 95, 96, 97, 98, 99, 511, 512, 513, 1500, 2040 };
+    long h = Fopen(path, 0);
+    int ok = h >= 6;
+
+    for (u16 k = 0; ok && k < 13 * 4; k++) {
+        u16 n = sizes[k >> 2];
+        u32 at = 700 + (k & 1) + (k >> 2) * 300;
+        u8 *p = buffer + 2 + (k >> 1 & 1);
+
+        p[-1] = 0xA5;
+        p[n] = 0x5A;
+        ok = Fseek(at, h, 0) == (long)at && Fread(h, (long)n, p) == n && holds(p, at, n, seed) &&
+             p[-1] == 0xA5 && p[n] == 0x5A;
+    }
+    return Fclose(h) == 0 && ok;
+}
+
+/* The same for writing: pieces of another pattern into a file, each read back with the
+   byte before it and the byte behind it. */
+static int write_parities(void)
+{
+    static const u16 sizes[] = { 95, 96, 97, 513, 1500 };
+    long h = Fcreate("PARITY.BIN", 0);
+    int ok = h >= 6;
+
+    for (u16 i = 0; i < 2000; i++)
+        buffer[i] = pattern(i, 5);          /* repeats every 2000: byte i is pattern(i % 2000) */
+    for (u16 k = 0; ok && k < 24; k++)
+        ok = Fwrite(h, 2000L, buffer) == 2000;
+    for (u16 k = 0; ok && k < 5 * 4; k++) {
+        u16 n = sizes[k >> 2], first = 101 + (k & 1);
+        u32 at = (k + 1) * 2000UL + first;          /* every 2000 bytes the old pattern is the same */
+        u8 *p = buffer + (k >> 1 & 1);
+
+        for (u16 i = 0; i < n; i++)
+            p[i] = pattern(i, 6);
+        ok = Fseek(at, h, 0) == (long)at && Fwrite(h, (long)n, p) == n && Fseek(at - 1, h, 0) == (long)at - 1 &&
+             Fread(h, n + 2L, buffer) == n + 2 && buffer[0] == pattern(first - 1, 5) && holds(buffer + 1, 0, n, 6) &&
+             buffer[n + 1] == pattern(first + n, 5);
+    }
+    return Fclose(h) == 0 && Fdelete("PARITY.BIN") == 0 && ok;
+}
+
 static u16 count(const char *path, u16 attributes)
 {
     u16 n = 0;
@@ -184,7 +232,17 @@ static int bios(void)
     *(u32 *)buffer = ~a;
     ok &= Floprd(buffer, 0, 7, 0, 1, 1) == 0 && *(u32 *)buffer == a;
     ok &= Floprd(buffer, 0, 9, 0, 1, 1) == 0 && *(u32 *)buffer == c;
-    ok &= Rwabs(0, buffer + 1, 1, 15, 0) == 0 && buffer[1] == a >> 24;
+    /* to an odd address: every byte of the sector, and none behind it */
+    ok &= Rwabs(0, buffer + 1024, 1, 15, 0) == 0;
+    buffer[513] = ~buffer[1024];
+    ok &= Rwabs(0, buffer + 1, 1, 15, 0) == 0 && buffer[1] == a >> 24 && buffer[513] == (u8)~buffer[1024];
+    for (u16 i = 0; i < 512; i++)
+        ok &= buffer[1 + i] == buffer[1024 + i];
+    for (u16 i = 0; i < 514; i++)
+        buffer[i] = 0x5A;
+    ok &= Floprd(buffer + 1, 0, 7, 0, 1, 1) == 0 && buffer[0] == 0x5A && buffer[513] == 0x5A;
+    for (u16 i = 0; i < 512; i++)
+        ok &= buffer[1 + i] == buffer[1024 + i];
     ok &= Floprd(buffer, 0, 12, 0, 0, 1) == -8 && Rwabs(0, buffer, 1, 0, 9) == -15;
     ok &= Floprate(0, -1) == 3;
     return ok;
@@ -694,6 +752,7 @@ static void test_writing(void)
     change_disk();
     check("disk for writing", Fsfirst("A:\\SCATTER.BIN", 0) == 0 && Dsetpath("\\") == 0);
     check("Fcreate Fwrite Fdelete", writing_files());
+    check("odd and even addresses, writing", write_parities());
     check("changes refused", refused());
     check("Dcreate Ddelete", writing_folders());
     check("Frename", renaming());
@@ -821,6 +880,7 @@ void test_files(void)
     check("read scattered file", read_all("\\BIG.BIN", 100000, 1) && read_at_once("BIG.BIN", 100000, 1, 0));
     check("read whole file", read_all("\\WHOLE.BIN", 60000, 2) && read_at_once("whole.bin", 60000, 2, 0) &&
                              read_at_once("WHOLE.BIN", 60000, 2, 1));
+    check("odd and even addresses, reading", read_parities("BIG.BIN", 1));
     check("read exact, empty", read_all("EXACT.BIN", 2048, 3) && read_all("EMPTY.DAT", 0, 0) &&
                                read_all("\\FOLDER\\NAME39.DAT", 390, 39));
     check("Fseek", seeking());
