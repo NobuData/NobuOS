@@ -16,7 +16,12 @@
 enum { MOST = 14 };
 /* The trees are large, and nobody has this memory while they are drawn: it is behind what
    test/draw.h uses. */
+#ifndef PROGRAM
 #define FREE 0x38000UL
+#else
+static u8 free_room[32768] __attribute__((aligned(4)));
+#define FREE free_room
+#endif
 #define PLACE(type, name, at) static __typeof__(type) *const name = (__typeof__(type) *)(FREE + (at))
 
 PLACE(struct object, tree, 0);
@@ -838,10 +843,19 @@ void test_objects(void)
         "G_STRING", "G_FTEXT", "G_FBOXTEXT", "G_ICON", "G_TITLE", "G_CICON"
     };
 
+#ifndef PROGRAM
+#define ALL 3
     for (rez = 0; rez < 3; rez++) {
         planes = 4 >> rez;
         REG32(0x44E) = DRAWN;
         REG8(0x44C) = rez;
+#else               /* on the screen, in the resolution the program was started in */
+#define ALL 1
+    (void)screen;
+    {
+        rez = shift;
+        planes = 4 >> rez;
+#endif
         aes(10);
         graf_mouse(256);
         prepare();
@@ -864,6 +878,7 @@ void test_objects(void)
             CALL(101, 0, 0);
         }
         aes(19);
+#ifndef PROGRAM
         aes_end(0);
         aes_init();                         /* its workstation knows only one format */
         {
@@ -873,15 +888,18 @@ void test_objects(void)
         }
         REG32(0x44E) = screen;
         REG8(0x44C) = shift;
+#else
+        graf_mouse(257);
+#endif
     }
     for (u16 i = 0; i < 14; i++)
-        check(names[i], drawn[i] == 3);
-    check("objc_draw objc_find", passed[0] == 3);
-    check("outermost lines", passed[4] == 3);
-    check("menu_bar, all pixels", passed[5] == 3);
-    check("objc_add _delete _order", passed[1] == 3);
-    check("objc_edit", passed[2] == 6);
-    check("objc_change", passed[3] == 3);
+        check(names[i], drawn[i] == ALL);
+    check("objc_draw objc_find", passed[0] == ALL);
+    check("outermost lines", passed[4] == ALL);
+    check("menu_bar, all pixels", passed[5] == ALL);
+    check("objc_add _delete _order", passed[1] == ALL);
+    check("objc_edit", passed[2] == 2 * ALL);
+    check("objc_change", passed[ALL] == ALL);
 }
 
 /* ---------------------------------------------------------- resource files --- */
@@ -931,7 +949,13 @@ static int colors_right(const struct color_icon *c, u16 now, int selected)
 /* Called from user mode; the file comes from tools/testdisk.py. */
 void test_resources(void)
 {
+#ifndef PROGRAM
     static const char name[] = "A:\\FOLDER\\TEST.RSC";
+    static const char *const others[] = { "A:\\FOLDER\\NOTHERE.RSC", "A:\\CHILD.PRG", "A:\\NOPRG.PRG", "A:\\SMALL.TXT" };
+#else               /* beside the program */
+    static const char name[] = "TEST.RSC";
+    static const char *const others[] = { "NOTHERE.RSC", "CHILD.PRG", "NOPRG.PRG", "README.TXT" };
+#endif
     static struct object other[2];
     long before = Malloc(-1L);
     u16 now = Getrez(), high = now == 2 ? 16 : 8;
@@ -939,8 +963,8 @@ void test_resources(void)
     int ok;
 
     aes(10);
-    ok = load("A:\\FOLDER\\NOTHERE.RSC") == 0 && load("A:\\CHILD.PRG") == 0 && load("A:\\NOPRG.PRG") == 0 &&
-         load("A:\\SMALL.TXT") == 0 && address(0, 0) == 0;
+    ok = load(others[0]) == 0 && load(others[1]) == 0 && load(others[2]) == 0 && load(others[3]) == 0 &&
+         address(0, 0) == 0;
     check("rsrc_load of something else", ok && Malloc(-1L) == before && aes(111) == 0);
     check("rsrc_load", load(name) == 1);
     t = address(0, 0);

@@ -39,7 +39,7 @@ for f in $files; do cp "$f" "$work/hard/$(basename "$f" | tr a-z A-Z)"; done
 sed 's/$/\r/' LICENSE > "$work/hard/LICENSE.TXT"
 # The test suite: programs that check a ROM, and the benchmark
 mkdir -p "$work/hard/TESTS"
-cp build/suite/*.TOS "$work/hard/TESTS/"
+cp build/suite/*.TOS build/suite/CHILD.PRG build/suite/TEST.RSC "$work/hard/TESTS/"
 cp build/web/bench.tos "$work/hard/TESTS/BENCH.TOS"
 sed 's/$/\r/' test/SUITE.txt > "$work/hard/TESTS/README.TXT"
 truncate -s 17M "$work/hard.img"

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The NobuOS Authors
-"""Make the disks that test/files.c reads:  testdisk.py OUT.st CHILD.PRG
+"""Make the disks that test/files.c reads:  testdisk.py OUT.st CHILD.PRG GUEST.ACC
+or only the resource file on them:  testdisk.py TEST.RSC
 
 OUT.st.2.st is a second one, for changing disks, and OUT.st.3.st one to write to.
 
@@ -35,6 +36,10 @@ def resource():
     r.free_images = [0]
     return r.file()
 
+
+if sys.argv[1].lower().endswith(".rsc"):    # only that file, for the test suite:  testdisk.py TEST.RSC
+    pathlib.Path(sys.argv[1]).write_bytes(resource())
+    sys.exit()
 
 d = Disk()
 r = d.root

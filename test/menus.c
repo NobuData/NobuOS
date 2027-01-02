@@ -497,7 +497,7 @@ static int parent(void)
     command[1] = 'b';
     for (short i = 0; i < 8; i++)
         command[2 + i] = "0123456789ABCDEF"[at >> (28 - 4 * i) & 15];
-    ok = Pexec(0, "A:\\CHILD.PRG", command, 0L) == 12;
+    ok = Pexec(0, CHILD, command, 0L) == 12;
     return ok && to.block == 1 && as_before();
 }
 
@@ -744,8 +744,10 @@ void test_menus(void)
     keep("menu looks", looks(FILE, OPEN, menu, BOX1, OPEN) && looks(FILE, QUIT, menu, BOX1, QUIT));
     keep("menu sizes", odd_sizes());
     keep("menu of the parent", parent());
+#ifndef PROGRAM     /* the first menu has the accessories of the machine in it */
     keep("menu_register, first menu", first_menu());
     keep("menu names full", too_many_names());
+#endif
     keep("menu gives pointer back", pointer());
     keep("menu_icheck _ienable _text", changing());
     by_click(1, 1);
@@ -759,6 +761,7 @@ void test_menus(void)
     Vsync();
     nothing_more();
     aes(19);
+#ifndef PROGRAM
     aes(10);
     {
         int ok = name_it("  First") == 0;
@@ -774,6 +777,7 @@ void test_menus(void)
         by_click(1, 1);
         aes(19);
     }
+#endif
     Supexec(unhook);
     Mfree(room);
     for (u16 i = 0; i < n_results; i++)

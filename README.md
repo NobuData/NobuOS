@@ -11,8 +11,8 @@ Assembler-optimized system calls.
 A from-scratch operating system ROM for the Atari STE. The aim is to be the
 fastest OS the hardware can run while still running GEM programs.
 
-**Status: milestone 33.** The ROM boots, tests RAM, starts its clocks, and answers its
-first 143 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
+**Status: milestone 35.** The ROM boots, tests RAM, starts its clocks, and answers its
+first 144 system calls and 65 VDI calls, which fill areas, also from a point to an edge,
 draw round shapes, arcs, markers and wide lines, and write text in three sizes and four
 directions, with effects. It has a VT52 console, a keyboard and a mouse, reads and
 writes floppies, and hard disks on the ACSI port, and starts TOS programs from them,
@@ -194,9 +194,9 @@ program to use; build.sh in the same folder says which version the patch is for.
     make build/panes.prg build/panes.rsc          # windows
     make build/clock.acc build/memory.prg         # an accessory; one for the AUTO folder
 
-    make suite                            # build/suite/CALLS.TOS, VDI.TOS, FILES.TOS
+    make suite                            # build/suite: CALLS, VDI, FILES and AES.TOS
 
-builds the test suite: the system call, drawing and file tests as programs, which
+builds the test suite: the system call, drawing, file and AES tests as programs, which
 check the ROM of the machine they are started on. Nothing of them is in the ROM. They are in
 the folder `TESTS` of the hard disk image that the [web page](https://nobudata.github.io/NobuOS/)
 runs and offers as a download, with a [README](test/SUITE.txt) that says what each one does.

@@ -73,9 +73,29 @@ bad_bios:
         moveq   #13,d1
         bra.s   1f
 bad_xbios:
+        cmpi.w  #200,d0
+        beq.s   ikbd_in
         moveq   #14,d1
 1:      bsr     note
         rte                         | d0 = function number, as TOS does
+
+| long Ikbdin(int byte)                     XBIOS 200, NobuOS only
+| A byte as if the keyboard controller had sent it: keys, and the packets of the
+| mouse and the joysticks.  -1 sends nothing.  -> where the mouse pointer is
+| then, x in the upper word and y in the lower.  For programs that test others
+| by working the mouse and the keys; it may be called from an interrupt.
+ikbd_in:
+        move.w  (a0),d0
+        bmi.s   1f
+        move.w  sr,-(sp)
+        ori.w   #0x0700,sr          | as in the interrupt of the controller
+        ext.l   d0
+        move.l  d0,-(sp)
+        jsr     keyboard_byte
+        addq.l  #4,sp
+        move.w  (sp)+,sr
+1:      move.l  mouse_x,d0
+        rte
 bad_gemdos:
         moveq   #1,d1
         bsr     note

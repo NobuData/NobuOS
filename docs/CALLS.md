@@ -58,10 +58,18 @@ return with nothing done.
 | | 37 | Vsync | |
 | | 38 | Supexec | |
 | | 64 | Blitmode | records the setting; nothing uses it yet |
+| | 200 | Ikbdin | NobuOS only: a byte as if from the keyboard controller; see below |
 
 Also running: the 200 Hz clock (`_hz_200`), `etv_timer` at 50 Hz, the VBL counters
 and queue, `colorptr`, `screenpt`, and a cookie jar with `NOBU`, `_CPU`, `_VDO`, `_SND`
 and `_MCH`.
+
+`long Ikbdin(int byte)`, XBIOS 200, is NobuOS's own, for programs that test others by
+working the mouse and the keys. The byte, 0 to 255, is taken as if the keyboard controller
+had sent it: the codes of keys going down and up, and the packets of the mouse and the
+joysticks. A negative number sends nothing. It returns where the mouse pointer is then, x in
+the upper word and y in the lower, and it may be called from an interrupt. On a TOS without
+it XBIOS returns 200, the number of the call. AES.TOS of the test suite uses it.
 
 ## Convention
 
