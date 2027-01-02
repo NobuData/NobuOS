@@ -450,13 +450,11 @@ flush:  move.w  D_LOW(a5),d1                | the second FAT gets what the first
         move.w  D_NUMBER(a5),d0
         bsr     cache_new
         bne     8f
-        move.l  a0,a1
-        moveq   #512/16-1,d0
-2:      move.l  (a2)+,(a1)+
-        move.l  (a2)+,(a1)+
-        move.l  (a2)+,(a1)+
-        move.l  (a2)+,(a1)+
-        dbra    d0,2b
+        pea     512.w
+        move.l  a0,-(sp)
+        move.l  a2,-(sp)
+        bsr     mem_copy
+        lea     12(sp),sp
         bsr     changed
         move.w  (sp)+,d1
         addq.w  #1,d1
@@ -722,6 +720,16 @@ release:
         rts
 
 | Fill cluster d0.w with zeros.             -> d0 = 0 or an error (flags set)
+| Clear the sector at a0: the Blitter does that in less than half the time.
+| Keeps a0.                                 changes d0-d2/a1
+blank:  move.l  a0,-(sp)
+        pea     512.w
+        move.l  a0,-(sp)
+        bsr     mem_clear
+        addq.l  #8,sp
+        move.l  (sp)+,a0
+        rts
+
 | changes d1-d2/a0-a1
 blank_cluster:
         movem.l d3-d4,-(sp)
@@ -732,13 +740,7 @@ blank_cluster:
         move.l  d3,d1
         bsr     cache_new
         bne     9f
-        move.l  a0,a1
-        moveq   #512/16-1,d1
-2:      clr.l   (a1)+
-        clr.l   (a1)+
-        clr.l   (a1)+
-        clr.l   (a1)+
-        dbra    d1,2b
+        bsr     blank
         bsr     changed
         addq.l  #1,d3
         subq.w  #1,d4
@@ -2252,13 +2254,7 @@ file_write:
         bne     6f
         cmpi.w  #512,d3
         beq     3f
-        move.l  a0,a1                       | no old secrets behind the end
-        moveq   #512/16-1,d1
-24:     clr.l   (a1)+
-        clr.l   (a1)+
-        clr.l   (a1)+
-        clr.l   (a1)+
-        dbra    d1,24b
+        bsr     blank                       | no old secrets behind the end
 3:      adda.w  d4,a0
         move.l  a3,a1
         move.l  a0,a3
@@ -2513,31 +2509,37 @@ failed: addq.l  #4,sp
         rts
 
 | d0.l bytes from a0 to a3, which moves on.   changes d0-d2/a0-a1
-copy:   move.w  a0,d1
-        move.w  a3,d2
-        or.w    d2,d1
+| The Blitter copies all but short pieces, also between an odd and an even
+| address: it shifts by a byte on the way.  It wants an even place to write to.
+copy:   cmpi.l  #96,d0
+        blo     4f
+        move.w  a3,d1
         btst    #0,d1
-        bne     2f
-        cmpi.l  #64,d0
-        blo     2f
-        move.l  d0,-(sp)
+        beq     1f
+        move.b  (a0)+,(a3)+
+        subq.l  #1,d0
+1:      move.l  d0,-(sp)
         bclr    #0,d0
         move.l  d0,-(sp)
         move.l  a3,-(sp)
         move.l  a0,-(sp)
+        move.w  a0,d1
+        btst    #0,d1
+        bne     2f
         bsr     mem_copy
-        movem.l (sp)+,a0/a3
+        bra     3f
+2:      bsr     mem_copy_odd
+3:      movem.l (sp)+,a0/a3
         move.l  (sp)+,d0
         adda.l  d0,a0
         adda.l  d0,a3
         move.l  (sp)+,d0
-        andi.l  #1,d0                       | an odd one at the end
-2:      tst.l   d0
-        beq     4f
-3:      move.b  (a0)+,(a3)+
-        subq.l  #1,d0
-        bne     3b
-4:      rts
+        andi.w  #1,d0                       | an odd one at the end
+4:      subq.w  #1,d0
+        bmi     6f
+5:      move.b  (a0)+,(a3)+
+        dbra    d0,5b
+6:      rts
 
         .lcomm  drives,DRIVES*D_SIZE
         .lcomm  open_files,FILES*F_SIZE

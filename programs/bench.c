@@ -202,6 +202,24 @@ static void triangle(void)
     vdi(9, 3, 0);
 }
 
+/* Reading a file that is in the cache: what is timed is the copying. */
+static char room[8002] __attribute__((aligned(2)));
+static short file_of(void)
+{
+    static short file;
+
+    if (!file) {
+        file = Fcreate("BENCH.TMP", 0);
+        Fwrite(file, 8000L, room);
+    }
+    Fseek(0L, file, 0);
+    return file;
+}
+static void read_even(void)     { Fread(file_of(), 8000L, room); }
+static void read_odd(void)      { Fread(file_of(), 8000L, room + 1); }
+static void read_small(void)    { Fread(file_of(), 40L, room); }
+static void read_small_odd(void) { Fread(file_of(), 40L, room + 1); }
+
 static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "Malloc and Mfree      ", memory },
     { "Cconws, 38 letters    ", console_line },
@@ -230,6 +248,10 @@ static const struct test { const char *name; void (*run)(void); } tests[] = {
     { "8 markers, 11 high    ", marks },
     { "text, 20 letters, bold", bold20 },
     { "text, 20 letters, up  ", upward20 },
+    { "Fread 8000 bytes      ", read_even },
+    { "the same, odd address ", read_odd },
+    { "Fread 40 bytes        ", read_small },
+    { "the same, odd address ", read_small_odd },
     { "pour, circle radius 50", pour_round },
     { "pour, box 120 x 80    ", pour_box },
 };
@@ -321,6 +343,8 @@ long main(const struct page *page)
             T_ww(1, 0x3E, file);
         }
     }
+    Fclose(file_of());
+    Fdelete("BENCH.TMP");
     Crawcin();
     vdi(handle == 1 ? 2 : 101, 0, 0);
     return 0;

@@ -21,7 +21,7 @@
         .text
         .globl  mem_init,malloc,mfree,mshrink
         .globl  mem_alloc,mem_largest,mem_free,mem_release,mem_keep,mem_give,mem_resize
-        .globl  mem_clear,mem_copy
+        .globl  mem_clear,mem_copy,mem_copy_odd
 
         .equ    BLOCKS,     256         | the most there can be
         .equ    NEXT,       0
@@ -326,7 +326,23 @@ mem_clear:
         move.l  4(sp),a0
         move.l  8(sp),d1
         lea     BLT+0x20.w,a1
-        moveq   #0,d0                       | HOP ones, OP 0: write zeros
+        moveq   #0,d0                       | HOP ones, OP 0: write zeros; no shift
+        bra     1f
+
+| void mem_copy_odd(const void *from, void *to, long bytes)
+| The same from an odd address to an even one.  The Blitter reads the words
+| the bytes are in, one word ahead, and shifts by eight bits: a word every 8
+| cycles, where the CPU needs 22 for a byte.  The word with the byte before
+| `from` is read, and the one with the byte after the last.
+mem_copy_odd:
+        move.l  8(sp),a0
+        move.l  12(sp),d1
+        lea     BLT+0x20.w,a1
+        move.l  #0x00020000,(a1)            | at the end of a slice the source stays
+        move.l  4(sp),d0                    | on its last word: the next one begins there
+        subq.l  #1,d0
+        move.l  d0,4(a1)
+        move.l  #0x00880203,d0              | read one ahead, shift 8; HOP source, OP source
         bra     1f
 
 | void mem_copy(const void *from, void *to, long bytes)   from the start up
@@ -336,14 +352,15 @@ mem_copy:
         lea     BLT+0x20.w,a1
         move.l  #0x00020002,(a1)            | source increments
         move.l  4(sp),4(a1)
-        move.w  #0x0203,d0                  | HOP source, OP source
+        move.l  #0x00000203,d0              | no shift; HOP source, OP source
 1:      moveq   #-1,d2
         move.l  d2,8(a1)                    | masks
         move.w  d2,12(a1)
         move.l  #0x00020002,0x0E(a1)        | destination increments
         move.l  a0,0x12(a1)
         move.w  d0,0x1A(a1)
-        clr.b   0x1D(a1)
+        swap    d0
+        move.b  d0,0x1D(a1)
         lsr.l   #1,d1                       | words
         beq     4f
         move.w  d1,d0
