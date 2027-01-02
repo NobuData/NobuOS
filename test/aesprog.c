@@ -62,3 +62,11 @@ void test_main(void)
     report();
     test_log.magic = 0x54455354;
 }
+
+/* Called by test/start.s when the log is saved.  The desktop does not ask for a key after a
+   program that used the AES, so this one does. */
+void test_end(void)
+{
+    Cconws("\r\nPress a key.");
+    Cnecin();
+}

@@ -6,6 +6,7 @@
         .equ    STACK,  16384
         .text
         .globl  _start
+        .weak   test_end
 _start: move.l  4(sp),a5
         move.l  0x18(a5),d0
         add.l   0x1C(a5),d0         | end of the bss
@@ -40,7 +41,11 @@ _start: move.l  4(sp),a5
         move.w  #0x3E,-(sp)         | Fclose
         trap    #1
         addq.l  #4,sp
-1:      clr.w   -(sp)               | Pterm0
+1:      move.l  #test_end,d0        | a program may have something to do when the log is saved
+        beq.s   3f
+        move.l  d0,a0
+        jsr     (a0)
+3:      clr.w   -(sp)               | Pterm0
         trap    #1
 2:      pea     sorry(pc)
         move.w  #9,-(sp)            | Cconws
