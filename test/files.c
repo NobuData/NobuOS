@@ -4,6 +4,9 @@
  * NobuOS tests - floppy disks, from user mode.  The disks are made by
  * tools/testdisk.py.  Those that were written are looked at once more from outside by
  * tools/runtests.py: they must be free of damage and hold what LEFT below says.
+ *
+ * As FILES.TOS of the test suite (-DPROGRAM) the beginning of this file is used by
+ * test_files at its end, which works in a folder it makes on any disk.
  */
 #include "../src/boot.h"
 #include "trap.h"
@@ -18,7 +21,12 @@ struct dta {
     char name[14];
 };
 
+#ifndef PROGRAM
 #define buffer (*(u8 (*)[2048])TEST_BUFFER)     /* the tests of programs use it too */
+#else
+static u8 buffer[2048] __attribute__((aligned(2)));
+extern void check(const char *name, int ok);
+#endif
 static struct dta dta;
 
 /* Byte i of a test file */
@@ -140,6 +148,7 @@ static u16 count(const char *path, u16 attributes)
 
 static u32 length(void) { return (u32)dta.length[0] << 16 | dta.length[1]; }
 
+#ifndef PROGRAM     /* what follows needs the test disks */
 static int seeking(void)
 {
     long h = Fopen("A:\\BIG.BIN", 0);
@@ -332,6 +341,8 @@ static int another_disk(void)
 /* ---------------------------------------------------------------- writing --- */
 
 /* Write n bytes of a pattern from place `from` on, in pieces of changing size. */
+#endif
+
 static int put(long h, u32 from, u32 n, u8 seed)
 {
     static const u16 sizes[] = { 700, 1, 512, 1024, 333, 2000, 512, 5 };
@@ -364,8 +375,14 @@ static long free_clusters(void)
 {
     long space[4];
 
+#ifndef PROGRAM
     return Dfree(space, 1) == 0 ? space[0] : -1;
+#else
+    return Dfree(space, 0) == 0 ? space[0] : -1;    /* the disk the program is on */
+#endif
 }
+
+#ifndef PROGRAM
 
 static int writing_files(void)
 {
@@ -892,3 +909,204 @@ void test_files(void)
     test_writing();
     test_hard();
 }
+#else
+
+/* ---------------------------------------------------------------- FILES.TOS --- */
+
+static int ends(const char *text, const char *end)
+{
+    const char *a = text, *b = end;
+
+    while (*a)
+        a++;
+    while (*b)
+        b++;
+    while (b > end && a > text && a[-1] == b[-1])
+        a--, b--;
+    return b == end;
+}
+
+static int writing(void)
+{
+    long h = Fopen("PIECES.BIN", 2), h2;
+    int ok = h >= 6;
+
+    /* in the middle, over the end, and behind it */
+    ok &= Fseek(3000L, h, 0) == 3000 && put(h, 3000, 9000, 5) && Fseek(39990L, h, 0) == 39990 &&
+          put(h, 39990, 2000, 5) && Fseek(0L, h, 1) == 41990 && Fseek(0L, h, 0) == 0;
+    ok &= Fread(h, 2000L, buffer) == 2000 && holds(buffer, 0, 2000, 2) && Fseek(2999L, h, 0) == 2999 &&
+          Fread(h, 2L, buffer) == 2 && buffer[0] == pattern(2999, 2) && buffer[1] == pattern(3000, 5);
+    ok &= Fseek(11999L, h, 0) == 11999 && Fread(h, 2L, buffer) == 2 && buffer[0] == pattern(11999, 5) &&
+          buffer[1] == pattern(12000, 2) && Fseek(-1L, h, 2) == 41989 && Fread(h, 2L, buffer) == 1 &&
+          buffer[0] == pattern(41989, 5);
+    /* the same file through a second handle, which may only read */
+    h2 = Fopen("PIECES.BIN", 0);
+    ok &= Fseek(0L, h2, 2) == 41990 && Fseek(0L, h, 2) == 41990 && put(h, 41990, 10, 5) &&
+          Fread(h2, 100L, buffer) == 10 && holds(buffer, 41990, 10, 5) && Fwrite(h2, 1L, buffer) == -36;
+    ok &= Fclose(h2) == 0 && Fclose(h) == 0 && Fsfirst("PIECES.BIN", 0) == 0 && length() == 42000;
+    return ok;
+}
+
+static int seeks(void)
+{
+    static const u32 places[] = { 39999, 0, 20000, 19999, 1024, 1023, 30000, 512 };
+    long h = Fopen("SEEK.BIN", 0);
+    int ok = h >= 6;
+
+    for (u16 i = 0; i < 8; i++)
+        ok &= Fseek(places[i], h, 0) == (long)places[i] && Fread(h, 1L, buffer) == 1 &&
+              buffer[0] == pattern(places[i], 4);
+    ok &= Fseek(-10L, h, 2) == 39990 && Fread(h, 100L, buffer) == 10 && holds(buffer, 39990, 10, 4);
+    ok &= Fseek(-20L, h, 1) == 39980 && Fseek(0L, h, 1) == 39980;
+    ok &= Fseek(1L, h, 2) == -64 && Fseek(-1L, h, 0) == -64;
+    return Fclose(h) == 0 && ok;
+}
+
+static int finds(void)
+{
+    int ok = Fgetdta() == (long)&dta && make("A1.TXT", 10, 1) && make("A2.TXT", 700, 2) && make("B1.DAT", 0, 3);
+
+    ok &= Fsfirst("A2.TXT", 0) == 0 && equal(dta.name, "A2.TXT") && length() == 700 && Fsnext() == -49;
+    ok &= count("*.TXT", 0) == 2 && count("A?.*", 0) == 2 && count("*.DAT", 0) == 1 && count("?1.*", 0) == 2;
+    ok &= count("*.*", 0) == 6 && count("*.*", 0x10) == 8;      /* the folder has "." and ".." */
+    ok &= Fsfirst("NONE.*", 0) == -33 && Fsfirst("NOWHERE\\*.*", 0) == -34;
+    ok &= Fsfirst("B1.DAT", 0) == 0 && length() == 0 && read_all("B1.DAT", 0, 0);
+    return ok;
+}
+
+static int attributes(void)
+{
+    u16 when[2] = { 10 << 11 | 20 << 5 | 15, (1999 - 1980) << 9 | 12 << 5 | 31 }, got[2];
+    int ok = Fattrib("A1.TXT", 1, 1) == 1 && Fattrib("A1.TXT", 0, 0) == 1 && Fopen("A1.TXT", 2) == -36 &&
+             Fdelete("A1.TXT") == -36 && read_all("A1.TXT", 10, 1);
+    long h;
+
+    ok &= Fattrib("A1.TXT", 1, 2) == 2 && count("*.TXT", 0) == 1 && count("*.TXT", 2) == 2 &&
+          Fattrib("A1.TXT", 1, 0) == 0 && count("*.TXT", 0) == 2 && Fattrib("NONE.TXT", 0, 0) == -33;
+    h = Fopen("A2.TXT", 0);
+    ok &= h >= 6 && Fdatime(when, h, 1) == 0 && Fdatime(got, h, 0) == 0 && got[0] == when[0] && got[1] == when[1] &&
+          Fclose(h) == 0 && Fsfirst("A2.TXT", 0) == 0 && dta.time == when[0] && dta.date == when[1] && length() == 700;
+    return ok;
+}
+
+static int renames(void)
+{
+    int ok = Frename("A2.TXT", "c2.txt") == 0 && Fopen("A2.TXT", 0) == -33 && read_all("C2.TXT", 700, 2);
+
+    ok &= Frename("C2.TXT", "A1.TXT") == -36 && Frename("NONE.TXT", "X.TXT") == -33 &&
+          Frename("C2.TXT", "NOWHERE\\X.TXT") == -34;
+    ok &= Dcreate("SUB") == 0 && Frename("C2.TXT", "SUB\\MOVED.TXT") == 0 && Fopen("C2.TXT", 0) == -33 &&
+          read_all("SUB\\MOVED.TXT", 700, 2) && Frename("SUB\\MOVED.TXT", "A2.TXT") == 0 && read_all("A2.TXT", 700, 2);
+    return ok;
+}
+
+static int paths(void)
+{
+    char path[128];
+    int ok = Dcreate("SUB\\INNER") == 0 && Dcreate("SUB") == -36 && Ddelete("SUB") == -36;
+
+    ok &= Dsetpath("SUB\\INNER") == 0 && Dgetpath(path, 0) == 0 && ends(path, "\\FILES.TMP\\SUB\\INNER");
+    ok &= make("DEEP.X", 2000, 5) && read_all("..\\.\\inner\\deep.x", 2000, 5) && Fopen("..\\DEEP.X", 0) == -33;
+    ok &= Dsetpath("..\\..") == 0 && Dgetpath(path, 0) == 0 && ends(path, "\\FILES.TMP") &&
+          read_all("SUB\\INNER\\DEEP.X", 2000, 5);
+    ok &= Dsetpath("NOTHERE") == -34 && Dsetpath("A1.TXT") == -34 && Fopen("NOTHERE\\X.X", 0) == -34 &&
+          Fopen("X.X", 0) == -33 && Fcreate("NOTHERE\\X.X", 0) == -34 && Ddelete("NOTHERE") == -34;
+    ok &= Ddelete("SUB\\INNER") == -36 && Fdelete("SUB\\INNER\\DEEP.X") == 0 && Ddelete("SUB\\INNER") == 0 &&
+          Dsetpath("SUB\\INNER") == -34;
+    return ok;
+}
+
+/* A folder that has to grow, and holes in it */
+static int growing(void)
+{
+    char name[] __attribute__((aligned(4))) = "FILE00.X";
+    int ok = Dsetpath("SUB") == 0;
+
+    for (u16 i = 0; i < 40; i++) {
+        name[4] = '0' + i / 10, name[5] = '0' + i % 10;
+        ok &= make(name, i * 3, i);
+    }
+    ok &= count("*.*", 0) == 40;
+    for (u16 i = 0; i < 40; i++) {
+        name[4] = '0' + i / 10, name[5] = '0' + i % 10;
+        ok &= i == 7 || i == 38 ? read_all(name, i * 3, i) : Fdelete(name) == 0;
+    }
+    ok &= count("*.*", 0) == 2 && make("REUSED.X", 100, 9) && count("*.*", 0) == 3 && read_all("FILE38.X", 114, 38);
+    ok &= Fdelete("REUSED.X") == 0 && Fdelete("FILE07.X") == 0 && Fdelete("FILE38.X") == 0 && count("*.*", 0) == 0;
+    ok &= Dsetpath("..") == 0 && Ddelete("SUB") == 0;
+    return ok;
+}
+
+static int inputs(void)
+{
+    long h = Fcreate("HELLO.TXT", 0), h2, saved;
+    int ok = h >= 6 && Fwrite(h, 14L, "Hello, disk.\r\n") == 14 && Fclose(h) == 0;
+
+    /* standard input from a file, and back */
+    h = Fopen("HELLO.TXT", 0);
+    saved = Fdup(0);
+    ok &= h >= 6 && saved >= 6 && Fforce(0, h) == 0 && Fread(0, 5L, buffer) == 5 && buffer[0] == 'H' &&
+          Fread(h, 1L, buffer) == 1 && buffer[0] == ',';
+    h2 = Fdup(0);
+    ok &= h2 >= 6 && Fforce(0, saved) == 0 && Fclose(saved) == 0;
+    ok &= Fclose(h) == 0 && Fread(h2, 1L, buffer) == 1 && buffer[0] == ' ' && Fclose(h2) == 0 && Fclose(h2) == -37;
+    ok &= Fread(h2, 1L, buffer) == -37 && Fread(99, 1L, buffer) == -37 && Fdelete("HELLO.TXT") == 0;
+    return ok;
+}
+
+/* void test_files(void): the tests of FILES.TOS, in a folder FILES.TMP beside it */
+void test_files(void)
+{
+    static const char *const left[] = { "PIECES.BIN", "ONCE.BIN", "SEEK.BIN", "A1.TXT", "A2.TXT", "B1.DAT" };
+    char path[128];
+    long room, space[4];
+    u8 *p = (u8 *)Malloc(70001L);
+    int ok;
+
+    Fsetdta(&dta);
+    ok = Dfree(space, 0) == 0 && space[0] > 0 && space[0] <= space[1] && space[2] >= 512 && space[3] >= 1;
+    check("Dfree", ok);
+    room = space[0];
+    if (!ok || !p || room < 400) {
+        check("400 clusters free on the disk, 70 KB of memory", 0);
+        return;
+    }
+    ok = Dcreate("FILES.TMP") == 0 && Dsetpath("FILES.TMP") == 0 && Dgetpath(path, 0) == 0 && ends(path, "\\FILES.TMP");
+    check("Dcreate Dsetpath Dgetpath", ok);
+    if (!ok) {
+        check("a new folder FILES.TMP (delete an old one first)", 0);
+        return;
+    }
+    check("Fcreate Fwrite, Fread in pieces", make("PIECES.BIN", 40000, 2) && read_all("PIECES.BIN", 40000, 2) &&
+          Fsfirst("PIECES.BIN", 0) == 0 && length() == 40000 && free_clusters() < room);
+    /* at once, from an even and from an odd address; the second time over the first */
+    ok = 1;
+    for (u16 odd = 0; odd < 2; odd++) {
+        long h;
+
+        for (u32 i = 0; i < 70000; i++)
+            p[odd + i] = pattern(i, 3 + odd);
+        h = Fcreate("ONCE.BIN", 0);
+        ok &= h >= 6 && Fwrite(h, 70000L, p + odd) == 70000 && Fseek(0L, h, 1) == 70000 && Fclose(h) == 0 &&
+              read_all("ONCE.BIN", 70000, 3 + odd) && read_at_once("ONCE.BIN", 70000, 3 + odd, odd);
+    }
+    Mfree(p);
+    check("70000 bytes at once", ok);
+    check("odd and even addresses, reading", read_parities("ONCE.BIN", 4));
+    check("odd and even addresses, writing", write_parities());
+    check("writing into a file, two handles", writing());
+    check("Fseek", make("SEEK.BIN", 40000, 4) && seeks());
+    check("Fsfirst Fsnext", finds());
+    check("Fattrib Fdatime", attributes());
+    check("Frename", renames());
+    check("folders and paths", paths());
+    check("a folder that grows", growing());
+    check("Fdup Fforce, handles", inputs());
+    check("Pexec, no such program", Pexec(0, "NOTHERE.PRG", "", 0L) == -33);
+    ok = 1;
+    for (u16 i = 0; i < 6; i++)
+        ok &= Fdelete(left[i]) == 0;
+    ok &= count("*.*", 0) == 0 && Dsetpath("..") == 0 && Ddelete("FILES.TMP") == 0 && Dsetpath("FILES.TMP") == -34;
+    check("all deleted, the space is back", ok && free_clusters() == room);
+}
+#endif

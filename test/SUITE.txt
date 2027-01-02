@@ -23,6 +23,16 @@ VDI.TOS     Everything the VDI draws: rectangles, lines, polygons,
             monitor.  The list is saved as VDI.TXT and begins each
             line with the resolution.
 
+FILES.TOS   Files and folders through GEMDOS, on the disk the
+            program is on: writing and reading in pieces and at
+            once, at even and odd addresses, seeking, searching,
+            attributes and dates, renaming, folders in folders, a
+            folder that grows, and handles.  16 checks.  It works in
+            a folder FILES.TMP, which it makes and removes, and
+            needs 400 free clusters.  A few seconds on a hard disk,
+            three minutes on a floppy.  The list is saved as
+            FILES.TXT.
+
 BENCH.TOS   Not a test: it times the calls programs use most and
             shows the numbers.  Run it under another ROM on the same
             machine to compare.
@@ -35,8 +45,11 @@ VDI.TOS goes further than the documents do.  Which pixels a circle
 or a slanted letter is made of was Atari's choice, and NobuOS made
 its own, so VDI.TOS passes on NobuOS only.
 
-More tests (files, the AES, the desktop) are run for every change
-to NobuOS inside a test build of the ROM; see the README in the
-source.  They will follow as programs here.
+FILES.TOS checks documented behaviour as well, but has only been
+run on NobuOS so far.
+
+More tests (disk changes, the AES, the desktop) are run for every
+change to NobuOS inside a test build of the ROM; see the README in
+the source.  They will follow as programs here.
 
 https://github.com/NobuData/NobuOS
